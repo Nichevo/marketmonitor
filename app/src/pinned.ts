@@ -12,7 +12,8 @@ let labels: Record<string, string> = {};
 export async function startPinned(root: HTMLElement) {
   root.innerHTML = `<div class="pinned">
     <div class="pinned-head"><b style="color:var(--navy)">MM PINNED</b><span class="grow"></span>
-      <label class="muted"><input type="checkbox" id="ontop"> on top</label></div>
+      <label class="muted"><input type="checkbox" id="ontop"> on top</label>
+      <button class="tool" id="closepanel" title="Close the panel (F7 in the main window opens it again)">✕</button></div>
     <div class="pinned-list"></div>
     <div class="pinned-head"><input id="addpin" placeholder="+ PIN SYMBOL" spellcheck="false" style="flex:1;border:1px solid var(--line);text-transform:uppercase"></div>
   </div>`;
@@ -22,6 +23,7 @@ export async function startPinned(root: HTMLElement) {
   const onTop = document.querySelector<HTMLInputElement>("#ontop")!;
   onTop.checked = settings.pinned_on_top !== "0";
   onTop.onchange = () => api.pinnedOnTop(onTop.checked);
+  document.querySelector<HTMLButtonElement>("#closepanel")!.onclick = () => api.closePinned();
   const add = document.querySelector<HTMLInputElement>("#addpin")!;
   add.onkeydown = async (e) => {
     if (e.key === "Enter" && add.value.trim()) {

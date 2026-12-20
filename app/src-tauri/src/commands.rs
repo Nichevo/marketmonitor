@@ -1,7 +1,10 @@
 //! Commands the screens call through `invoke`. Errors go back as plain text for the status bar.
 
 use crate::{windows, AppState};
+use mm_core::calendar::Event;
+use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
+use mm_sources::newsdesk::Story;
 use mm_service::defaults::{Fixed, MACRO, MARKETS};
 use mm_service::scan::{Movers, ScanRow};
 use mm_service::sync::Analysis;
@@ -30,41 +33,41 @@ pub struct AppInfo {
 }
 
 #[tauri::command]
-pub fn app_info(st: St) -> AppInfo {
-    AppInfo {
+pub async fn app_info(st: St<'_>) -> Res<AppInfo> {
+    Ok(AppInfo {
         version: env!("CARGO_PKG_VERSION"),
         home: st.svc.home.display().to_string(),
         markets: MARKETS,
         macro_board: MACRO,
         alerts_paused_until: st.alerts_paused_until.load(Ordering::SeqCst),
-    }
+    })
 }
 
 // ── Watchlists ──────────────────────────────────────────────────────────────
 
 #[tauri::command]
-pub fn watchlists(st: St) -> Res<Vec<Watchlist>> {
+pub async fn watchlists(st: St<'_>) -> Res<Vec<Watchlist>> {
     st.svc.store().watchlists().map_err(e)
 }
 
 #[tauri::command]
-pub fn create_watchlist(st: St, name: String) -> Res<i64> {
+pub async fn create_watchlist(st: St<'_>, name: String) -> Res<i64> {
     st.svc.store().create_watchlist(name.trim()).map_err(e)
 }
 
 #[tauri::command]
-pub fn rename_watchlist(st: St, id: i64, name: String) -> Res<()> {
+pub async fn rename_watchlist(st: St<'_>, id: i64, name: String) -> Res<()> {
     st.svc.store().rename_watchlist(id, name.trim()).map_err(e)
 }
 
 #[tauri::command]
-pub fn delete_watchlist(st: St, id: i64) -> Res<()> {
+pub async fn delete_watchlist(st: St<'_>, id: i64) -> Res<()> {
     st.svc.store().delete_watchlist(id).map_err(e)
 }
 
 /// Adds tickers typed or pasted: separated by commas, semicolons, tabs or new lines.
 #[tauri::command]
-pub fn add_items(st: St, id: i64, text: String) -> Res<usize> {
+pub async fn add_items(st: St<'_>, id: i64, text: String) -> Res<usize> {
     let tickers: Vec<String> = text.split([',', ';', '\n', '\r', '\t']).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
     let n = st.svc.store().add_items(id, &tickers).map_err(e)?;
     st.poke.notify_one();
@@ -72,14 +75,14 @@ pub fn add_items(st: St, id: i64, text: String) -> Res<usize> {
 }
 
 #[tauri::command]
-pub fn remove_item(st: St, id: i64) -> Res<()> {
+pub async fn remove_item(st: St<'_>, id: i64) -> Res<()> {
     st.svc.store().remove_item(id).map_err(e)
 }
 
 // ── Prices and analysis ─────────────────────────────────────────────────────
 
 #[tauri::command]
-pub fn quotes(st: St) -> Res<Vec<Quote>> {
+pub async fn quotes(st: St<'_>) -> Res<Vec<Quote>> {
     st.svc.store().quotes().map_err(e)
 }
 
@@ -106,18 +109,18 @@ pub async fn analysis(st: St<'_>, symbol: String) -> Res<Analysis> {
 }
 
 #[tauri::command]
-pub fn scanner(st: St, symbols: Vec<String>) -> Res<Vec<ScanRow>> {
+pub async fn scanner(st: St<'_>, symbols: Vec<String>) -> Res<Vec<ScanRow>> {
     st.svc.scanner(&symbols).map_err(e)
 }
 
 #[tauri::command]
-pub fn movers(st: St, symbols: Vec<String>, n: usize) -> Res<Movers> {
+pub async fn movers(st: St<'_>, symbols: Vec<String>, n: usize) -> Res<Movers> {
     let q: Vec<Quote> = st.svc.store().quotes().map_err(e)?.into_iter().filter(|q| symbols.contains(&q.symbol)).collect();
     Ok(mm_service::scan::movers(&q, n))
 }
 
 #[tauri::command]
-pub fn sparklines(st: St, symbols: Vec<String>) -> Res<HashMap<String, Vec<(i64, f64)>>> {
+pub async fn sparklines(st: St<'_>, symbols: Vec<String>) -> Res<HashMap<String, Vec<(i64, f64)>>> {
     symbols.into_iter().map(|s| st.svc.sparkline(&s).map(|v| (s, v)).map_err(e)).collect()
 }
 
@@ -126,15 +129,74 @@ pub async fn search(st: St<'_>, query: String) -> Res<Vec<Found>> {
     st.svc.search(&query).await.map_err(e)
 }
 
+// ── Calendar and chart events ───────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn calendar_month(st: St<'_>, year: i32, month: u32) -> Res<Month> {
+    st.svc.month(year, month).map_err(e)
+}
+
+/// A chart's markers: company dates (fetched first if more than a day old) and the big
+/// releases for the symbol's economy.
+#[tauri::command]
+pub async fn chart_events(st: St<'_>, symbol: String, years: i64) -> Res<Vec<Event>> {
+    st.svc.sync_company(&symbol).await;
+    st.svc.chart_events(&symbol, years).map_err(e)
+}
+
+#[derive(Serialize)]
+pub struct News {
+    stories: Vec<Story>,
+    note: Option<String>,
+}
+
+/// News stories about a company from Newsdesk (if it is running on this PC).
+#[tauri::command]
+pub async fn news(st: St<'_>, symbol: String, days: i64) -> Res<News> {
+    Ok(match st.svc.news(&symbol, days).await {
+        Ok(stories) => News { stories, note: None },
+        Err(note) => News { stories: vec![], note: Some(note) },
+    })
+}
+
+/// The news pane: the open share, the watchlist companies and the markets topic.
+#[tauri::command]
+pub async fn news_feed(st: St<'_>, symbol: String, days: i64) -> Res<NewsFeed> {
+    Ok(st.svc.news_feed(&symbol, days).await)
+}
+
+/// Opens a Newsdesk story in the web browser (only Newsdesk addresses).
+#[tauri::command]
+pub async fn open_story(st: St<'_>, url: String) -> Res<()> {
+    if !mm_sources::newsdesk::base_ok(&url) {
+        return Err("only Newsdesk links open from here".into());
+    }
+    let _ = &st;
+    open_in_browser(&url).map_err(e)
+}
+
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: no console flashes up.
+        std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x0800_0000).spawn().map(|_| ())
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ())
+    }
+}
+
 // ── Pins and the pinned panel ───────────────────────────────────────────────
 
 #[tauri::command]
-pub fn pins(st: St) -> Res<Vec<Pin>> {
+pub async fn pins(st: St<'_>) -> Res<Vec<Pin>> {
     st.svc.store().pins().map_err(e)
 }
 
 #[tauri::command]
-pub fn add_pin(app: AppHandle, st: St, kind: String, symbol: String, range: String) -> Res<i64> {
+pub async fn add_pin(app: AppHandle, st: St<'_>, kind: String, symbol: String, range: String) -> Res<i64> {
     let id = st.svc.store().add_pin(&kind, &symbol, &range).map_err(e)?;
     let _ = app.emit("pins-changed", ());
     st.poke.notify_one();
@@ -142,26 +204,32 @@ pub fn add_pin(app: AppHandle, st: St, kind: String, symbol: String, range: Stri
 }
 
 #[tauri::command]
-pub fn remove_pin(app: AppHandle, st: St, id: i64) -> Res<()> {
+pub async fn remove_pin(app: AppHandle, st: St<'_>, id: i64) -> Res<()> {
     st.svc.store().remove_pin(id).map_err(e)?;
     let _ = app.emit("pins-changed", ());
     Ok(())
 }
 
 #[tauri::command]
-pub fn order_pins(app: AppHandle, st: St, ids: Vec<i64>) -> Res<()> {
+pub async fn order_pins(app: AppHandle, st: St<'_>, ids: Vec<i64>) -> Res<()> {
     st.svc.store().order_pins(&ids).map_err(e)?;
     let _ = app.emit("pins-changed", ());
     Ok(())
 }
 
 #[tauri::command]
-pub fn open_pinned(app: AppHandle) -> Res<()> {
+pub async fn open_pinned(app: AppHandle) -> Res<()> {
     windows::open_pinned(&app).map_err(e)
 }
 
+/// F7: open the pinned panel, or close it when it is open.
 #[tauri::command]
-pub fn close_pinned(app: AppHandle, st: St) -> Res<()> {
+pub async fn toggle_pinned(app: AppHandle) -> Res<bool> {
+    windows::toggle_pinned(&app).map_err(e)
+}
+
+#[tauri::command]
+pub async fn close_pinned(app: AppHandle, st: St<'_>) -> Res<()> {
     use tauri::Manager;
     if let Some(w) = app.get_webview_window("pinned") {
         w.close().map_err(e)?;
@@ -170,15 +238,17 @@ pub fn close_pinned(app: AppHandle, st: St) -> Res<()> {
 }
 
 #[tauri::command]
-pub fn pinned_on_top(app: AppHandle, on: bool) {
+pub async fn pinned_on_top(app: AppHandle, on: bool) -> Res<()> {
     windows::set_pinned_on_top(&app, on);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn pause_alerts(app: AppHandle, st: St, minutes: i64) {
+pub async fn pause_alerts(app: AppHandle, st: St<'_>, minutes: i64) -> Res<()> {
     let until = if minutes <= 0 { 0 } else { chrono::Utc::now().timestamp() + minutes * 60 };
     st.alerts_paused_until.store(until, Ordering::SeqCst);
     let _ = app.emit("settings-changed", ());
+    Ok(())
 }
 
 // ── Settings and data ───────────────────────────────────────────────────────
@@ -192,16 +262,21 @@ const SETTINGS: &[(&str, &str)] = &[
     ("pinned_on_top", "1"),
     ("chart_style", "candles"),
     ("layout", ""),
+    ("newsdesk_url", "http://127.0.0.1:8020"),
+    ("chart_events", "1"),
+    ("chart_news", "1"),
+    ("calendar_countries", "NZ,AU,US,EU,GB,JP,CN"),
+    ("calendar_min_impact", "2"),
 ];
 
 #[tauri::command]
-pub fn settings(st: St) -> Res<HashMap<String, String>> {
+pub async fn settings(st: St<'_>) -> Res<HashMap<String, String>> {
     let s = st.svc.store();
     SETTINGS.iter().map(|(k, d)| Ok((k.to_string(), s.setting(k).map_err(e)?.unwrap_or_else(|| d.to_string())))).collect()
 }
 
 #[tauri::command]
-pub fn set_setting(app: AppHandle, st: St, key: String, value: String) -> Res<()> {
+pub async fn set_setting(app: AppHandle, st: St<'_>, key: String, value: String) -> Res<()> {
     if !SETTINGS.iter().any(|(k, _)| *k == key) {
         return Err(format!("unknown setting {key}"));
     }
@@ -213,13 +288,22 @@ pub fn set_setting(app: AppHandle, st: St, key: String, value: String) -> Res<()
     Ok(())
 }
 
+/// Quits the app completely (the window's close button only hides it to the tray).
 #[tauri::command]
-pub fn refresh_now(st: St) {
-    st.poke.notify_one();
+pub async fn quit_app(app: AppHandle, st: St<'_>) -> Res<()> {
+    st.quitting.store(true, Ordering::SeqCst);
+    app.exit(0);
+    Ok(())
 }
 
 #[tauri::command]
-pub fn clear_downloads(st: St) -> Res<()> {
+pub async fn refresh_now(st: St<'_>) -> Res<()> {
+    st.poke.notify_one();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn clear_downloads(st: St<'_>) -> Res<()> {
     st.svc.store().clear_downloads().map_err(e)?;
     st.poke.notify_one();
     Ok(())

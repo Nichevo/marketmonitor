@@ -6,7 +6,7 @@ import {
   createChart, createSeriesMarkers,
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type MouseEventParams, type SeriesType, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { Analysis, ChartData } from "./types";
+import type { Analysis, CalEvent, ChartData, Story } from "./types";
 import { esc, pct, price } from "./fmt";
 
 const C = {
@@ -15,8 +15,25 @@ const C = {
 };
 
 export type Style = "candles" | "line" | "area";
-export interface Overlays { sma20: boolean; sma50: boolean; sma200: boolean; bb: boolean; vol: boolean; sr: boolean; trend: boolean; sig: boolean; rsi: boolean; macd: boolean; log: boolean }
-export const DEFAULT_OVERLAYS: Overlays = { sma20: true, sma50: true, sma200: false, bb: false, vol: true, sr: true, trend: true, sig: true, rsi: true, macd: false, log: false };
+export interface Overlays { sma20: boolean; sma50: boolean; sma200: boolean; bb: boolean; vol: boolean; sr: boolean; trend: boolean; sig: boolean; rsi: boolean; macd: boolean; log: boolean; ev: boolean; news: boolean }
+export const DEFAULT_OVERLAYS: Overlays = { sma20: true, sma50: true, sma200: false, bb: false, vol: true, sr: true, trend: true, sig: true, rsi: true, macd: false, log: false, ev: true, news: true };
+
+/** Short marker text for an event. */
+function evCode(e: CalEvent): string {
+  const t = e.title.toLowerCase();
+  if (e.kind === "results") return "R";
+  if (e.kind === "dividend") return "D";
+  if (e.kind === "split") return "S";
+  if (e.kind === "company") return t.includes("annual") || t.includes("10-k") ? "AR" : t.includes("10-q") ? "Q" : "C";
+  if (e.kind === "rates") return e.country === "NZ" ? "OCR" : e.country === "US" ? "FED" : e.country === "AU" ? "RBA" : e.country === "EU" ? "ECB" : e.country === "GB" ? "BOE" : e.country === "JP" ? "BOJ" : "RATE";
+  if (t.includes("cpi") || t.includes("inflation") || t.includes("pce")) return "CPI";
+  if (t.includes("gdp")) return "GDP";
+  if (t.includes("employ") || t.includes("payroll") || t.includes("labour") || t.includes("jobs")) return "JOBS";
+  return "•";
+}
+
+/** The Unix time (UTC midnight) of a YYYY-MM-DD date. */
+const dateTime = (d: string) => Date.UTC(Number(d.slice(0, 4)), Number(d.slice(5, 7)) - 1, Number(d.slice(8, 10))) / 1000;
 
 interface Drawn { kind: "line" | "hline"; t1: number; p1: number; t2?: number; p2?: number }
 
@@ -35,6 +52,10 @@ export class Studio {
   private markers: ISeriesMarkersPluginApi<Time> | null = null;
   private data: ChartData | null = null;
   private analysis: Analysis | null = null;
+  private events: CalEvent[] = [];
+  private news: Story[] = [];
+  /** Bar index → what happened on that bar, for the legend. */
+  private onBar = new Map<number, { ev: CalEvent[]; news: Story[] }>();
   private drawMode: "line" | "hline" | null = null;
   private pending: { t: number; p: number } | null = null;
   style: Style = "candles";
@@ -62,6 +83,84 @@ export class Studio {
     this.analysis = a;
     this.render();
     this.chart.timeScale().fitContent();
+  }
+
+  /** Company dates, economic releases and news stories to mark on the chart. */
+  setEvents(events: CalEvent[], news: Story[]) {
+    this.events = events;
+    this.news = news;
+    this.render(true);
+  }
+
+  /** The bar an event or story belongs to: the bar of that day, or the next trading bar
+   *  (results after the close move the price the day after). Null when outside the chart. */
+  private barFor(t: number, isDate: boolean): number | null {
+    const bars = this.data?.bars ?? [];
+    if (!bars.length) return null;
+    const intra = this.intraday();
+    const key = (bt: number) => (intra && !isDate ? bt : toTime(bt, false));
+    const want = isDate ? t : intra ? t : toTime(t, false);
+    if (want < key(bars[0].t) - (intra ? 0 : 86400)) return null;
+    // First bar at or after the moment.
+    let lo = 0, hi = bars.length;
+    while (lo < hi) { const m = (lo + hi) >> 1; if (key(bars[m].t) < want) lo = m + 1; else hi = m; }
+    if (lo >= bars.length) {
+      // After the last bar: only if it falls within the last bar's own period.
+      const last = bars.length - 1;
+      const span = bars.length > 1 ? key(bars[last].t) - key(bars[last - 1].t) : 86400;
+      return want - key(bars[last].t) < Math.max(span, 86400) ? last : null;
+    }
+    // Weekly and monthly bars: an event belongs to the bar whose period holds it.
+    if (lo > 0 && key(bars[lo].t) > want) {
+      const span = key(bars[lo].t) - key(bars[lo - 1].t);
+      if (span > 4 * 86400) return lo - 1;
+    }
+    return lo;
+  }
+
+  private eventMarkers(T: (t: number) => Time) {
+    this.onBar.clear();
+    const bars = this.data?.bars ?? [];
+    const out: { time: Time; position: "aboveBar" | "belowBar"; color: string; shape: "circle" | "square" | "arrowUp" | "arrowDown"; text: string; size?: number }[] = [];
+    const long = this.data ? ["5Y", "10Y", "20Y", "MAX"].includes(this.data.range) : false;
+    const slot = (i: number) => {
+      let s = this.onBar.get(i);
+      if (!s) { s = { ev: [], news: [] }; this.onBar.set(i, s); }
+      return s;
+    };
+    if (this.ov.ev) {
+      for (const e of this.events) {
+        const i = e.at != null && this.intraday() ? this.barFor(e.at, false) : this.barFor(dateTime(e.date), true);
+        if (i == null) continue;
+        slot(i).ev.push(e);
+      }
+    }
+    if (this.ov.news) {
+      for (const n of this.news) {
+        const i = this.barFor(n.at, false);
+        if (i == null) continue;
+        slot(i).news.push(n);
+      }
+    }
+    for (const [i, s] of this.onBar) {
+      const time = T(bars[i].t);
+      // Economy first, then company; one marker per kind of thing per bar keeps it readable.
+      const codes = [...new Set(s.ev.map(evCode))];
+      const company = s.ev.filter((e) => e.symbol);
+      const econ = s.ev.filter((e) => !e.symbol);
+      if (company.length) {
+        const res = company.some((e) => e.kind === "results");
+        out.push({ time, position: "aboveBar", color: res ? C.navy : C.blue, shape: res ? "square" : "circle", text: long && !res ? "" : codes.filter((c) => company.some((e) => evCode(e) === c)).join(" "), size: res ? 1 : 0.6 });
+      }
+      if (econ.length) {
+        out.push({ time, position: "belowBar", color: econ.some((e) => e.kind === "rates") ? C.amber : C.muted, shape: "circle", text: long ? "" : codes.filter((c) => econ.some((e) => evCode(e) === c)).join(" "), size: 0.6 });
+      }
+      if (s.news.length) {
+        const big = s.news.some((n) => n.market_moving) || s.news.length >= 3;
+        out.push({ time, position: "aboveBar", color: C.purple, shape: "circle", text: long ? "" : `N${s.news.length > 1 ? s.news.length : ""}`, size: big ? 0.9 : 0.5 });
+      }
+    }
+    return out;
   }
 
   setAnalysis(a: Analysis | null) {
@@ -143,6 +242,7 @@ export class Studio {
 
     // Trend read overlays work on daily history, so show them on daily-or-longer charts.
     const t = this.analysis?.trend;
+    const sigMarkers: { time: Time; position: "aboveBar" | "belowBar"; color: string; shape: "circle" | "square" | "arrowUp" | "arrowDown"; text: string; size?: number }[] = [];
     if (t && !intra) {
       if (this.ov.sr) {
         if (t.resistance != null) this.lines.push(this.main.createPriceLine({ price: t.resistance, color: C.down, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: "R1" }));
@@ -159,13 +259,13 @@ export class Studio {
         this.extra.push(s);
       }
       if (this.ov.sig) {
-        const ms = t.signals
+        sigMarkers.push(...t.signals
           .filter((s) => s.t >= first)
-          .map((s) => ({ time: T(s.t), position: s.tone >= 0 ? ("belowBar" as const) : ("aboveBar" as const), color: s.tone > 0 ? C.up : s.tone < 0 ? C.down : C.muted, shape: s.tone > 0 ? ("arrowUp" as const) : s.tone < 0 ? ("arrowDown" as const) : ("circle" as const), text: s.text.length > 26 ? s.text.slice(0, 25) + "…" : s.text }))
-          .sort((a, b) => (a.time as number) - (b.time as number));
-        this.markers = createSeriesMarkers(this.main, ms);
+          .map((s) => ({ time: T(s.t), position: s.tone >= 0 ? ("belowBar" as const) : ("aboveBar" as const), color: s.tone > 0 ? C.up : s.tone < 0 ? C.down : C.muted, shape: s.tone > 0 ? ("arrowUp" as const) : s.tone < 0 ? ("arrowDown" as const) : ("circle" as const), text: s.text.length > 26 ? s.text.slice(0, 25) + "…" : s.text })));
       }
     }
+    const all = [...sigMarkers, ...this.eventMarkers(T)].sort((a, b) => (a.time as number) - (b.time as number));
+    if (all.length) this.markers = createSeriesMarkers(this.main, all);
 
     this.renderDrawings();
     this.showLegend(null);
@@ -261,7 +361,16 @@ export class Studio {
     if (this.ov.sma50) parts.push(`<span style="color:${C.amber}">MA50 ${v(d.sma50)}</span>`);
     if (this.ov.sma200) parts.push(`<span style="color:${C.purple}">MA200 ${v(d.sma200)}</span>`);
     if (this.ov.rsi) parts.push(`<span style="color:${C.navy}">RSI ${d.rsi[i] == null ? "—" : d.rsi[i]!.toFixed(0)}</span>`);
-    this.legend.innerHTML = parts.join("");
+    // What happened on this bar: company dates, releases, news (only while pointing at a bar).
+    const what = p?.time != null ? this.onBar.get(i) : undefined;
+    const extra = what
+      ? [
+          ...what.ev.map((e) => `<div class="evl">${esc(e.symbol ? "" : e.country + " ")}${esc(e.title)}${e.actual ? ` <b>${esc(e.actual)}</b>` : ""}${e.forecast ? ` <span class="muted">f ${esc(e.forecast)}</span>` : ""}</div>`),
+          ...what.news.slice(0, 4).map((n) => `<div class="nwl">▪ ${esc(n.title)} <span class="muted">${n.outlets} outlet${n.outlets === 1 ? "" : "s"}</span></div>`),
+          what.news.length > 4 ? `<div class="nwl muted">+${what.news.length - 4} more stories</div>` : "",
+        ].join("")
+      : "";
+    this.legend.innerHTML = `<div>${parts.join("")}</div>${extra}`;
   }
 
   destroy() {

@@ -45,6 +45,11 @@ pub fn run() {
             commands::remove_item,
             commands::quotes,
             commands::chart,
+            commands::calendar_month,
+            commands::chart_events,
+            commands::news,
+            commands::news_feed,
+            commands::open_story,
             commands::analysis,
             commands::scanner,
             commands::movers,
@@ -56,18 +61,23 @@ pub fn run() {
             commands::settings,
             commands::set_setting,
             commands::refresh_now,
+            commands::quit_app,
             commands::search,
             commands::clear_downloads,
             commands::redownload,
             commands::open_pinned,
             commands::close_pinned,
+            commands::toggle_pinned,
             commands::pinned_on_top,
             commands::pause_alerts,
         ])
         .setup(move |app| {
             windows::build_tray(app.handle())?;
             if state.svc.store().setting("pinned_open").ok().flatten().as_deref() == Some("1") {
-                let _ = windows::open_pinned(app.handle());
+                let handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = windows::open_pinned(&handle);
+                });
             }
             poller::start(app.handle().clone(), state.clone());
             Ok(())
@@ -88,7 +98,11 @@ pub fn run() {
                         app.exit(0);
                     }
                 } else if window.label() == "pinned" {
-                    let _ = st.svc.store().set_setting("pinned_open", "0");
+                    // Never block the window thread on the store: note it in the background.
+                    let svc = st.svc.clone();
+                    std::thread::spawn(move || {
+                        let _ = svc.store().set_setting("pinned_open", "0");
+                    });
                 }
             }
         })

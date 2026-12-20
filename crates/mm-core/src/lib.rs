@@ -2,6 +2,7 @@
 //! same numbers come out every time and every function has tests.
 
 pub mod bars;
+pub mod calendar;
 pub mod hours;
 pub mod indicators;
 pub mod longview;

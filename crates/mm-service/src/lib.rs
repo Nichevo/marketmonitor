@@ -4,10 +4,12 @@
 //! - [`defaults`]: the market and macro symbols every install watches.
 //! - [`charts`]: chart data for a range, with indicators (pure, tested).
 //! - [`scan`]: the trend scanner and movers (pure, tested).
+//! - [`calendar`]: the economic and company calendar and chart event markers.
 //! - [`alerts`]: which moves are worth a notification (pure, tested).
 //! - [`sync`]: fetches quotes and history and saves them (network).
 
 pub mod alerts;
+pub mod calendar;
 pub mod charts;
 pub mod defaults;
 pub mod paths;

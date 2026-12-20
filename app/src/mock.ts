@@ -278,6 +278,7 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "order_pins": pins = (a.ids as number[]).map((id) => pins.find((p) => p.id === id)!).filter(Boolean); fire("pins-changed", null); return;
     case "settings": return { ...settings };
     case "set_setting": settings[a.key] = a.value; return;
+    case "toggle_pinned":
     case "open_pinned": window.open("#pinned", "pinned", "width=380,height=900"); return;
     default: return null;
   }

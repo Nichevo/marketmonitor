@@ -63,7 +63,7 @@ const FKEYS: [string, string, () => void][] = [
   ["F4", "Scanner", () => show("scan")],
   ["F5", "Refresh", () => refreshAll(true)],
   ["F6", "Pin chart", () => pinCurrent()],
-  ["F7", "Pinned panel", () => api.openPinned()],
+  ["F7", "Pinned panel", () => api.togglePinned()],
   ["F8", "Add tickers", () => addDialog()],
   ["F9", "Settings", () => show("settings")],
 ];
@@ -292,14 +292,17 @@ function quoteRow(sym: string, name: string, opts: { spark?: boolean; itemId?: n
 }
 
 function bindRows(root: HTMLElement) {
-  root.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => {
-    r.onclick = () => openSymbol(r.dataset.s!);
+  root.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => (r.onclick = () => openSymbol(r.dataset.s!)));
+  // Right-click removes a watchlist row, including unlisted companies (which have no symbol).
+  root.querySelectorAll<HTMLElement>("tr[data-i]").forEach((r) => {
     r.oncontextmenu = async (e) => {
       e.preventDefault();
-      if (r.dataset.i && confirm(`Remove ${r.dataset.s} from ${current()?.name}?`)) {
+      const what = r.dataset.s || r.dataset.l || "this entry";
+      if (confirm(`Remove ${what} from ${current()?.name}?`)) {
         await api.removeItem(Number(r.dataset.i));
         await loadLists();
         renderWatchlist();
+        renderMovers();
       }
     };
   });
@@ -315,7 +318,7 @@ function renderWatchlist() {
     rows = `<div class="empty">This list is empty. Press <code>F8</code> or type <code>ADD NVDA, FPH.NZ, 2330.TW</code> in the command line. Paste a whole list at once (one per line or comma separated). Use Yahoo symbols: NZ shares end in <code>.NZ</code>, Australian in <code>.AX</code>. Unlisted companies can be added as <code>Name (private)</code>.</div>`;
   } else {
     rows = `<table class="t"><thead><tr><th>SYM</th><th>NAME</th><th>TODAY</th><th class="num">LAST</th><th class="num">CHG</th></tr></thead><tbody>${w.items
-      .map((i) => (i.symbol ? quoteRow(i.symbol, S.quotes.get(i.symbol)?.name ?? "", { spark: true, itemId: i.id }) : `<tr data-i="${i.id}"><td class="sym muted" colspan="5">${esc(i.label)} <span class="chip flat">unlisted</span></td></tr>`))
+      .map((i) => (i.symbol ? quoteRow(i.symbol, S.quotes.get(i.symbol)?.name ?? "", { spark: true, itemId: i.id }) : `<tr data-i="${i.id}" data-l="${esc(i.label)}" title="Right-click to remove"><td class="sym muted" colspan="5">${esc(i.label)} <span class="chip flat">unlisted</span></td></tr>`))
       .join("")}</tbody></table>`;
   }
   p.innerHTML = tabs + `<div>${rows}</div>`;
@@ -571,6 +574,7 @@ function renderSettings(el: HTMLElement) {
       <label><input type="checkbox" data-k="close_to_tray" ${s.close_to_tray !== "0" ? "checked" : ""}> Closing the window keeps MarketMonitor running in the tray</label>
       <label><input type="checkbox" data-k="pinned_on_top" ${s.pinned_on_top !== "0" ? "checked" : ""}> Pinned panel stays on top of other windows</label>
       <label><button class="tool" id="openpin">Open pinned panel</button><button class="tool" id="closepin">Close pinned panel</button></label>
+      <label><button class="tool" id="quitapp">Quit MarketMonitor</button><span class="muted">or type QUIT, or use Quit in the tray menu</span></label>
     </div>
     <div class="box"><h4>Data</h4>
       <div>Prices and history are saved in <code>${esc(S.info?.home ?? "")}\\data</code>. History downloads once, then only new bars are fetched.</div>
@@ -589,6 +593,7 @@ function renderSettings(el: HTMLElement) {
   $("#pause0").onclick = () => { api.pauseAlerts(0); setStatus("Alerts on"); };
   $("#openpin").onclick = () => api.openPinned();
   $("#closepin").onclick = () => api.closePinned();
+  $("#quitapp").onclick = () => api.quit();
   $("#cleardl").onclick = async () => { if (confirm("Delete all downloaded prices? They will download again.")) { await api.clearDownloads(); setStatus("Downloaded prices deleted"); } };
 }
 
@@ -605,6 +610,7 @@ function renderHelp(el: HTMLElement) {
     ["PANEL", "Open the pinned side panel"],
     ["WALL / SCAN / SET / HELP", "Graph wall, trend scanner, settings, this page"],
     ["REFRESH", "Fetch prices now"],
+    ["QUIT", "Close MarketMonitor completely (closing the window keeps it in the tray)"],
     ["MA20 MA50 MA200 BOLL RSI MACD VOL LOG", "Toggle a chart overlay"],
   ];
   el.innerHTML = `<div class="full"><section class="pane grow"><header><span class="code">F1</span><span class="title">HELP</span></header><div class="body help">
@@ -681,7 +687,8 @@ async function run(raw: string) {
       case "SET": case "SETTINGS": return show("settings");
       case "WORK": case "HOME": return show("work");
       case "REFRESH": case "R": return refreshAll(true);
-      case "PANEL": return api.openPinned();
+      case "PANEL": return api.togglePinned();
+      case "QUIT": case "EXIT": return api.quit();
       case "ADD": {
         if (!arg) return addDialog();
         const n = await api.addItems(S.list, arg);
@@ -764,7 +771,9 @@ function addDialog() {
   m.querySelector<HTMLElement>("[data-x]")!.onclick = () => m.remove();
   m.onclick = (e) => { if (e.target === m) m.remove(); };
   m.querySelector<HTMLElement>("[data-ok]")!.onclick = async () => {
-    const n = await api.addItems(w.id, ta.value);
+    // People sometimes type the command here too: "ADD NVDA" means NVDA.
+    const text = ta.value.split(/\r?\n/).map((l) => l.replace(/^\s*ADD\s+/i, "")).join("\n");
+    const n = await api.addItems(w.id, text);
     m.remove();
     await loadLists();
     await loadSparks();

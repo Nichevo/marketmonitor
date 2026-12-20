@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 
 /// The tray's "always on top" tick, kept so the screens can change it too.
 pub struct OnTopItem(pub CheckMenuItem<tauri::Wry>);
@@ -33,24 +33,40 @@ pub fn open_pinned(app: &AppHandle) -> tauri::Result<()> {
         return Ok(());
     }
     let on_top = on_top_setting(app);
-    let w = WebviewWindowBuilder::new(app, "pinned", WebviewUrl::App("index.html#pinned".into()))
+    // Dock to the right edge of the main screen. Size and place it while building, in logical
+    // pixels, rather than moving it afterwards.
+    let (mut x, mut y, mut h) = (None, 0.0, 900.0);
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let scale = m.scale_factor();
+        let pos = m.position().to_logical::<f64>(scale);
+        let size = m.size().to_logical::<f64>(scale);
+        x = Some(pos.x + size.width - 380.0);
+        y = pos.y;
+        h = (size.height - 48.0).max(300.0);
+    }
+    let mut b = WebviewWindowBuilder::new(app, "pinned", WebviewUrl::App("index.html#pinned".into()))
         .title("MarketMonitor · pinned")
-        .inner_size(380.0, 900.0)
+        .inner_size(380.0, h)
         .min_inner_size(300.0, 300.0)
         .always_on_top(on_top)
-        .resizable(true)
-        .build()?;
-    // Dock to the right edge of the monitor the main window is on.
-    if let Some(m) = w.current_monitor()?.or(app.primary_monitor()?) {
-        let (pos, size, scale) = (m.position(), m.size(), m.scale_factor());
-        let width = (380.0 * scale) as u32;
-        let height = size.height.saturating_sub((48.0 * scale) as u32);
-        w.set_size(PhysicalSize::new(width, height))?;
-        w.set_position(PhysicalPosition::new(pos.x + size.width as i32 - width as i32, pos.y))?;
+        .resizable(true);
+    if let Some(x) = x {
+        b = b.position(x, y);
     }
-    let st = app.state::<Arc<AppState>>();
-    let _ = st.svc.store().set_setting("pinned_open", "1");
+    b.build()?;
+    let svc = app.state::<Arc<AppState>>().svc.clone();
+    let _ = svc.store().set_setting("pinned_open", "1");
     Ok(())
+}
+
+/// Opens the panel, or closes it when open. Returns whether it is open now.
+pub fn toggle_pinned(app: &AppHandle) -> tauri::Result<bool> {
+    if let Some(w) = app.get_webview_window("pinned") {
+        w.close()?;
+        return Ok(false);
+    }
+    open_pinned(app)?;
+    Ok(true)
 }
 
 pub fn set_pinned_on_top(app: &AppHandle, on: bool) {
@@ -67,7 +83,7 @@ pub fn set_pinned_on_top(app: &AppHandle, on: bool) {
 
 pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let open = MenuItem::with_id(app, "open", "Open MarketMonitor", true, None::<&str>)?;
-    let pinned = MenuItem::with_id(app, "pinned", "Show pinned panel", true, None::<&str>)?;
+    let pinned = MenuItem::with_id(app, "pinned", "Show / hide pinned panel", true, None::<&str>)?;
     let ontop = CheckMenuItem::with_id(app, "ontop", "Pinned panel always on top", true, on_top_setting(app), None::<&str>)?;
     let refresh = MenuItem::with_id(app, "refresh", "Refresh prices now", true, None::<&str>)?;
     let pause = MenuItem::with_id(app, "pause", "Pause alerts for 1 hour", true, None::<&str>)?;
@@ -86,7 +102,11 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
         match event.id.as_ref() {
             "open" => show_main(app),
             "pinned" => {
-                let _ = open_pinned(app);
+                // Windows are made off the menu handler, or the app's main loop can stall.
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    let _ = toggle_pinned(&app);
+                });
             }
             "ontop" => {
                 let on = !on_top_setting(app);

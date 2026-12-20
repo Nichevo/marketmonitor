@@ -45,7 +45,7 @@ function rows(list: Story[], opts: { showSymbols: boolean; limit: number }): str
 function emptyText(tab: NewsTab, f: NewsFeed | null, symbol: string): string {
   if (!f) return "Loading news…";
   if (f.note) return `${esc(f.note)}. News comes from Newsdesk on this PC (address in Settings, F9).`;
-  if (tab === "this") return `No stories about ${esc(symbol)} lately. Newsdesk only follows the companies in its MarketMonitor list.`;
+  if (tab === "this") return `No stories about ${esc(symbol)} lately. Newsdesk has nothing tagged for it yet.`;
   if (tab === "watchlist") return "No stories about your watchlist companies lately.";
   return "No markets stories lately.";
 }

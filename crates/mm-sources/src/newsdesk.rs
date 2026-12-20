@@ -33,13 +33,18 @@ pub fn base_ok(base: &str) -> bool {
     host == "localhost" || host == "127.0.0.1" || host.starts_with("192.168.") || host.starts_with("10.") || host.ends_with(".local")
 }
 
-/// The stories address for a symbol: since is "7d", "365d" or an ISO date.
+/// The stories address for a company: since is "7d", "365d" or an ISO date.
 pub fn stories_url(base: &str, symbol: &str, since: &str, limit: usize) -> Option<String> {
-    if !base_ok(base) || symbol.is_empty() || !symbol.chars().all(|c| c.is_ascii_alphanumeric() || "^=.-".contains(c)) {
+    entity_url(base, "company", symbol, since, limit)
+}
+
+/// The stories address for any entity `kind:symbol` (company, index, currency, rate, ...).
+pub fn entity_url(base: &str, kind: &str, symbol: &str, since: &str, limit: usize) -> Option<String> {
+    if !base_ok(base) || symbol.is_empty() || !symbol.chars().all(|c| c.is_ascii_alphanumeric() || "^=.-".contains(c)) || !kind.chars().all(|c| c.is_ascii_lowercase()) {
         return None;
     }
     let sym = symbol.replace('^', "%5E").replace('=', "%3D");
-    Some(format!("{}/api/entity/company:{sym}/stories?since={since}&min_outlets=1&limit={limit}", base.trim_end_matches('/')))
+    Some(format!("{}/api/entity/{kind}:{sym}/stories?since={since}&min_outlets=1&limit={limit}", base.trim_end_matches('/')))
 }
 
 /// Times in Newsdesk answers: ISO with or without a zone.
@@ -132,6 +137,82 @@ pub fn market_url(base: &str, days: f64) -> Option<String> {
     Some(format!("{}/api/stories?days={days}&min_outlets=1&theme=markets&sort=score", base.trim_end_matches('/')))
 }
 
+/// Newsdesk's article search (`/api/search`): `query` uses its search words, such as
+/// `"New Zealand dollar" OR RBNZ`. `since` is an ISO date.
+pub fn search_url(base: &str, query: &str, since: &str, limit: usize) -> Option<String> {
+    if !base_ok(base) || query.trim().is_empty() {
+        return None;
+    }
+    let url = format!("{}/api/search", base.trim_end_matches('/'));
+    let limit = limit.to_string();
+    reqwest::Url::parse_with_params(&url, [("q", query), ("since", since), ("sort", "newest"), ("limit", limit.as_str()), ("field", "all")])
+        .ok()
+        .map(|u| u.to_string())
+}
+
+#[derive(Deserialize)]
+struct SearchAnswer {
+    #[serde(default)]
+    rows: Vec<RawArticle>,
+}
+
+#[derive(Deserialize)]
+struct RawArticle {
+    id: serde_json::Value,
+    #[serde(default)]
+    headline: Option<String>,
+    #[serde(default)]
+    en_headline: Option<String>,
+    #[serde(default)]
+    seen_at: Option<String>,
+    #[serde(default)]
+    published_at: Option<String>,
+    #[serde(default)]
+    copies: Option<i64>,
+}
+
+/// Reads a search answer as one-article stories (same headline only once), opening in
+/// Newsdesk's reader.
+pub fn parse_search(text: &str, base: &str) -> Result<Vec<Story>> {
+    let a: SearchAnswer = serde_json::from_str(text).map_err(|e| SourceError::Parse(e.to_string()))?;
+    let mut seen = std::collections::HashSet::new();
+    let mut out = vec![];
+    for r in a.rows {
+        let Some(at) = r.seen_at.as_deref().and_then(parse_time).or_else(|| r.published_at.as_deref().and_then(parse_time)) else { continue };
+        let title = r.en_headline.filter(|t| !t.trim().is_empty()).or(r.headline).unwrap_or_default();
+        if title.trim().is_empty() || !seen.insert(title.trim().to_lowercase()) {
+            continue;
+        }
+        let id = match r.id {
+            serde_json::Value::String(s) => s,
+            other => other.to_string(),
+        };
+        out.push(Story {
+            symbols: vec![],
+            link: format!("{}/read/{id}", base.trim_end_matches('/')),
+            id: format!("a{id}"),
+            title,
+            at,
+            articles: 1 + r.copies.unwrap_or(0),
+            outlets: 1,
+            score: None,
+            market_moving: false,
+            outlet_names: vec![],
+        });
+    }
+    out.sort_by_key(|s| s.at);
+    Ok(out)
+}
+
+pub async fn fetch_search(client: &reqwest::Client, base: &str, query: &str, since: &str, limit: usize) -> Result<Vec<Story>> {
+    let url = search_url(base, query, since, limit).ok_or_else(|| SourceError::BadSymbol(query.into()))?;
+    let r = client.get(url).timeout(std::time::Duration::from_secs(8)).send().await?;
+    if !r.status().is_success() {
+        return Err(SourceError::Status { source_name: "Newsdesk", status: r.status().as_u16() });
+    }
+    parse_search(&r.text().await?, base)
+}
+
 pub async fn fetch_market(client: &reqwest::Client, base: &str, days: f64) -> Result<Vec<Story>> {
     let url = market_url(base, days).ok_or_else(|| SourceError::BadSymbol(base.into()))?;
     let r = client.get(url).timeout(std::time::Duration::from_secs(8)).send().await?;
@@ -142,7 +223,12 @@ pub async fn fetch_market(client: &reqwest::Client, base: &str, days: f64) -> Re
 }
 
 pub async fn fetch_stories(client: &reqwest::Client, base: &str, symbol: &str, since: &str) -> Result<Vec<Story>> {
-    let url = stories_url(base, symbol, since, 200).ok_or_else(|| SourceError::BadSymbol(symbol.into()))?;
+    fetch_entity(client, base, "company", symbol, since).await
+}
+
+/// Stories tagged with `kind:symbol`; none when Newsdesk does not follow it.
+pub async fn fetch_entity(client: &reqwest::Client, base: &str, kind: &str, symbol: &str, since: &str) -> Result<Vec<Story>> {
+    let url = entity_url(base, kind, symbol, since, 200).ok_or_else(|| SourceError::BadSymbol(symbol.into()))?;
     let r = client.get(url).timeout(std::time::Duration::from_secs(5)).send().await?;
     if r.status().as_u16() == 404 {
         // The news app does not follow this company.
@@ -178,6 +264,28 @@ mod tests {
         assert_eq!(s[1].title, "Example Co wins big order");
         assert!(s[1].market_moving);
         assert_eq!(parse_time("2031-01-05T03:00:00Z"), Some(1925348400));
+    }
+
+    #[test]
+    fn search_urls() {
+        let u = search_url(DEFAULT_URL, "\"Example dollar\" OR EXB", "2031-01-01", 20).unwrap();
+        assert!(u.starts_with("http://127.0.0.1:8020/api/search?q=%22Example+dollar%22+OR+EXB&since=2031-01-01"), "{u}");
+        assert!(search_url("https://example.com", "gold", "2031-01-01", 20).is_none());
+        assert_eq!(entity_url(DEFAULT_URL, "currency", "ZZZUSD=X", "7d", 5).unwrap(), "http://127.0.0.1:8020/api/entity/currency:ZZZUSD%3DX/stories?since=7d&min_outlets=1&limit=5");
+        assert!(entity_url(DEFAULT_URL, "Bad:", "X", "7d", 5).is_none());
+    }
+
+    #[test]
+    fn reads_search() {
+        let j = r#"{"total":3,"rows":[
+          {"id":7,"url":"https://example.com/a","headline":"Example dollar slips","seen_at":"2031-01-05T03:00:00+00:00","copies":2},
+          {"id":8,"url":"https://example.com/b","headline":"Example dollar slips","seen_at":"2031-01-05T04:00:00+00:00"},
+          {"id":9,"headline":"Ejemplo","en_headline":"Example bank holds","seen_at":"2031-01-04 01:00:00"}]}"#;
+        let s = parse_search(j, DEFAULT_URL).unwrap();
+        assert_eq!(s.len(), 2);
+        assert_eq!(s[0].title, "Example bank holds");
+        assert_eq!(s[1].link, "http://127.0.0.1:8020/read/7");
+        assert_eq!(s[1].articles, 3);
     }
 
     #[test]

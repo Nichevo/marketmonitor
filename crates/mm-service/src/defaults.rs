@@ -85,6 +85,51 @@ pub fn resolve(typed: &str) -> String {
     t.to_uppercase()
 }
 
+/// Newsdesk searches for symbols that are not companies (indices, currencies, rates,
+/// commodities, crypto): words in the headline, or a country's markets stories.
+/// The Newsdesk entity kind for a fixed (non-company) symbol, once Newsdesk follows it.
+pub fn news_kind(symbol: &str) -> Option<&'static str> {
+    let group = MARKETS.iter().chain(MACRO).find(|x| x.symbol == symbol)?.group;
+    Some(match group {
+        "Currencies" => "currency",
+        "Rates" => "rate",
+        "Commodities" => "commodity",
+        "Crypto" => "crypto",
+        _ => "index",
+    })
+}
+
+/// Newsdesk article search words for a fixed symbol, used until Newsdesk tags it: whole
+/// phrases, so "gold" sports medals and "oil" recipes stay out.
+pub fn news_search(symbol: &str) -> Option<&'static str> {
+    Some(match symbol {
+        "^NZ50" => r#""NZX 50" OR "NZ sharemarket" OR "New Zealand sharemarket" OR "NZ share market" OR "S&P/NZX""#,
+        "^AXJO" => r#""ASX 200" OR "Australian shares" OR "Australian sharemarket" OR "ASX200""#,
+        "^N225" => r#""Nikkei 225" OR "Nikkei average" OR "Nikkei index" OR "Japanese shares" OR "Tokyo stocks""#,
+        "^HSI" => r#""Hang Seng index" OR "Hong Kong stocks" OR "Hong Kong shares""#,
+        "^TWII" => r#"TAIEX OR "Taiwan stocks" OR "Taiwan shares" OR "Taiwan stock market""#,
+        "^FTSE" => r#""FTSE 100" OR "London stocks" OR "London shares""#,
+        "^GDAXI" => r#""DAX index" OR "German DAX" OR "German shares" OR "Frankfurt stocks""#,
+        "^STOXX50E" => r#""Euro Stoxx" OR "STOXX 600" OR "European shares" OR "European stocks""#,
+        "^GSPC" | "ES=F" => r#""S&P 500" OR "Wall Street" OR "US stocks" OR "stock futures""#,
+        "^IXIC" => r#""Nasdaq Composite" OR "Nasdaq index" OR "tech-heavy Nasdaq" OR "Nasdaq 100""#,
+        "^DJI" => r#""Dow Jones" OR "blue-chip Dow""#,
+        "^SOX" => r#""chip stocks" OR chipmakers OR "semiconductor stocks" OR "semiconductor index""#,
+        "^RUT" => r#""Russell 2000" OR "small-cap stocks" OR "small caps""#,
+        "^VIX" => r#"VIX OR "volatility index" OR "fear gauge""#,
+        "NZDUSD=X" | "NZDAUD=X" => r#""New Zealand dollar" OR "kiwi dollar" OR "NZ dollar" OR RBNZ OR "Reserve Bank of New Zealand" OR "Official Cash Rate""#,
+        "AUDUSD=X" => r#""Australian dollar" OR "Aussie dollar" OR "Reserve Bank of Australia""#,
+        "JPY=X" => r#""Japanese yen" OR "the yen" OR "Bank of Japan" OR BOJ"#,
+        "DX-Y.NYB" => r#""dollar index" OR greenback OR "Federal Reserve""#,
+        "^TNX" | "^IRX" => r#""Treasury yields" OR "bond yields" OR "10-year Treasury" OR "Federal Reserve" OR "Fed rate""#,
+        "GC=F" => r#""gold price" OR "gold prices" OR "spot gold" OR bullion OR "gold futures""#,
+        "BZ=F" => r#""oil prices" OR "oil price" OR "Brent crude" OR "crude oil" OR OPEC"#,
+        "HG=F" => r#""copper price" OR "copper prices" OR "copper futures" OR "LME copper""#,
+        "BTC-USD" => r#"bitcoin OR cryptocurrency OR "crypto market""#,
+        _ => return None,
+    })
+}
+
 pub fn label_for(symbol: &str) -> Option<&'static str> {
     MARKETS.iter().chain(MACRO).find(|x| x.symbol == symbol).map(|x| x.label)
 }
@@ -92,6 +137,17 @@ pub fn label_for(symbol: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_fixed_symbol_has_news_searches() {
+        for f in MARKETS.iter().chain(MACRO) {
+            assert!(news_search(f.symbol).is_some(), "{}", f.symbol);
+            assert!(news_kind(f.symbol).is_some(), "{}", f.symbol);
+        }
+        assert_eq!(news_kind("NZDUSD=X"), Some("currency"));
+        assert_eq!(news_kind("^NZ50"), Some("index"));
+        assert_eq!(news_kind("ZZZQ.NZ"), None);
+    }
 
     #[test]
     fn resolves_typed_index_names() {

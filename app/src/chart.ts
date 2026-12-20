@@ -55,6 +55,8 @@ export class Studio {
   private events: CalEvent[] = [];
   private news: Story[] = [];
   /** Bar index → what happened on that bar, for the legend. */
+  /** Height of each indicator pane (RSI, MACD) as a share of the price pane's. */
+  private indRatio = Number(localStorage.getItem("mm.indRatio")) || 0.2;
   private onBar = new Map<number, { ev: CalEvent[]; news: Story[] }>();
   private drawMode: "line" | "hline" | null = null;
   private pending: { t: number; p: number } | null = null;
@@ -171,6 +173,12 @@ export class Studio {
   /** Redraws everything from the current data and settings. */
   render(keepView = false) {
     const range = keepView ? this.chart.timeScale().getVisibleLogicalRange() : null;
+    // Keep the size the person dragged the indicator panes to (as a share of the price pane).
+    const ps = this.chart.panes();
+    if (ps.length > 1 && ps[0].getStretchFactor() > 0) {
+      this.indRatio = Math.min(0.6, Math.max(0.08, ps[1].getStretchFactor() / ps[0].getStretchFactor()));
+      localStorage.setItem("mm.indRatio", this.indRatio.toFixed(3));
+    }
     this.markers?.detach();
     for (const s of [this.main, ...this.extra]) if (s) this.chart.removeSeries(s);
     this.extra = [];
@@ -228,7 +236,6 @@ export class Studio {
       const r = line(d.rsi, C.navy, 1, LineStyle.Solid, pane, "RSI");
       r.createPriceLine({ price: 70, color: C.down, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
       r.createPriceLine({ price: 30, color: C.up, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
-      this.chart.panes()[pane]?.setHeight(80);
       pane++;
     }
     if (this.ov.macd) {
@@ -237,8 +244,12 @@ export class Studio {
       this.extra.push(h);
       line(d.macd.map((m) => m?.macd ?? null), C.navy, 1, LineStyle.Solid, pane, "MACD");
       line(d.macd.map((m) => m?.signal ?? null), C.amber, 1, LineStyle.Solid, pane);
-      this.chart.panes()[pane]?.setHeight(80);
+
     }
+
+    // The price pane stays big: each indicator pane gets a small share of the height.
+    const panes = this.chart.panes();
+    panes.forEach((p, i) => p.setStretchFactor(i === 0 ? 1 : this.indRatio));
 
     // Trend read overlays work on daily history, so show them on daily-or-longer charts.
     const t = this.analysis?.trend;

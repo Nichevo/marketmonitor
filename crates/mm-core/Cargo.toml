@@ -1,0 +1,12 @@
+[package]
+name = "mm-core"
+description = "MarketMonitor calculations: indicators, trend read, long view, market hours, ticker formats. Pure functions, no I/O."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+chrono.workspace = true
+chrono-tz.workspace = true
+serde.workspace = true

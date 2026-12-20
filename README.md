@@ -1,0 +1,72 @@
+# MarketMonitor
+
+A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyboard-first.
+
+- **Workspace** (F2): watchlists with today's sparkline, chart studio, trend read, long view,
+  world markets, macro board (currencies, rates, commodities, crypto) and movers.
+- **Chart studio**: 1D to MAX (back to the first trading day Yahoo has), candles / line / area,
+  20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale, support and
+  resistance, the computed trend line, signal markers, and your own trend lines and levels.
+- **Graph wall** (F3): a small live chart for every market, macro series and watchlist entry.
+- **Trend scanner** (F4): short/medium/long trend, RSI, distance from 52-week high and low, and
+  the latest signal for everything you follow, sortable.
+- **Tray and pinned panel**: closing the window keeps it in the tray. Pin charts (F6) to a narrow
+  always-on-top panel (F7) docked to the right edge of the screen.
+- **Alerts**: a notification when a watchlist share moves 3% in a day (and 6%, 9%…).
+- **Command line**: type `NVDA 5Y`, `ADD FPH.NZ, 2330.TW`, `WL Chips`, `SEARCH fisher paykel`,
+  `PIN`, `WALL`, `SCAN`, `HELP`. Press `/` to jump to it.
+
+## Install
+
+Download the installer from the latest successful run of the **build** workflow (Actions tab,
+artifact `MarketMonitor-windows-installer`) or from a release, and run it. It installs for the
+current user only; no admin rights needed. Windows SmartScreen may warn because the installer is
+not code-signed: choose *More info → Run anyway*.
+
+## Where data is kept
+
+Everything lives in one SQLite file, `data\marketmonitor.db`, under:
+
+1. the folder in the `MARKETMONITOR_HOME` environment variable, if set;
+2. otherwise `D:\Marketmonitor` when a D: drive exists;
+3. otherwise `%APPDATA%\MarketMonitor`.
+
+Each symbol's full history downloads once (daily and monthly back to the start, hourly for two
+years, 5-minute for 60 days). After that only new bars are fetched. 5-minute bars older than 60
+days are folded into hourly bars to keep the file small. Settings → *Delete downloaded prices*
+starts afresh and keeps watchlists, pins and settings.
+
+## Data sources
+
+- Yahoo Finance chart and search endpoints (unofficial, free, may be delayed or change).
+  Quotes every 30 s for markets that are open, every 15 min for closed ones.
+- Stooq daily CSV as a fallback for US share history.
+
+Planned next: news and stories from Newsdesk, economy and sector context from worldmodel, report
+reading with a local model, an economic calendar.
+
+## Build from source
+
+Needs Rust (stable) and Node 22. On Linux also the WebKitGTK dev packages (see the workflow).
+
+```sh
+cd app
+npm ci
+npm run dev          # screens in a browser with made-up demo data
+npx tauri dev        # the desktop app
+npx tauri build      # installer in target/release/bundle/nsis
+cargo test --workspace
+```
+
+## Layout
+
+| Path | What |
+| --- | --- |
+| `crates/mm-core` | Pure calculations: bars, indicators, trend read, long view, symbols, market hours |
+| `crates/mm-sources` | Yahoo and Stooq: URL building and parsing (tested on saved answers) plus fetching |
+| `crates/mm-store` | The SQLite store: bars, quotes, watchlists, pins, settings |
+| `crates/mm-service` | Sync (quotes, history top-ups), chart ranges, scanner, alerts |
+| `app/src-tauri` | Desktop shell: window, tray, pinned panel, poller, commands |
+| `app/src` | Screens (TypeScript, lightweight-charts) |
+
+See `SECURITY.md` for what must never go into this repository.

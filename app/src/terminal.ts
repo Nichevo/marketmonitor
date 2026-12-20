@@ -1,0 +1,774 @@
+// The main window: a terminal workspace with a command line, ticker tape, function keys and
+// panes (watchlists, chart studio, trend read, long view, world markets, macro board, movers,
+// scanner), plus a graph wall, a full scanner, settings and help.
+
+import { api, inTauri, on } from "./api";
+import { DEFAULT_OVERLAYS, Studio, type Overlays, type Style } from "./chart";
+import { $, CLOCKS, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
+import type { Alert, Analysis, AppInfo, Fixed, Found, Movers, Pin, Quote, ScanRow, Watchlist } from "./types";
+import { RANGES } from "./types";
+
+type View = "work" | "wall" | "scan" | "settings" | "help";
+
+const S = {
+  info: null as AppInfo | null,
+  lists: [] as Watchlist[],
+  list: Number(localStorage.getItem("mm.list") ?? 0),
+  quotes: new Map<string, Quote>(),
+  sparks: {} as Record<string, [number, number][]>,
+  symbol: localStorage.getItem("mm.symbol") ?? "^NZ50",
+  range: localStorage.getItem("mm.range") ?? "1Y",
+  analysis: null as Analysis | null,
+  view: "work" as View,
+  wallRange: localStorage.getItem("mm.wallRange") ?? "1D",
+  wallSet: localStorage.getItem("mm.wallSet") ?? "all",
+  scan: [] as ScanRow[],
+  scanSort: "agree",
+  pins: [] as Pin[],
+  settings: {} as Record<string, string>,
+  history: [] as string[],
+  histPos: -1,
+  status: "",
+};
+
+let studio: Studio | null = null;
+const label = (sym: string): string => {
+  const f = [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])].find((x) => x.symbol === sym);
+  return f?.label ?? S.quotes.get(sym)?.name ?? sym;
+};
+const current = () => S.lists.find((w) => w.id === S.list) ?? S.lists[0];
+const listSymbols = () => (current()?.items ?? []).map((i) => i.symbol).filter(Boolean);
+const allWatched = () => [...new Set(S.lists.flatMap((w) => w.items.map((i) => i.symbol)).filter(Boolean))];
+
+function setStatus(msg: string) {
+  S.status = msg;
+  const el = document.querySelector(".status .msg");
+  if (el) el.textContent = msg;
+}
+
+function toast(msg: string) {
+  const t = document.createElement("div");
+  t.className = "toast";
+  t.textContent = msg;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 4500);
+}
+
+// ── Shell ──────────────────────────────────────────────────────────────────
+
+const FKEYS: [string, string, () => void][] = [
+  ["F1", "Help", () => show("help")],
+  ["F2", "Workspace", () => show("work")],
+  ["F3", "Graph wall", () => show("wall")],
+  ["F4", "Scanner", () => show("scan")],
+  ["F5", "Refresh", () => refreshAll(true)],
+  ["F6", "Pin chart", () => pinCurrent()],
+  ["F7", "Pinned panel", () => api.openPinned()],
+  ["F8", "Add tickers", () => addDialog()],
+  ["F9", "Settings", () => show("settings")],
+];
+
+export async function startTerminal(root: HTMLElement) {
+  root.innerHTML = `
+  <div class="shell">
+    <div class="top">
+      <div class="logo"><b>MM</b>MARKETMONITOR</div>
+      <div class="cmd"><span>&gt;</span><input id="cmd" spellcheck="false" autocomplete="off" placeholder="TICKER  ·  NVDA 5Y  ·  ADD FPH.NZ  ·  WALL  ·  HELP"/><div class="hint" hidden></div></div>
+      <div class="grow"></div>
+      <div class="clocks"></div>
+    </div>
+    <div class="tape"><div class="tape-inner"></div></div>
+    <div id="view" style="min-height:0;display:grid"></div>
+    <div class="fkeys">${FKEYS.map(([k, n], i) => `<button data-f="${i}"><b>${k}</b>${n}</button>`).join("")}</div>
+    <div class="status">${inTauri ? "" : `<span class="demo">DEMO DATA, NOT REAL PRICES</span>`}<span class="msg"></span><span class="upd"></span><span class="home"></span></div>
+  </div>`;
+
+  root.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b) => (b.onclick = () => FKEYS[Number(b.dataset.f)][2]()));
+  document.addEventListener("keydown", (e) => {
+    const m = /^F(\d+)$/.exec(e.key);
+    if (m) {
+      const f = FKEYS.find(([k]) => k === e.key);
+      if (f) { e.preventDefault(); f[2](); }
+    } else if (e.key === "Escape") {
+      document.querySelector(".modal")?.remove();
+      studio?.startDrawing(null);
+    } else if (e.key === "/" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") {
+      e.preventDefault();
+      $<HTMLInputElement>("#cmd").focus();
+    }
+  });
+  setupCommandLine();
+  tickClocks();
+  setInterval(tickClocks, 15_000);
+
+  S.info = await api.appInfo();
+  $(".status .home").textContent = `data: ${S.info.home}`;
+  S.settings = await api.settings();
+  await loadLists();
+  await loadQuotes();
+  S.pins = await api.pins();
+  show("work");
+
+  on<Quote[]>("quotes", (qs) => {
+    qs.forEach((q) => S.quotes.set(q.symbol, q));
+    onQuotes();
+  });
+  on<string>("history", (sym) => {
+    if (sym === S.symbol) loadSymbol(S.symbol, false);
+  });
+  on<string>("status", (m) => setStatus(m));
+  on<Alert>("alert", (a) => toast(`${a.title} · ${a.body}`));
+  on("pins-changed", async () => (S.pins = await api.pins()));
+  on("settings-changed", async () => (S.settings = await api.settings()));
+  // In the browser demo, nothing pushes quotes: redraw now and then.
+  if (!inTauri) setInterval(() => onQuotes(), 30_000);
+}
+
+function tickClocks() {
+  const el = document.querySelector(".clocks");
+  if (!el) return;
+  el.innerHTML = CLOCKS.map((c) => {
+    const k = clock(c.tz, c.open);
+    return `<div title="${c.tz}${k.open ? " · open" : " · closed"}"><span class="dot ${k.open ? "open" : ""}"></span>${c.code} ${k.time}</div>`;
+  }).join("");
+}
+
+async function loadLists() {
+  S.lists = await api.watchlists();
+  if (!S.lists.find((w) => w.id === S.list)) S.list = S.lists[0]?.id ?? 0;
+}
+
+async function loadQuotes() {
+  (await api.quotes()).forEach((q) => S.quotes.set(q.symbol, q));
+  await loadSparks();
+}
+
+async function loadSparks() {
+  const syms = [...new Set([...listSymbols(), ...(S.info?.markets ?? []).map((m) => m.symbol), ...(S.info?.macro_board ?? []).map((m) => m.symbol)])];
+  S.sparks = await api.sparklines(syms);
+}
+
+let sparkTimer = 0;
+function onQuotes() {
+  renderTape();
+  const all = [...S.quotes.values()];
+  const newest = Math.max(0, ...all.map((q) => q.updated_at));
+  const failing = all.filter((q) => q.error);
+  const upd = $(".status .upd");
+  upd.textContent = failing.length ? `⚠ ${failing.length}/${all.length} prices failing (${failing[0].error}) · checked ${ago(newest)}` : `prices ${ago(newest)}`;
+  upd.className = failing.length ? "upd err" : "upd";
+  clearTimeout(sparkTimer);
+  sparkTimer = window.setTimeout(async () => {
+    await loadSparks();
+    if (S.view === "work") {
+      renderWatchlist();
+      renderMarkets();
+      renderMacro();
+      renderMovers();
+      renderQuoteHead();
+    } else if (S.view === "wall") renderWall();
+  }, 300);
+}
+
+function renderTape() {
+  const syms = [...(S.info?.markets ?? []).map((m) => m.symbol), ...(S.info?.macro_board ?? []).map((m) => m.symbol), ...allWatched()];
+  const html = [...new Set(syms)].map((s) => {
+    const q = S.quotes.get(s);
+    const c = change(q);
+    return `<span data-s="${esc(s)}"><b>${esc(label(s))}</b>${price(q?.price)} <span class="${tone(c)}">${c == null ? "" : (c >= 0 ? "▲" : "▼") + pct(c).replace(/^[+−]/, "")}</span></span>`;
+  }).join("");
+  const el = $(".tape-inner");
+  if (el.dataset.html !== html) {
+    el.innerHTML = html;
+    el.dataset.html = html;
+    el.querySelectorAll<HTMLElement>("span[data-s]").forEach((x) => (x.onclick = () => openSymbol(x.dataset.s!)));
+  }
+}
+
+function show(v: View) {
+  S.view = v;
+  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings"][i] === v));
+  const el = $("#view");
+  studio?.destroy();
+  studio = null;
+  if (v === "work") renderWork(el);
+  else if (v === "wall") { el.innerHTML = `<div class="wall"></div>`; renderWall(); }
+  else if (v === "scan") renderScanView(el);
+  else if (v === "settings") renderSettings(el);
+  else renderHelp(el);
+  renderTape();
+}
+
+// ── Workspace ──────────────────────────────────────────────────────────────
+
+function pane(code: string, title: string, id: string, tools = "", cls = "") {
+  return `<section class="pane ${cls}" id="${id}"><header><span class="code">${code}</span><span class="title">${title}</span><span class="sp"></span>${tools}</header><div class="body"></div></section>`;
+}
+
+function renderWork(el: HTMLElement) {
+  el.innerHTML = `<div class="work">
+    <div class="col" style="grid-area:w">
+      ${pane("W1", "WATCHLIST", "p-watch", `<button id="wl-add" title="Add tickers (F8)">+ ADD</button><button id="wl-new" title="New watchlist">NEW</button>`, "grow")}
+      ${pane("MV", "MOVERS", "p-movers", `<button id="mv-set" class="tool">LIST</button>`)}
+    </div>
+    <section class="pane" style="grid-area:g" id="p-studio">
+      <header><span class="code">G1</span><span class="title">CHART STUDIO</span><span class="sp"></span>
+        <button id="st-pin" title="Pin this chart to the side panel (F6)">PIN</button><button id="st-reload" title="Download this history again">RELOAD</button></header>
+      <div class="studio-head"></div>
+      <div class="toolbar">
+        ${RANGES.map((r) => `<button class="tool rg" data-r="${r}">${r}</button>`).join("")}
+        <span class="sep"></span>
+        <button class="tool sty" data-s="candles">CANDLE</button><button class="tool sty" data-s="line">LINE</button><button class="tool sty" data-s="area">AREA</button>
+        <span class="sep"></span>
+        ${(["sma20", "sma50", "sma200", "bb", "vol", "rsi", "macd", "sr", "trend", "sig", "log"] as (keyof Overlays)[]).map((k) => `<button class="tool ov" data-o="${k}">${{ sma20: "MA20", sma50: "MA50", sma200: "MA200", bb: "BOLL", vol: "VOL", rsi: "RSI", macd: "MACD", sr: "S/R", trend: "TREND", sig: "SIGNALS", log: "LOG" }[k]}</button>`).join("")}
+        <span class="sep"></span>
+        <button class="tool" id="dr-line" title="Draw a trend line: click start then end">╱ LINE</button><button class="tool" id="dr-h" title="Draw a level">― LEVEL</button><button class="tool" id="dr-clear">CLEAR</button>
+      </div>
+      <div class="chart-wrap"><div class="chart-el"></div><div class="legend"></div><div class="drawing-hint" style="display:none"></div></div>
+    </section>
+    <section class="pane" style="grid-area:b" id="p-read">
+      <header><span class="code">TR</span><span class="title">TREND READ</span><span class="sp"></span><span class="code">LV</span><span class="title">LONG VIEW</span></header>
+      <div class="body"></div>
+    </section>
+    <div class="col" style="grid-area:r">
+      ${pane("M1", "WORLD MARKETS", "p-markets", "", "grow")}
+      ${pane("X1", "MACRO BOARD", "p-macro", "", "grow")}
+    </div>
+  </div>`;
+
+  $("#wl-add").onclick = () => addDialog();
+  $("#wl-new").onclick = async () => {
+    const name = prompt("Name for the new watchlist");
+    if (name?.trim()) { S.list = await api.createWatchlist(name.trim()); await loadLists(); renderWatchlist(); }
+  };
+  $("#mv-set").onclick = () => { moversAll = !moversAll; renderMovers(); };
+  $("#st-pin").onclick = () => pinCurrent();
+  $("#st-reload").onclick = async () => { setStatus(`Downloading ${S.symbol} again…`); await api.redownload(S.symbol); loadSymbol(S.symbol, true); };
+
+  const ov: Overlays = { ...DEFAULT_OVERLAYS, ...JSON.parse(localStorage.getItem("mm.ov") ?? "{}") };
+  studio = new Studio($(".chart-el"), $(".legend"), $(".drawing-hint"));
+  studio.ov = ov;
+  studio.style = (S.settings.chart_style as Style) || "candles";
+  const syncTools = () => {
+    document.querySelectorAll<HTMLButtonElement>(".rg").forEach((b) => b.classList.toggle("on", b.dataset.r === S.range));
+    document.querySelectorAll<HTMLButtonElement>(".sty").forEach((b) => b.classList.toggle("on", b.dataset.s === studio!.style));
+    document.querySelectorAll<HTMLButtonElement>(".ov").forEach((b) => b.classList.toggle("on", studio!.ov[b.dataset.o as keyof Overlays]));
+  };
+  document.querySelectorAll<HTMLButtonElement>(".rg").forEach((b) => (b.onclick = () => { setRange(b.dataset.r!); syncTools(); }));
+  document.querySelectorAll<HTMLButtonElement>(".sty").forEach((b) => (b.onclick = () => {
+    studio!.style = b.dataset.s as Style;
+    api.setSetting("chart_style", studio!.style);
+    studio!.render(true);
+    syncTools();
+  }));
+  document.querySelectorAll<HTMLButtonElement>(".ov").forEach((b) => (b.onclick = () => {
+    const k = b.dataset.o as keyof Overlays;
+    studio!.ov[k] = !studio!.ov[k];
+    localStorage.setItem("mm.ov", JSON.stringify(studio!.ov));
+    studio!.render(true);
+    syncTools();
+  }));
+  $("#dr-line").onclick = () => studio!.startDrawing("line");
+  $("#dr-h").onclick = () => studio!.startDrawing("hline");
+  $("#dr-clear").onclick = () => studio!.clearDrawings();
+  syncTools();
+
+  renderWatchlist();
+  renderMarkets();
+  renderMacro();
+  renderMovers();
+  loadSymbol(S.symbol, true);
+}
+
+function quoteRow(sym: string, name: string, opts: { spark?: boolean; itemId?: number } = {}) {
+  const q = S.quotes.get(sym);
+  const c = change(q);
+  const sel = sym === S.symbol ? "sel" : "";
+  const sp = opts.spark ? `<td class="spark">${miniChart(S.sparks[sym] ?? [], { w: 70, h: 18, base: q?.prev_close })}</td>` : "";
+  const err = q?.error && q.price == null ? ` title="${esc(q.error)}"` : "";
+  return `<tr class="click ${sel}" data-s="${esc(sym)}"${opts.itemId ? ` data-i="${opts.itemId}"` : ""}${err}>
+    <td class="sym">${esc(sym.replace(/^\^/, ""))}</td><td class="name">${esc(name)}</td>${sp}
+    <td class="num">${price(q?.price)}</td><td class="num ${tone(c)}">${pct(c)}</td></tr>`;
+}
+
+function bindRows(root: HTMLElement) {
+  root.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => {
+    r.onclick = () => openSymbol(r.dataset.s!);
+    r.oncontextmenu = async (e) => {
+      e.preventDefault();
+      if (r.dataset.i && confirm(`Remove ${r.dataset.s} from ${current()?.name}?`)) {
+        await api.removeItem(Number(r.dataset.i));
+        await loadLists();
+        renderWatchlist();
+      }
+    };
+  });
+}
+
+function renderWatchlist() {
+  const p = document.querySelector<HTMLElement>("#p-watch .body");
+  if (!p) return;
+  const w = current();
+  const tabs = `<div class="tabs">${S.lists.map((l) => `<button data-l="${l.id}" class="${l.id === w?.id ? "on" : ""}" title="Double-click to rename">${esc(l.name)} <span class="muted">${l.items.length}</span></button>`).join("")}</div>`;
+  let rows = "";
+  if (!w || !w.items.length) {
+    rows = `<div class="empty">This list is empty. Press <code>F8</code> or type <code>ADD NVDA, FPH.NZ, 2330.TW</code> in the command line. Paste a whole list at once (one per line or comma separated). Use Yahoo symbols: NZ shares end in <code>.NZ</code>, Australian in <code>.AX</code>. Unlisted companies can be added as <code>Name (private)</code>.</div>`;
+  } else {
+    rows = `<table class="t"><thead><tr><th>SYM</th><th>NAME</th><th>TODAY</th><th class="num">LAST</th><th class="num">CHG</th></tr></thead><tbody>${w.items
+      .map((i) => (i.symbol ? quoteRow(i.symbol, S.quotes.get(i.symbol)?.name ?? "", { spark: true, itemId: i.id }) : `<tr data-i="${i.id}"><td class="sym muted" colspan="5">${esc(i.label)} <span class="chip flat">unlisted</span></td></tr>`))
+      .join("")}</tbody></table>`;
+  }
+  p.innerHTML = tabs + `<div>${rows}</div>`;
+  p.querySelectorAll<HTMLButtonElement>(".tabs button").forEach((b) => {
+    b.onclick = async () => {
+      S.list = Number(b.dataset.l);
+      localStorage.setItem("mm.list", String(S.list));
+      await loadSparks();
+      renderWatchlist();
+      renderMovers();
+    };
+    b.ondblclick = async () => {
+      const l = S.lists.find((x) => x.id === Number(b.dataset.l))!;
+      const name = prompt("Rename watchlist (leave empty to delete it)", l.name);
+      if (name === null) return;
+      if (name.trim()) await api.renameWatchlist(l.id, name.trim());
+      else if (S.lists.length > 1 && confirm(`Delete the watchlist ${l.name}?`)) await api.deleteWatchlist(l.id);
+      await loadLists();
+      renderWatchlist();
+    };
+  });
+  bindRows(p);
+}
+
+function fixedTable(list: Fixed[]) {
+  let g = "";
+  const rows = list.map((f) => {
+    const head = f.group !== g ? `<tr class="grp"><td colspan="5">${esc(f.group)}</td></tr>` : "";
+    g = f.group;
+    return head + quoteRow(f.symbol, f.label, { spark: true });
+  });
+  return `<table class="t"><tbody>${rows.join("")}</tbody></table>`;
+}
+
+function renderMarkets() {
+  const p = document.querySelector<HTMLElement>("#p-markets .body");
+  if (!p || !S.info) return;
+  p.innerHTML = fixedTable(S.info.markets);
+  p.querySelectorAll(".name").forEach((n) => n.remove());
+  bindRows(p);
+}
+
+function renderMacro() {
+  const p = document.querySelector<HTMLElement>("#p-macro .body");
+  if (!p || !S.info) return;
+  p.innerHTML = fixedTable(S.info.macro_board);
+  p.querySelectorAll(".name").forEach((n) => n.remove());
+  bindRows(p);
+}
+
+let moversAll = false;
+async function renderMovers() {
+  const p = document.querySelector<HTMLElement>("#p-movers .body");
+  if (!p) return;
+  const syms = moversAll ? allWatched() : listSymbols();
+  document.querySelector("#mv-set")!.textContent = moversAll ? "ALL LISTS" : "THIS LIST";
+  if (!syms.length) { p.innerHTML = `<div class="empty">Movers appear once the watchlist has tickers.</div>`; return; }
+  const m: Movers = await api.movers(syms, 5);
+  const row = (q: Quote) => quoteRow(q.symbol, q.name ?? "");
+  p.innerHTML = `<table class="t"><tbody>
+    <tr class="grp"><td colspan="5">RISING ${m.rising} · FALLING ${m.falling}</td></tr>
+    ${m.up.map(row).join("")}${m.down.length && m.up.length ? `<tr class="grp"><td colspan="5"></td></tr>` : ""}${m.down.map(row).join("")}</tbody></table>`;
+  p.querySelectorAll(".name").forEach((n) => n.remove());
+  bindRows(p);
+}
+
+// ── Symbol, chart and read ─────────────────────────────────────────────────
+
+function openSymbol(sym: string) {
+  sym = sym.trim().toUpperCase();
+  if (!sym) return;
+  if (S.view !== "work") show("work");
+  loadSymbol(sym, true);
+}
+
+function setRange(r: string) {
+  S.range = r;
+  localStorage.setItem("mm.range", r);
+  loadSymbol(S.symbol, true);
+}
+
+let loadSeq = 0;
+async function loadSymbol(sym: string, fit: boolean) {
+  const seq = ++loadSeq;
+  S.symbol = sym;
+  localStorage.setItem("mm.symbol", sym);
+  document.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => r.classList.toggle("sel", r.dataset.s === sym));
+  renderQuoteHead();
+  setStatus(`Loading ${sym} ${S.range}…`);
+  try {
+    const [chart, an] = await Promise.all([api.chart(sym, S.range), api.analysis(sym).catch(() => null)]);
+    if (seq !== loadSeq || !studio) return;
+    S.analysis = an;
+    if (fit) studio.setData(chart, an);
+    else { studio.setData(chart, an); }
+    renderQuoteHead(chart.change_pct);
+    renderRead();
+    setStatus(chart.bars.length ? `${sym} · ${chart.bars.length} bars of ${chart.bar_label}` : `No prices for ${sym} yet. Check the symbol (try SEARCH ${sym}).`);
+  } catch (e) {
+    setStatus(`Could not load ${sym}: ${e}`);
+  }
+}
+
+function renderQuoteHead(rangeChange?: number | null) {
+  const el = document.querySelector<HTMLElement>(".studio-head");
+  if (!el) return;
+  const q = S.quotes.get(S.symbol) ?? S.analysis?.quote ?? null;
+  const c = change(q);
+  const rc = rangeChange !== undefined ? rangeChange : (el.dataset.rc ? Number(el.dataset.rc) : null);
+  if (rangeChange !== undefined) el.dataset.rc = rangeChange == null ? "" : String(rangeChange);
+  const a = S.analysis?.symbol === S.symbol ? S.analysis : null;
+  el.innerHTML = `<span class="s">${esc(S.symbol)}</span><span class="n">${esc(label(S.symbol))}</span>
+    <span class="p">${price(q?.price)}</span><span class="${tone(c)}">${q?.prev_close && q?.price != null ? (c! >= 0 ? "▲ " : "▼ ") + price(Math.abs(q.price - q.prev_close)) : ""} ${pct(c)}</span>
+    <span class="muted">${esc(q?.currency ?? "")}</span>
+    <span class="muted">${S.range} <span class="${tone(rc)}">${pct(rc)}</span></span>
+    <span class="muted">day ${price(q?.day_low)}–${price(q?.day_high)}</span>
+    <span class="muted">vol ${big(q?.volume)}${a?.avg_volume ? ` (avg ${big(a.avg_volume)})` : ""}</span>
+    ${a ? `<span><span class="dot ${a.open ? "open" : ""}"></span> ${esc(a.exchange)} ${a.open ? "open" : "closed"}</span>` : ""}
+    ${q?.error ? `<span class="err" title="${esc(q.error)}">⚠ last fetch failed</span>` : ""}`;
+}
+
+function renderRead() {
+  const p = document.querySelector<HTMLElement>("#p-read .body");
+  if (!p) return;
+  const a = S.analysis;
+  if (!a) { p.innerHTML = `<div class="empty">No analysis yet.</div>`; return; }
+  const t = a.trend;
+  const returns = `<div class="returns">${a.returns.map(([k, v]) => `<div><small>${k}</small><span class="${tone(v)}">${pct(v, 1)}</span></div>`).join("")}</div>`;
+  const left = t
+    ? `<div class="trio">${([["SHORT", t.short], ["MEDIUM", t.medium], ["LONG", t.long]] as [string, string | null][]).map(([k, d]) => `<div><small>${k}</small><b class="${dirTone(d)}">${dirArrow(d)} ${d ?? "—"}</b></div>`).join("")}</div>
+      <table class="t"><tbody>${t.rows.map((r) => `<tr><td class="muted">${esc(r.label)}</td><td class="${r.tone > 0 ? "up" : r.tone < 0 ? "down" : ""}">${esc(r.value)}</td><td class="muted">${esc(r.why)}</td></tr>`).join("")}
+      <tr><td class="muted">Levels</td><td>S1 <span class="up">${price(t.support)}</span> · R1 <span class="down">${price(t.resistance)}</span></td><td class="muted">52w ${price(t.low_52w)}–${price(t.high_52w)}</td></tr></tbody></table>`
+    : `<div class="empty">Not enough daily history for a trend read yet.</div>`;
+  const L = a.long;
+  const right = `${returns}
+    ${L ? `<div class="kv">
+      <span class="k">History</span><span>${L.years.toFixed(0)} years${a.first_bar ? ` (since ${dateStr(a.first_bar)})` : ""}</span>
+      <span class="k">Growth a year</span><span class="${tone(L.growth_a_year)}">${pct(L.growth_a_year * 100, 1)}</span>
+      <span class="k">Worst fall</span><span class="down">${pct(L.worst_fall * 100, 0)} (${L.worst_fall_year})</span>
+      <span class="k">Years up</span><span>${L.years_up} of ${L.full_years}</span>
+      <span class="k">vs 4-yr average</span><span class="${tone(L.vs_4y_average)}">${pct((L.vs_4y_average ?? NaN) * 100, 0)}</span>
+      </div>` : `<div class="empty">Long view needs a year of monthly history.</div>`}
+    <div>${(t?.signals ?? []).slice(-5).reverse().map((s) => `<div class="sig"><small>${dateStr(s.t)}</small><span class="${s.tone > 0 ? "up" : s.tone < 0 ? "down" : ""}">${esc(s.text)}</span></div>`).join("")}</div>`;
+  p.innerHTML = `<div class="read"><div>${left}</div><div>${right}</div></div>`;
+}
+
+async function pinCurrent() {
+  const r = ["1D", "5D", "1M", "3M", "6M", "1Y"].includes(S.range) ? S.range : "1D";
+  await api.addPin("chart", S.symbol, r);
+  S.pins = await api.pins();
+  toast(`Pinned ${S.symbol} (${r}). F7 opens the pinned panel.`);
+}
+
+// ── Graph wall ─────────────────────────────────────────────────────────────
+
+async function renderWall() {
+  const el = document.querySelector<HTMLElement>(".wall");
+  if (!el || !S.info) return;
+  const sets: [string, string, string[]][] = [
+    ["markets", "World markets", S.info.markets.map((m) => m.symbol)],
+    ["macro", "Currencies, rates, commodities", S.info.macro_board.map((m) => m.symbol)],
+    ...S.lists.map((w) => [`wl${w.id}`, w.name, w.items.map((i) => i.symbol).filter(Boolean)] as [string, string, string[]]),
+  ];
+  const chosen = S.wallSet === "all" ? sets : sets.filter((s) => s[0] === S.wallSet);
+  const bar = `<div class="wall-bar">
+    ${["1D", "5D", "1M", "3M", "6M", "1Y", "5Y"].map((r) => `<button class="tool wr ${r === S.wallRange ? "on" : ""}" data-r="${r}">${r}</button>`).join("")}
+    <span class="sep" style="width:1px;height:16px;background:var(--line)"></span>
+    <button class="tool ws ${S.wallSet === "all" ? "on" : ""}" data-w="all">ALL</button>
+    ${sets.map((s) => `<button class="tool ws ${S.wallSet === s[0] ? "on" : ""}" data-w="${s[0]}">${esc(s[1].toUpperCase())}</button>`).join("")}
+    <span class="muted" style="margin-left:8px">Click a chart to open it in the studio.</span></div>`;
+  const syms = [...new Set(chosen.flatMap((s) => s[2]))];
+  let series: Record<string, [number, number][]> = {};
+  let base: Record<string, number | null> = {};
+  if (S.wallRange === "1D") {
+    series = S.sparks;
+    syms.forEach((s) => (base[s] = S.quotes.get(s)?.prev_close ?? null));
+    const missing = syms.filter((s) => !series[s]);
+    if (missing.length) Object.assign(series, await api.sparklines(missing));
+  } else {
+    const charts = await Promise.all(syms.map((s) => api.chart(s, S.wallRange).catch(() => null)));
+    charts.forEach((c, i) => {
+      if (!c) return;
+      series[syms[i]] = c.bars.map((b) => [b.t, b.c]);
+      base[syms[i]] = c.bars[0]?.o ?? null;
+    });
+  }
+  const card = (s: string) => {
+    const q = S.quotes.get(s);
+    const pts = series[s] ?? [];
+    const b = base[s];
+    const c = S.wallRange === "1D" ? change(q) : pts.length && b ? (pts[pts.length - 1][1] / b - 1) * 100 : null;
+    return `<div class="card" data-s="${esc(s)}"><div class="row"><b>${esc(label(s))}</b><span class="${tone(c)}">${pct(c)}</span></div>
+      <div class="row muted"><span>${esc(s)}</span><span>${price(q?.price)}</span></div>${miniChart(pts, { w: 230, h: 74, base: b, labels: true })}</div>`;
+  };
+  el.innerHTML = bar + chosen.map(([, name, list]) => (list.length ? `<h3>${esc(name)}</h3><div class="wall-grid">${list.map(card).join("")}</div>` : "")).join("");
+  el.querySelectorAll<HTMLButtonElement>(".wr").forEach((b) => (b.onclick = () => { S.wallRange = b.dataset.r!; localStorage.setItem("mm.wallRange", S.wallRange); renderWall(); }));
+  el.querySelectorAll<HTMLButtonElement>(".ws").forEach((b) => (b.onclick = () => { S.wallSet = b.dataset.w!; localStorage.setItem("mm.wallSet", S.wallSet); renderWall(); }));
+  el.querySelectorAll<HTMLElement>(".card").forEach((c) => (c.onclick = () => openSymbol(c.dataset.s!)));
+}
+
+// ── Scanner ────────────────────────────────────────────────────────────────
+
+async function renderScanView(el: HTMLElement) {
+  el.innerHTML = `<div class="full">${pane("SC", "TREND SCANNER", "p-scan", `<span class="muted">all watchlists + world markets · click a header to sort · click a row to chart it</span>`, "grow")}</div>`;
+  const syms = [...new Set([...allWatched(), ...(S.info?.markets ?? []).map((m) => m.symbol)])];
+  setStatus(`Scanning ${syms.length} symbols…`);
+  S.scan = await api.scanner(syms);
+  setStatus(`Scanned ${S.scan.length} of ${syms.length} (the rest have no daily history yet).`);
+  drawScan();
+}
+
+function drawScan() {
+  const p = document.querySelector<HTMLElement>("#p-scan .body");
+  if (!p) return;
+  const rank = (d: string | null) => (d === "Up" ? 1 : d === "Down" ? -1 : 0);
+  const key: Record<string, (r: ScanRow) => number | string> = {
+    symbol: (r) => r.symbol, agree: (r) => -(r.agree * 10 + rank(r.medium) * 3 + rank(r.short)), short: (r) => -rank(r.short), medium: (r) => -rank(r.medium),
+    long: (r) => -rank(r.long), rsi: (r) => -(r.rsi ?? 0), high: (r) => -r.from_high_pct, low: (r) => r.from_low_pct, chg: (r) => -(change(S.quotes.get(r.symbol)) ?? -999),
+  };
+  const k = key[S.scanSort] ?? key.agree;
+  const rows = [...S.scan].sort((a, b) => { const x = k(a), y = k(b); return x < y ? -1 : x > y ? 1 : 0; });
+  const d = (x: string | null) => `<span class="${dirTone(x)}">${dirArrow(x)} ${x ?? "—"}</span>`;
+  const th = (id: string, t: string, num = false) => `<th class="${num ? "num" : ""}" data-k="${id}" style="cursor:pointer">${t}${S.scanSort === id ? " ▾" : ""}</th>`;
+  p.innerHTML = `<table class="t"><thead><tr>${th("symbol", "SYMBOL")}<th>NAME</th>${th("chg", "TODAY", true)}${th("agree", "ALIGNED")}${th("short", "SHORT")}${th("medium", "MEDIUM")}${th("long", "LONG")}${th("rsi", "RSI", true)}${th("high", "VS 52W HIGH", true)}${th("low", "VS 52W LOW", true)}<th>LATEST SIGNAL</th></tr></thead><tbody>
+  ${rows.map((r) => {
+    const c = change(S.quotes.get(r.symbol));
+    const rs = r.rsi == null ? "—" : r.rsi.toFixed(0);
+    const rsTone = r.rsi == null ? "" : r.rsi > 70 ? "down" : r.rsi < 30 ? "up" : "";
+    return `<tr class="click" data-s="${esc(r.symbol)}"><td class="sym">${esc(r.symbol)}</td><td class="name">${esc(label(r.symbol))}</td><td class="num ${tone(c)}">${pct(c)}</td>
+      <td>${r.agree > 0 ? `<span class="chip up">ALL UP</span>` : r.agree < 0 ? `<span class="chip down">ALL DOWN</span>` : `<span class="chip flat">MIXED</span>`}</td>
+      <td>${d(r.short)}</td><td>${d(r.medium)}</td><td>${d(r.long)}</td><td class="num ${rsTone}">${rs}</td>
+      <td class="num ${tone(r.from_high_pct)}">${pct(r.from_high_pct, 1)}</td><td class="num">${pct(r.from_low_pct, 1)}</td>
+      <td>${r.latest ? `<span class="muted">${dateStr(r.latest.t)}</span> <span class="${r.latest.tone > 0 ? "up" : r.latest.tone < 0 ? "down" : ""}">${esc(r.latest.text)}</span>` : ""}</td></tr>`;
+  }).join("")}</tbody></table>`;
+  p.querySelectorAll<HTMLElement>("th[data-k]").forEach((h) => (h.onclick = () => { S.scanSort = h.dataset.k!; drawScan(); }));
+  p.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => (r.onclick = () => openSymbol(r.dataset.s!)));
+}
+
+// ── Settings and help ──────────────────────────────────────────────────────
+
+function renderSettings(el: HTMLElement) {
+  const s = S.settings;
+  el.innerHTML = `<div class="full"><section class="pane grow"><header><span class="code">F9</span><span class="title">SETTINGS</span></header><div class="body settings">
+    <div class="box"><h4>Prices</h4>
+      <label>Refresh open markets every <input type="number" min="10" step="5" data-k="quote_secs" value="${esc(s.quote_secs)}"> seconds</label>
+      <label>Refresh closed markets every <input type="number" min="60" step="60" data-k="closed_secs" value="${esc(s.closed_secs)}"> seconds</label>
+    </div>
+    <div class="box"><h4>Alerts</h4>
+      <label>Notify when a watchlist share moves <input type="number" min="0" step="0.5" data-k="alert_step_pct" value="${esc(s.alert_step_pct)}"> % in a day (0 = off; again at each further step)</label>
+      <label><button class="tool" id="pause1">Pause alerts 1 hour</button><button class="tool" id="pause0">Resume alerts</button></label>
+    </div>
+    <div class="box"><h4>Window</h4>
+      <label><input type="checkbox" data-k="close_to_tray" ${s.close_to_tray !== "0" ? "checked" : ""}> Closing the window keeps MarketMonitor running in the tray</label>
+      <label><input type="checkbox" data-k="pinned_on_top" ${s.pinned_on_top !== "0" ? "checked" : ""}> Pinned panel stays on top of other windows</label>
+      <label><button class="tool" id="openpin">Open pinned panel</button><button class="tool" id="closepin">Close pinned panel</button></label>
+    </div>
+    <div class="box"><h4>Data</h4>
+      <div>Prices and history are saved in <code>${esc(S.info?.home ?? "")}\\data</code>. History downloads once, then only new bars are fetched.</div>
+      <label><button class="tool" id="cleardl">Delete downloaded prices</button><span class="muted">keeps watchlists, pins and settings; everything downloads again</span></label>
+    </div>
+    <div class="box"><h4>Coming in later versions</h4><div class="muted">News and company stories from Newsdesk, economy and sector context from worldmodel, report reading with a local model, economic calendar.</div></div>
+    <div class="muted">MarketMonitor ${esc(S.info?.version ?? "")}. Prices from Yahoo Finance (unofficial, can be delayed), Stooq as a fallback for US daily history.</div>
+  </div></section></div>`;
+  el.querySelectorAll<HTMLInputElement>("input[data-k]").forEach((i) => (i.onchange = async () => {
+    const v = i.type === "checkbox" ? (i.checked ? "1" : "0") : i.value;
+    await api.setSetting(i.dataset.k!, v);
+    S.settings[i.dataset.k!] = v;
+    setStatus(`Saved ${i.dataset.k}`);
+  }));
+  $("#pause1").onclick = () => { api.pauseAlerts(60); setStatus("Alerts paused for an hour"); };
+  $("#pause0").onclick = () => { api.pauseAlerts(0); setStatus("Alerts on"); };
+  $("#openpin").onclick = () => api.openPinned();
+  $("#closepin").onclick = () => api.closePinned();
+  $("#cleardl").onclick = async () => { if (confirm("Delete all downloaded prices? They will download again.")) { await api.clearDownloads(); setStatus("Downloaded prices deleted"); } };
+}
+
+function renderHelp(el: HTMLElement) {
+  const rows: [string, string][] = [
+    ["NVDA", "Open a symbol in the chart studio (Yahoo symbols: FPH.NZ, BHP.AX, 2330.TW, ^NZ50, NZDUSD=X, GC=F)"],
+    ["NVDA 5Y", "Open with a range: 1D 5D 1M 3M 6M YTD 1Y 5Y 10Y 20Y MAX"],
+    ["5Y", "Change the range of the current chart"],
+    ["ADD NVDA, AMD", "Add to the current watchlist (or F8 to paste a list)"],
+    ["RM NVDA", "Remove from the current watchlist (or right-click the row)"],
+    ["WL Chips", "Switch to a watchlist, making it if new"],
+    ["SEARCH fisher paykel", "Find a symbol by name (also ? fisher)"],
+    ["PIN / PIN NVDA 1D", "Pin a chart to the side panel; UNPIN NVDA removes it"],
+    ["PANEL", "Open the pinned side panel"],
+    ["WALL / SCAN / SET / HELP", "Graph wall, trend scanner, settings, this page"],
+    ["REFRESH", "Fetch prices now"],
+    ["MA20 MA50 MA200 BOLL RSI MACD VOL LOG", "Toggle a chart overlay"],
+  ];
+  el.innerHTML = `<div class="full"><section class="pane grow"><header><span class="code">F1</span><span class="title">HELP</span></header><div class="body help">
+    <p>Type in the command line at the top (press <code>/</code> to jump there), then Enter. Arrow keys recall earlier commands.</p>
+    <table>${rows.map(([c, d]) => `<tr><td><code>${esc(c)}</code></td><td>${esc(d)}</td></tr>`).join("")}</table>
+    <p><b>Chart studio.</b> Ranges go back to the first trading day Yahoo has. Candles, line or area; 20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale. S/R draws the support (S1) and resistance (R1) found from recent swing lows and highs, TREND the line through the latest swing points, SIGNALS marks crosses and RSI turns. Draw your own trend lines and levels with ╱ LINE and ― LEVEL; they are kept per symbol. The trend read under the chart explains each call.</p>
+    <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top.</p>
+    <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, and again at 6%, 9%… Change the step in Settings or pause from the tray.</p>
+  </div></section></div>`;
+}
+
+// ── Command line ───────────────────────────────────────────────────────────
+
+function setupCommandLine() {
+  const input = $<HTMLInputElement>("#cmd");
+  const hint = $<HTMLElement>(".cmd .hint");
+  let found: Found[] = [];
+  let sel = -1;
+  let timer = 0;
+  const closeHint = () => { hint.hidden = true; found = []; sel = -1; };
+  const drawHint = () => {
+    hint.hidden = !found.length;
+    hint.innerHTML = found.map((f, i) => `<div class="${i === sel ? "on" : ""}" data-i="${i}"><b>${esc(f.symbol)}</b><span>${esc(f.name)}</span><span class="muted">${esc(f.exchange)} · ${esc(f.kind)}</span></div>`).join("");
+    hint.querySelectorAll<HTMLElement>("div").forEach((d) => (d.onmousedown = (e) => { e.preventDefault(); pick(found[Number(d.dataset.i)]); }));
+  };
+  const pick = (f: Found) => {
+    const v = input.value.trim().toUpperCase();
+    closeHint();
+    if (/^ADD\b/.test(v)) run(`ADD ${f.symbol}`);
+    else openSymbol(f.symbol);
+    input.value = "";
+  };
+  input.addEventListener("input", () => {
+    clearTimeout(timer);
+    const v = input.value.trim();
+    const q = /^(\?|SEARCH)\s+(.+)/i.exec(v)?.[2];
+    if (!q || q.length < 2) { closeHint(); return; }
+    timer = window.setTimeout(async () => {
+      try { found = await api.search(q); sel = -1; drawHint(); } catch { closeHint(); }
+    }, 300);
+  });
+  input.addEventListener("blur", () => setTimeout(closeHint, 150));
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" && found.length) { sel = Math.min(found.length - 1, sel + 1); drawHint(); e.preventDefault(); }
+    else if (e.key === "ArrowUp" && found.length) { sel = Math.max(0, sel - 1); drawHint(); e.preventDefault(); }
+    else if (e.key === "ArrowUp" && S.history.length) { S.histPos = Math.max(0, (S.histPos < 0 ? S.history.length : S.histPos) - 1); input.value = S.history[S.histPos]; e.preventDefault(); }
+    else if (e.key === "ArrowDown" && S.histPos >= 0) { S.histPos = Math.min(S.history.length, S.histPos + 1); input.value = S.history[S.histPos] ?? ""; e.preventDefault(); }
+    else if (e.key === "Enter") {
+      e.preventDefault();
+      if (sel >= 0 && found[sel]) { pick(found[sel]); return; }
+      const v = input.value.trim();
+      if (!v) return;
+      S.history.push(v);
+      S.histPos = -1;
+      input.value = "";
+      closeHint();
+      run(v);
+    } else if (e.key === "Escape") { input.value = ""; closeHint(); input.blur(); }
+  });
+}
+
+const OVERLAY_WORDS: Record<string, keyof Overlays> = { MA20: "sma20", MA50: "sma50", MA200: "sma200", BOLL: "bb", BB: "bb", RSI: "rsi", MACD: "macd", VOL: "vol", LOG: "log", SR: "sr", "S/R": "sr", TREND: "trend", SIGNALS: "sig" };
+
+async function run(raw: string) {
+  const [w0, ...rest] = raw.trim().split(/\s+/);
+  const word = w0.toUpperCase();
+  const arg = rest.join(" ");
+  const U = arg.toUpperCase();
+  try {
+    switch (word) {
+      case "HELP": case "H": return show("help");
+      case "WALL": case "GRAPHS": return show("wall");
+      case "SCAN": case "SCANNER": return show("scan");
+      case "SET": case "SETTINGS": return show("settings");
+      case "WORK": case "HOME": return show("work");
+      case "REFRESH": case "R": return refreshAll(true);
+      case "PANEL": return api.openPinned();
+      case "ADD": {
+        if (!arg) return addDialog();
+        const n = await api.addItems(S.list, arg);
+        await loadLists();
+        await loadSparks();
+        if (S.view === "work") renderWatchlist();
+        return setStatus(`Added ${n} to ${current()?.name}. Prices and history download in the background.`);
+      }
+      case "RM": case "DEL": case "REMOVE": {
+        const w = current();
+        const it = w?.items.find((i) => i.symbol === U || i.label.toUpperCase() === U);
+        if (!it) return setStatus(`${U} is not in ${w?.name}`);
+        await api.removeItem(it.id);
+        await loadLists();
+        if (S.view === "work") renderWatchlist();
+        return setStatus(`Removed ${U}`);
+      }
+      case "WL": {
+        if (!arg) return setStatus(`Watchlists: ${S.lists.map((l) => l.name).join(", ")}`);
+        let l = S.lists.find((x) => x.name.toUpperCase() === U);
+        if (!l) { const id = await api.createWatchlist(arg); await loadLists(); l = S.lists.find((x) => x.id === id); }
+        S.list = l!.id;
+        localStorage.setItem("mm.list", String(S.list));
+        await loadSparks();
+        if (S.view !== "work") show("work"); else { renderWatchlist(); renderMovers(); }
+        return;
+      }
+      case "PIN": {
+        if (!arg) return pinCurrent();
+        const [sym, r] = U.split(/\s+/);
+        await api.addPin("chart", sym, r && RANGES.includes(r as never) ? r : "1D");
+        return toast(`Pinned ${sym}`);
+      }
+      case "UNPIN": {
+        const p = S.pins.find((x) => x.symbol === (U || S.symbol));
+        if (p) { await api.removePin(p.id); S.pins = await api.pins(); }
+        return setStatus(p ? `Unpinned ${p.symbol}` : "Not pinned");
+      }
+      case "SEARCH": case "?": {
+        const f = await api.search(arg);
+        return setStatus(f.length ? `Found: ${f.map((x) => `${x.symbol} (${x.name})`).join(" · ")}` : `Nothing found for ${arg}`);
+      }
+    }
+    if (OVERLAY_WORDS[word] && studio) {
+      const k = OVERLAY_WORDS[word];
+      studio.ov[k] = !studio.ov[k];
+      localStorage.setItem("mm.ov", JSON.stringify(studio.ov));
+      studio.render(true);
+      document.querySelectorAll<HTMLButtonElement>(".ov").forEach((b) => b.classList.toggle("on", studio!.ov[b.dataset.o as keyof Overlays]));
+      return;
+    }
+    if (RANGES.includes(word as never)) { if (S.view !== "work") show("work"); return setRange(word); }
+    // Otherwise a symbol, maybe with a range: "NVDA 5Y".
+    if (rest.length && RANGES.includes(U as never)) { S.range = U; localStorage.setItem("mm.range", U); }
+    openSymbol(word);
+  } catch (e) {
+    setStatus(`${word}: ${e}`);
+  }
+}
+
+async function refreshAll(now: boolean) {
+  if (now) await api.refreshNow();
+  setStatus("Fetching prices…");
+  await loadQuotes();
+  onQuotes();
+}
+
+function addDialog() {
+  const w = current();
+  if (!w) return;
+  const m = document.createElement("div");
+  m.className = "modal";
+  m.innerHTML = `<div><header style="display:flex;padding:4px 8px;background:var(--head);border-bottom:1px solid var(--line)"><b>Add to ${esc(w.name)}</b></header>
+    <div style="padding:8px"><div class="muted" style="margin-bottom:6px">Paste tickers, one per line or separated by commas. Yahoo symbols work best (FPH.NZ, BHP.AX, 2330.TW, NVDA). Formats like NZE:FPH or TPE:2330 are converted. Use <code>Name (private)</code> for unlisted companies.</div>
+    <textarea spellcheck="false" placeholder="NVDA&#10;FPH.NZ&#10;2330.TW"></textarea></div>
+    <div class="foot"><button class="tool" data-x>Cancel</button><button class="tool on" data-ok>Add</button></div></div>`;
+  document.body.appendChild(m);
+  const ta = m.querySelector("textarea")!;
+  ta.focus();
+  m.querySelector<HTMLElement>("[data-x]")!.onclick = () => m.remove();
+  m.onclick = (e) => { if (e.target === m) m.remove(); };
+  m.querySelector<HTMLElement>("[data-ok]")!.onclick = async () => {
+    const n = await api.addItems(w.id, ta.value);
+    m.remove();
+    await loadLists();
+    await loadSparks();
+    if (S.view === "work") { renderWatchlist(); renderMovers(); }
+    setStatus(`Added ${n} to ${w.name}. Prices and history download in the background.`);
+  };
+}

@@ -1,0 +1,17 @@
+//! MarketMonitor's engine. The desktop window calls into this; nothing here knows about windows.
+//!
+//! - [`paths`]: where the data folder is.
+//! - [`defaults`]: the market and macro symbols every install watches.
+//! - [`charts`]: chart data for a range, with indicators (pure, tested).
+//! - [`scan`]: the trend scanner and movers (pure, tested).
+//! - [`alerts`]: which moves are worth a notification (pure, tested).
+//! - [`sync`]: fetches quotes and history and saves them (network).
+
+pub mod alerts;
+pub mod charts;
+pub mod defaults;
+pub mod paths;
+pub mod scan;
+pub mod sync;
+
+pub use sync::Service;

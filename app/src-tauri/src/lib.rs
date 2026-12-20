@@ -1,0 +1,97 @@
+//! The desktop shell: the main terminal window, the tray icon, the pinned always-on-top panel,
+//! the background poller and the commands the screens call. All the work is in `mm-service`.
+
+mod commands;
+mod poller;
+mod windows;
+
+use mm_service::Service;
+use std::sync::atomic::AtomicI64;
+use std::sync::Arc;
+use tauri::{Manager, WindowEvent};
+
+pub struct AppState {
+    pub svc: Arc<Service>,
+    /// Unix time until which move alerts are paused.
+    pub alerts_paused_until: AtomicI64,
+    /// Wakes the poller early ("refresh now").
+    pub poke: tokio::sync::Notify,
+    /// Set while the app is quitting from the tray, so closing the window really closes.
+    pub quitting: std::sync::atomic::AtomicBool,
+}
+
+pub fn run() {
+    let home = mm_service::paths::home();
+    let svc = Arc::new(Service::open(&home).expect("could not open the data folder"));
+    svc.first_run_setup().expect("could not set up the first watchlist");
+    let state = Arc::new(AppState {
+        svc,
+        alerts_paused_until: AtomicI64::new(0),
+        poke: tokio::sync::Notify::new(),
+        quitting: std::sync::atomic::AtomicBool::new(false),
+    });
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| windows::show_main(app)))
+        .plugin(tauri_plugin_notification::init())
+        .manage(state.clone())
+        .invoke_handler(tauri::generate_handler![
+            commands::app_info,
+            commands::watchlists,
+            commands::create_watchlist,
+            commands::rename_watchlist,
+            commands::delete_watchlist,
+            commands::add_items,
+            commands::remove_item,
+            commands::quotes,
+            commands::chart,
+            commands::analysis,
+            commands::scanner,
+            commands::movers,
+            commands::sparklines,
+            commands::pins,
+            commands::add_pin,
+            commands::remove_pin,
+            commands::order_pins,
+            commands::settings,
+            commands::set_setting,
+            commands::refresh_now,
+            commands::search,
+            commands::clear_downloads,
+            commands::redownload,
+            commands::open_pinned,
+            commands::close_pinned,
+            commands::pinned_on_top,
+            commands::pause_alerts,
+        ])
+        .setup(move |app| {
+            windows::build_tray(app.handle())?;
+            if state.svc.store().setting("pinned_open").ok().flatten().as_deref() == Some("1") {
+                let _ = windows::open_pinned(app.handle());
+            }
+            poller::start(app.handle().clone(), state.clone());
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                let app = window.app_handle();
+                let st = app.state::<Arc<AppState>>();
+                if st.quitting.load(std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
+                if window.label() == "main" {
+                    let to_tray = st.svc.store().setting("close_to_tray").ok().flatten().as_deref() != Some("0");
+                    if to_tray {
+                        api.prevent_close();
+                        let _ = window.hide();
+                    } else {
+                        app.exit(0);
+                    }
+                } else if window.label() == "pinned" {
+                    let _ = st.svc.store().set_setting("pinned_open", "0");
+                }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("error while running MarketMonitor");
+}

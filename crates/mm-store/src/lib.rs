@@ -1,0 +1,436 @@
+//! One SQLite file (WAL mode) in the data folder holds everything the app keeps: price history
+//! downloaded once and then topped up, the latest quotes, watchlists, pinned charts and settings.
+
+use anyhow::Result;
+use mm_core::Bar;
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+
+const SCHEMA_VERSION: i64 = 1;
+
+pub struct Store {
+    con: Connection,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Item {
+    pub id: i64,
+    /// Yahoo symbol, or empty for an unlisted company.
+    pub symbol: String,
+    /// What the person typed or a name for an unlisted company.
+    pub label: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Watchlist {
+    pub id: i64,
+    pub name: String,
+    pub items: Vec<Item>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Quote {
+    pub symbol: String,
+    pub name: Option<String>,
+    pub currency: Option<String>,
+    pub exchange: Option<String>,
+    pub price: Option<f64>,
+    pub prev_close: Option<f64>,
+    pub day_high: Option<f64>,
+    pub day_low: Option<f64>,
+    pub volume: Option<f64>,
+    pub market_time: Option<i64>,
+    pub updated_at: i64,
+    pub error: Option<String>,
+}
+
+impl Quote {
+    pub fn change_pct(&self) -> Option<f64> {
+        let (p, c) = (self.price?, self.prev_close?);
+        (c != 0.0).then(|| (p / c - 1.0) * 100.0)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Pin {
+    pub id: i64,
+    /// "chart" (one symbol) or a pane code such as "scanner".
+    pub kind: String,
+    pub symbol: String,
+    /// "1d", "5d", "1m", "1y"...
+    pub range: String,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Self> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let con = Connection::open(path)?;
+        con.pragma_update(None, "journal_mode", "WAL")?;
+        con.pragma_update(None, "synchronous", "NORMAL")?;
+        Self::init(con)
+    }
+
+    pub fn open_in_memory() -> Result<Self> {
+        Self::init(Connection::open_in_memory()?)
+    }
+
+    fn init(con: Connection) -> Result<Self> {
+        con.execute_batch(
+            "CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS bars(symbol TEXT NOT NULL, interval TEXT NOT NULL, t INTEGER NOT NULL,
+                o REAL NOT NULL, h REAL NOT NULL, l REAL NOT NULL, c REAL NOT NULL, v REAL NOT NULL,
+                PRIMARY KEY(symbol, interval, t)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS history(symbol TEXT NOT NULL, interval TEXT NOT NULL, fetched_at INTEGER NOT NULL,
+                complete INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(symbol, interval));
+             CREATE TABLE IF NOT EXISTS quotes(symbol TEXT PRIMARY KEY, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS watchlists(id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, position INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY, watchlist_id INTEGER NOT NULL REFERENCES watchlists(id) ON DELETE CASCADE,
+                symbol TEXT NOT NULL, label TEXT NOT NULL, position INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS pins(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, symbol TEXT NOT NULL, range TEXT NOT NULL, position INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+        )?;
+        con.pragma_update(None, "foreign_keys", "ON")?;
+        con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema', ?1)", [SCHEMA_VERSION.to_string()])?;
+        Ok(Self { con })
+    }
+
+    // ── Bars ────────────────────────────────────────────────────────────────
+
+    /// Adds or replaces bars (the latest bar of a day changes until the market closes).
+    pub fn put_bars(&mut self, symbol: &str, interval: &str, bars: &[Bar]) -> Result<usize> {
+        let tx = self.con.transaction()?;
+        {
+            let mut st = tx.prepare_cached("INSERT OR REPLACE INTO bars(symbol, interval, t, o, h, l, c, v) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)")?;
+            for b in bars {
+                st.execute(params![symbol, interval, b.t, b.o, b.h, b.l, b.c, b.v])?;
+            }
+        }
+        tx.commit()?;
+        Ok(bars.len())
+    }
+
+    /// Bars in time order, optionally only from `since` (Unix seconds).
+    pub fn bars(&self, symbol: &str, interval: &str, since: Option<i64>) -> Result<Vec<Bar>> {
+        let mut st = self.con.prepare_cached("SELECT t, o, h, l, c, v FROM bars WHERE symbol = ?1 AND interval = ?2 AND t >= ?3 ORDER BY t")?;
+        let rows = st.query_map(params![symbol, interval, since.unwrap_or(i64::MIN)], |r| Ok(Bar { t: r.get(0)?, o: r.get(1)?, h: r.get(2)?, l: r.get(3)?, c: r.get(4)?, v: r.get(5)? }))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn last_bar_time(&self, symbol: &str, interval: &str) -> Result<Option<i64>> {
+        Ok(self.con.query_row("SELECT MAX(t) FROM bars WHERE symbol = ?1 AND interval = ?2", params![symbol, interval], |r| r.get(0))?)
+    }
+
+    /// Records that this history was fetched (and whether the whole of it is now here).
+    pub fn mark_fetched(&mut self, symbol: &str, interval: &str, at: i64, complete: bool) -> Result<()> {
+        self.con.execute(
+            "INSERT INTO history(symbol, interval, fetched_at, complete) VALUES(?1,?2,?3,?4)
+             ON CONFLICT(symbol, interval) DO UPDATE SET fetched_at = excluded.fetched_at, complete = MAX(complete, excluded.complete)",
+            params![symbol, interval, at, complete as i64],
+        )?;
+        Ok(())
+    }
+
+    /// When this history was last fetched and whether the full history has been downloaded.
+    pub fn fetched(&self, symbol: &str, interval: &str) -> Result<Option<(i64, bool)>> {
+        Ok(self
+            .con
+            .query_row("SELECT fetched_at, complete FROM history WHERE symbol = ?1 AND interval = ?2", params![symbol, interval], |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)))
+            .optional()?)
+    }
+
+    /// Forgets one symbol's history so it is downloaded again (after a split or bad data).
+    pub fn forget_symbol(&mut self, symbol: &str) -> Result<()> {
+        self.con.execute("DELETE FROM bars WHERE symbol = ?1", [symbol])?;
+        self.con.execute("DELETE FROM history WHERE symbol = ?1", [symbol])?;
+        Ok(())
+    }
+
+    /// Folds 5-minute bars older than `before` into hourly bars, to keep the file small.
+    pub fn fold_intraday(&mut self, before: i64) -> Result<usize> {
+        let symbols: Vec<String> = {
+            let mut st = self.con.prepare("SELECT DISTINCT symbol FROM bars WHERE interval = '5m' AND t < ?1")?;
+            let rows = st.query_map([before], |r| r.get(0))?;
+            rows.collect::<std::result::Result<_, _>>()?
+        };
+        let mut n = 0;
+        for s in symbols {
+            let old: Vec<Bar> = self.bars(&s, "5m", None)?.into_iter().filter(|b| b.t < before).collect();
+            let hourly = mm_core::bars::fold(&old, 3600);
+            self.put_bars(&s, "60m", &hourly)?;
+            n += self.con.execute("DELETE FROM bars WHERE symbol = ?1 AND interval = '5m' AND t < ?2", params![s, before])?;
+        }
+        Ok(n)
+    }
+
+    /// Average daily volume over the last `days` daily bars.
+    pub fn average_volume(&self, symbol: &str, days: i64) -> Result<Option<f64>> {
+        Ok(self.con.query_row(
+            "SELECT AVG(v) FROM (SELECT v FROM bars WHERE symbol = ?1 AND interval = '1d' AND v > 0 ORDER BY t DESC LIMIT ?2)",
+            params![symbol, days],
+            |r| r.get(0),
+        )?)
+    }
+
+    // ── Quotes ──────────────────────────────────────────────────────────────
+
+    pub fn put_quote(&mut self, q: &Quote) -> Result<()> {
+        self.con.execute("INSERT OR REPLACE INTO quotes(symbol, json) VALUES(?1, ?2)", params![q.symbol, serde_json::to_string(q)?])?;
+        Ok(())
+    }
+
+    pub fn quotes(&self) -> Result<Vec<Quote>> {
+        let mut st = self.con.prepare("SELECT json FROM quotes ORDER BY symbol")?;
+        let rows = st.query_map([], |r| r.get::<_, String>(0))?;
+        Ok(rows.filter_map(|r| r.ok()).filter_map(|j| serde_json::from_str(&j).ok()).collect())
+    }
+
+    pub fn quote(&self, symbol: &str) -> Result<Option<Quote>> {
+        let j: Option<String> = self.con.query_row("SELECT json FROM quotes WHERE symbol = ?1", [symbol], |r| r.get(0)).optional()?;
+        Ok(j.and_then(|j| serde_json::from_str(&j).ok()))
+    }
+
+    // ── Watchlists ──────────────────────────────────────────────────────────
+
+    pub fn watchlists(&self) -> Result<Vec<Watchlist>> {
+        let mut st = self.con.prepare("SELECT id, name FROM watchlists ORDER BY position, id")?;
+        let lists: Vec<(i64, String)> = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+        let mut items = self.con.prepare("SELECT id, symbol, label FROM items WHERE watchlist_id = ?1 ORDER BY position, id")?;
+        lists
+            .into_iter()
+            .map(|(id, name)| {
+                let it = items.query_map([id], |r| Ok(Item { id: r.get(0)?, symbol: r.get(1)?, label: r.get(2)? }))?.collect::<std::result::Result<_, _>>()?;
+                Ok(Watchlist { id, name, items: it })
+            })
+            .collect()
+    }
+
+    pub fn create_watchlist(&mut self, name: &str) -> Result<i64> {
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty() && name.len() <= 60, "a watchlist needs a name of up to 60 characters");
+        let pos: i64 = self.con.query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM watchlists", [], |r| r.get(0))?;
+        self.con.execute("INSERT INTO watchlists(name, position) VALUES(?1, ?2)", params![name, pos])?;
+        Ok(self.con.last_insert_rowid())
+    }
+
+    pub fn rename_watchlist(&mut self, id: i64, name: &str) -> Result<()> {
+        let name = name.trim();
+        anyhow::ensure!(!name.is_empty() && name.len() <= 60, "a watchlist needs a name of up to 60 characters");
+        self.con.execute("UPDATE watchlists SET name = ?1 WHERE id = ?2", params![name, id])?;
+        Ok(())
+    }
+
+    pub fn delete_watchlist(&mut self, id: i64) -> Result<()> {
+        self.con.execute("DELETE FROM watchlists WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Adds tickers as written; each becomes a Yahoo symbol, or an unlisted entry with its label.
+    /// Symbols already in the list are skipped. Returns how many were added.
+    pub fn add_items(&mut self, watchlist: i64, tickers: &[String]) -> Result<usize> {
+        let existing: Vec<String> = self.watchlists()?.into_iter().find(|w| w.id == watchlist).map(|w| w.items.into_iter().map(|i| if i.symbol.is_empty() { i.label } else { i.symbol }).collect()).ok_or_else(|| anyhow::anyhow!("no such watchlist"))?;
+        let mut pos: i64 = self.con.query_row("SELECT COALESCE(MAX(position), 0) FROM items WHERE watchlist_id = ?1", [watchlist], |r| r.get(0))?;
+        let mut added = 0;
+        let mut seen = existing;
+        for raw in tickers {
+            let raw = raw.trim();
+            if raw.is_empty() {
+                continue;
+            }
+            // "Name (private)" or a bare unlisted marker keeps the label; anything else is a ticker.
+            let (symbol, label) = match mm_core::symbols::yahoo_symbol(raw, None) {
+                Some(s) if mm_core::symbols::is_valid_symbol(&s) => (s.clone(), s),
+                _ => (String::new(), raw.to_string()),
+            };
+            let key = if symbol.is_empty() { label.clone() } else { symbol.clone() };
+            if seen.contains(&key) {
+                continue;
+            }
+            pos += 1;
+            self.con.execute("INSERT INTO items(watchlist_id, symbol, label, position) VALUES(?1,?2,?3,?4)", params![watchlist, symbol, label, pos])?;
+            seen.push(key);
+            added += 1;
+        }
+        Ok(added)
+    }
+
+    pub fn remove_item(&mut self, item: i64) -> Result<()> {
+        self.con.execute("DELETE FROM items WHERE id = ?1", [item])?;
+        Ok(())
+    }
+
+    /// Every symbol in any watchlist, once.
+    pub fn watched_symbols(&self) -> Result<Vec<String>> {
+        let mut st = self.con.prepare("SELECT DISTINCT symbol FROM items WHERE symbol <> '' ORDER BY symbol")?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    // ── Pins ────────────────────────────────────────────────────────────────
+
+    pub fn pins(&self) -> Result<Vec<Pin>> {
+        let mut st = self.con.prepare("SELECT id, kind, symbol, range FROM pins ORDER BY position, id")?;
+        let rows = st.query_map([], |r| Ok(Pin { id: r.get(0)?, kind: r.get(1)?, symbol: r.get(2)?, range: r.get(3)? }))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn add_pin(&mut self, kind: &str, symbol: &str, range: &str) -> Result<i64> {
+        if let Some(id) = self.con.query_row("SELECT id FROM pins WHERE kind = ?1 AND symbol = ?2", params![kind, symbol], |r| r.get(0)).optional()? {
+            self.con.execute("UPDATE pins SET range = ?1 WHERE id = ?2", params![range, id])?;
+            return Ok(id);
+        }
+        let pos: i64 = self.con.query_row("SELECT COALESCE(MAX(position), 0) + 1 FROM pins", [], |r| r.get(0))?;
+        self.con.execute("INSERT INTO pins(kind, symbol, range, position) VALUES(?1,?2,?3,?4)", params![kind, symbol, range, pos])?;
+        Ok(self.con.last_insert_rowid())
+    }
+
+    pub fn remove_pin(&mut self, id: i64) -> Result<()> {
+        self.con.execute("DELETE FROM pins WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
+    /// Puts pins in the given order.
+    pub fn order_pins(&mut self, ids: &[i64]) -> Result<()> {
+        let tx = self.con.transaction()?;
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute("UPDATE pins SET position = ?1 WHERE id = ?2", params![i as i64, id])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    // ── Settings ────────────────────────────────────────────────────────────
+
+    pub fn setting(&self, key: &str) -> Result<Option<String>> {
+        Ok(self.con.query_row("SELECT value FROM settings WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_setting(&mut self, key: &str, value: &str) -> Result<()> {
+        self.con.execute("INSERT OR REPLACE INTO settings(key, value) VALUES(?1, ?2)", params![key, value])?;
+        Ok(())
+    }
+
+    pub fn first_run(&self) -> Result<bool> {
+        Ok(self.con.query_row("SELECT COUNT(*) FROM watchlists", [], |r| r.get::<_, i64>(0))? == 0)
+    }
+
+    /// Clears everything the app downloaded (history and quotes), keeping watchlists, pins and settings.
+    pub fn clear_downloads(&mut self) -> Result<()> {
+        self.con.execute_batch("DELETE FROM bars; DELETE FROM history; DELETE FROM quotes;")?;
+        self.con.execute_batch("VACUUM;")?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bar(t: i64, c: f64) -> Bar {
+        Bar::new(t, c, c, c, c, 10.0)
+    }
+
+    #[test]
+    fn bars_round_trip_and_replace() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.put_bars("AAA", "1d", &[bar(1, 1.0), bar(2, 2.0)]).unwrap();
+        s.put_bars("AAA", "1d", &[bar(2, 2.5), bar(3, 3.0)]).unwrap();
+        let b = s.bars("AAA", "1d", None).unwrap();
+        assert_eq!(b.iter().map(|x| x.c).collect::<Vec<_>>(), vec![1.0, 2.5, 3.0]);
+        assert_eq!(s.bars("AAA", "1d", Some(2)).unwrap().len(), 2);
+        assert_eq!(s.last_bar_time("AAA", "1d").unwrap(), Some(3));
+        assert_eq!(s.last_bar_time("BBB", "1d").unwrap(), None);
+    }
+
+    #[test]
+    fn fetched_flags() {
+        let mut s = Store::open_in_memory().unwrap();
+        assert_eq!(s.fetched("AAA", "1d").unwrap(), None);
+        s.mark_fetched("AAA", "1d", 100, true).unwrap();
+        s.mark_fetched("AAA", "1d", 200, false).unwrap();
+        assert_eq!(s.fetched("AAA", "1d").unwrap(), Some((200, true)));
+        s.forget_symbol("AAA").unwrap();
+        assert_eq!(s.fetched("AAA", "1d").unwrap(), None);
+    }
+
+    #[test]
+    fn intraday_folds_into_hours() {
+        let mut s = Store::open_in_memory().unwrap();
+        let five: Vec<Bar> = (0..24).map(|i| bar(i * 300, i as f64)).collect();
+        s.put_bars("AAA", "5m", &five).unwrap();
+        let removed = s.fold_intraday(3600).unwrap();
+        assert_eq!(removed, 12);
+        assert_eq!(s.bars("AAA", "5m", None).unwrap().len(), 12);
+        let h = s.bars("AAA", "60m", None).unwrap();
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].c, 11.0);
+        assert_eq!(h[0].v, 120.0);
+    }
+
+    #[test]
+    fn watchlists_and_items() {
+        let mut s = Store::open_in_memory().unwrap();
+        assert!(s.first_run().unwrap());
+        let id = s.create_watchlist("Main").unwrap();
+        let n = s.add_items(id, &["nvda".into(), "TPE:2330".into(), "private".into(), "NVDA".into(), "Sample Ltd".into()]).unwrap();
+        // NVDA twice counts once; "Sample Ltd" is not a valid symbol, so it is kept as an unlisted label.
+        assert_eq!(n, 4);
+        let w = s.watchlists().unwrap();
+        assert_eq!(w[0].items[0].symbol, "NVDA");
+        assert_eq!(w[0].items[1].symbol, "2330.TW");
+        assert_eq!(w[0].items[2].symbol, "");
+        assert_eq!(s.watched_symbols().unwrap(), vec!["2330.TW".to_string(), "NVDA".to_string()]);
+        s.remove_item(w[0].items[0].id).unwrap();
+        assert_eq!(s.watchlists().unwrap()[0].items.len(), 3);
+        assert!(s.create_watchlist("Main").is_err());
+        s.delete_watchlist(id).unwrap();
+        assert!(s.watchlists().unwrap().is_empty());
+    }
+
+    #[test]
+    fn quotes_and_change() {
+        let mut s = Store::open_in_memory().unwrap();
+        let q = Quote { symbol: "AAA".into(), price: Some(110.0), prev_close: Some(100.0), updated_at: 5, ..Default::default() };
+        s.put_quote(&q).unwrap();
+        let back = s.quote("AAA").unwrap().unwrap();
+        assert_eq!(back, q);
+        assert!((back.change_pct().unwrap() - 10.0).abs() < 1e-9);
+        assert_eq!(s.quotes().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn pins_unique_per_symbol_and_ordered() {
+        let mut s = Store::open_in_memory().unwrap();
+        let a = s.add_pin("chart", "AAA", "1d").unwrap();
+        let b = s.add_pin("chart", "BBB", "1d").unwrap();
+        assert_eq!(s.add_pin("chart", "AAA", "5d").unwrap(), a);
+        s.order_pins(&[b, a]).unwrap();
+        let p = s.pins().unwrap();
+        assert_eq!(p[0].symbol, "BBB");
+        assert_eq!(p[1].range, "5d");
+        s.remove_pin(b).unwrap();
+        assert_eq!(s.pins().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn settings_and_clear() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.set_setting("poll_seconds", "30").unwrap();
+        assert_eq!(s.setting("poll_seconds").unwrap().as_deref(), Some("30"));
+        s.put_bars("AAA", "1d", &[bar(1, 1.0)]).unwrap();
+        s.clear_downloads().unwrap();
+        assert!(s.bars("AAA", "1d", None).unwrap().is_empty());
+        assert_eq!(s.setting("poll_seconds").unwrap().as_deref(), Some("30"));
+    }
+
+    #[test]
+    fn average_volume() {
+        let mut s = Store::open_in_memory().unwrap();
+        let bars: Vec<Bar> = (0..30).map(|i| Bar::new(i, 1.0, 1.0, 1.0, 1.0, if i < 10 { 0.0 } else { (i - 9) as f64 })).collect();
+        s.put_bars("AAA", "1d", &bars).unwrap();
+        // Last 5 bars have volumes 16..20.
+        assert_eq!(s.average_volume("AAA", 5).unwrap(), Some(18.0));
+    }
+}

@@ -1,0 +1,112 @@
+// Shapes of what the Rust side sends (see crates/mm-service and crates/mm-store).
+
+export interface Bar { t: number; o: number; h: number; l: number; c: number; v: number }
+
+export interface Quote {
+  symbol: string;
+  name?: string | null;
+  currency?: string | null;
+  exchange?: string | null;
+  price?: number | null;
+  prev_close?: number | null;
+  day_high?: number | null;
+  day_low?: number | null;
+  volume?: number | null;
+  market_time?: number | null;
+  updated_at: number;
+  error?: string | null;
+}
+
+export interface Item { id: number; symbol: string; label: string }
+export interface Watchlist { id: number; name: string; items: Item[] }
+export interface Pin { id: number; kind: string; symbol: string; range: string }
+export interface Fixed { symbol: string; label: string; group: string }
+
+export interface AppInfo {
+  version: string;
+  home: string;
+  markets: Fixed[];
+  macro_board: Fixed[];
+  alerts_paused_until: number;
+}
+
+export type Dir = "Up" | "Down" | "Sideways";
+
+export interface Band { mid: number; upper: number; lower: number }
+export interface Macd { macd: number; signal: number; hist: number }
+
+export interface ChartData {
+  symbol: string;
+  range: string;
+  bar_label: string;
+  bars: Bar[];
+  sma20: (number | null)[];
+  sma50: (number | null)[];
+  sma200: (number | null)[];
+  bands: (Band | null)[];
+  rsi: (number | null)[];
+  macd: (Macd | null)[];
+  change_pct: number | null;
+  high: number | null;
+  low: number | null;
+}
+
+export interface Row { label: string; value: string; why: string; tone: number }
+export interface Signal { t: number; text: string; tone: number }
+export interface Line { kind: string; t1: number; p1: number; t2: number; p2: number; now: number }
+
+export interface TrendRead {
+  short: Dir;
+  medium: Dir;
+  long: Dir | null;
+  rows: Row[];
+  support: number | null;
+  resistance: number | null;
+  trend_line: Line | null;
+  signals: Signal[];
+  high_52w: number;
+  low_52w: number;
+}
+
+export interface LongStats {
+  years: number;
+  growth_a_year: number;
+  worst_fall: number;
+  worst_fall_year: number;
+  years_up: number;
+  full_years: number;
+  vs_4y_average: number | null;
+}
+
+export interface Analysis {
+  symbol: string;
+  label: string | null;
+  quote: Quote | null;
+  exchange: string;
+  open: boolean;
+  benchmark: string;
+  trend: TrendRead | null;
+  long: LongStats | null;
+  avg_volume: number | null;
+  first_bar: number | null;
+  returns: [string, number | null][];
+}
+
+export interface ScanRow {
+  symbol: string;
+  short: Dir;
+  medium: Dir;
+  long: Dir | null;
+  rsi: number | null;
+  from_high_pct: number;
+  from_low_pct: number;
+  latest: Signal | null;
+  agree: number;
+}
+
+export interface Movers { up: Quote[]; down: Quote[]; rising: number; falling: number }
+export interface Found { symbol: string; name: string; exchange: string; kind: string }
+export interface Alert { symbol: string; title: string; body: string }
+
+export const RANGES = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "5Y", "10Y", "20Y", "MAX"] as const;
+export type RangeCode = (typeof RANGES)[number];

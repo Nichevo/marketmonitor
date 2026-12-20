@@ -1,0 +1,75 @@
+//! Background work: fresh quotes every few seconds for markets that are open (every 15 minutes
+//! for closed ones), history top-ups every 30 minutes, and move alerts.
+
+use crate::AppState;
+use chrono::Utc;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::{AppHandle, Emitter};
+use tauri_plugin_notification::NotificationExt;
+
+pub fn start(app: AppHandle, st: Arc<AppState>) {
+    let (a, s) = (app.clone(), st.clone());
+    tauri::async_runtime::spawn(async move { quotes_loop(a, s).await });
+    tauri::async_runtime::spawn(async move { history_loop(app, st).await });
+}
+
+async fn quotes_loop(app: AppHandle, st: Arc<AppState>) {
+    loop {
+        let svc = &st.svc;
+        let open_secs = svc.setting_f64("quote_secs", 30.0).max(10.0) as i64;
+        let closed_secs = svc.setting_f64("closed_secs", 900.0).max(60.0) as i64;
+        if let Ok(all) = svc.all_symbols() {
+            let due = svc.due(&all, Utc::now(), open_secs, closed_secs);
+            if !due.is_empty() {
+                let quotes = svc.refresh(&due).await;
+                let _ = app.emit("quotes", &quotes);
+                if Utc::now().timestamp() >= st.alerts_paused_until.load(Ordering::SeqCst) {
+                    for a in svc.check_alerts(&quotes) {
+                        let _ = app.notification().builder().title(&a.title).body(&a.body).show();
+                        let _ = app.emit("alert", &a);
+                    }
+                }
+            }
+        }
+        tokio::select! {
+            _ = tokio::time::sleep(Duration::from_secs(5)) => {}
+            _ = st.poke.notified() => {
+                // "Refresh now": forget when everything was last fetched.
+                st.svc.forget_refresh_times();
+            }
+        }
+    }
+}
+
+async fn history_loop(app: AppHandle, st: Arc<AppState>) {
+    // Give the first quotes a head start.
+    tokio::time::sleep(Duration::from_secs(3)).await;
+    let mut last_tidy = 0i64;
+    loop {
+        let symbols = st.svc.all_symbols().unwrap_or_default();
+        let total = symbols.len();
+        for (i, s) in symbols.iter().enumerate() {
+            let _ = app.emit("status", format!("History {}/{total}: {s}", i + 1));
+            match st.svc.ensure_history(s).await {
+                Ok(true) => {
+                    let _ = app.emit("history", s);
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    let _ = app.emit("status", format!("History for {s} failed: {e}"));
+                }
+            }
+            // Be gentle with Yahoo.
+            tokio::time::sleep(Duration::from_millis(400)).await;
+        }
+        let _ = app.emit("status", "History up to date");
+        let now = Utc::now().timestamp();
+        if now - last_tidy > 86400 {
+            let _ = st.svc.tidy();
+            last_tidy = now;
+        }
+        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+    }
+}

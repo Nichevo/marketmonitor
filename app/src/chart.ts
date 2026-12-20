@@ -1,0 +1,270 @@
+// The chart studio: candles or a line, moving averages, Bollinger bands, volume, RSI and MACD
+// panes, support/resistance and the computed trend line, signal markers, and lines you draw.
+
+import {
+  AreaSeries, CandlestickSeries, ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, PriceScaleMode,
+  createChart, createSeriesMarkers,
+  type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type MouseEventParams, type SeriesType, type Time, type UTCTimestamp,
+} from "lightweight-charts";
+import type { Analysis, ChartData } from "./types";
+import { esc, pct, price } from "./fmt";
+
+const C = {
+  up: "#0a7a3d", down: "#c2410c", text: "#14171a", muted: "#5b6470", grid: "#eceee9", line: "#d0d4cc",
+  navy: "#1e3a8a", blue: "#1d4ed8", amber: "#a16207", purple: "#7c3aed", band: "rgba(29,78,216,0.35)",
+};
+
+export type Style = "candles" | "line" | "area";
+export interface Overlays { sma20: boolean; sma50: boolean; sma200: boolean; bb: boolean; vol: boolean; sr: boolean; trend: boolean; sig: boolean; rsi: boolean; macd: boolean; log: boolean }
+export const DEFAULT_OVERLAYS: Overlays = { sma20: true, sma50: true, sma200: false, bb: false, vol: true, sr: true, trend: true, sig: true, rsi: true, macd: false, log: false };
+
+interface Drawn { kind: "line" | "hline"; t1: number; p1: number; t2?: number; p2?: number }
+
+const localOffset = () => -new Date().getTimezoneOffset() * 60;
+
+/** Chart time for a bar: intraday bars in local time, daily and longer bars on their trading date. */
+function toTime(t: number, intraday: boolean): UTCTimestamp {
+  return (intraday ? t + localOffset() : Math.floor((t + 12 * 3600) / 86400) * 86400) as UTCTimestamp;
+}
+
+export class Studio {
+  private chart: IChartApi;
+  private main!: ISeriesApi<SeriesType>;
+  private extra: ISeriesApi<SeriesType>[] = [];
+  private lines: IPriceLine[] = [];
+  private markers: ISeriesMarkersPluginApi<Time> | null = null;
+  private data: ChartData | null = null;
+  private analysis: Analysis | null = null;
+  private drawMode: "line" | "hline" | null = null;
+  private pending: { t: number; p: number } | null = null;
+  style: Style = "candles";
+  ov: Overlays = { ...DEFAULT_OVERLAYS };
+
+  constructor(el: HTMLElement, private legend: HTMLElement, private hint: HTMLElement) {
+    this.chart = createChart(el, {
+      autoSize: true,
+      layout: { background: { type: ColorType.Solid, color: "#ffffff" }, textColor: C.muted, fontFamily: "JetBrains Mono, Consolas, monospace", fontSize: 11, panes: { separatorColor: C.line, separatorHoverColor: C.grid } },
+      grid: { vertLines: { color: C.grid }, horzLines: { color: C.grid } },
+      rightPriceScale: { borderColor: C.line },
+      timeScale: { borderColor: C.line, timeVisible: true, secondsVisible: false, rightOffset: 4 },
+      crosshair: { mode: CrosshairMode.Normal },
+    });
+    this.chart.subscribeCrosshairMove((p) => this.showLegend(p));
+    this.chart.subscribeClick((p) => this.click(p));
+  }
+
+  private intraday() {
+    return this.data ? ["1D", "5D", "1M"].includes(this.data.range) : false;
+  }
+
+  setData(d: ChartData, a: Analysis | null) {
+    this.data = d;
+    this.analysis = a;
+    this.render();
+    this.chart.timeScale().fitContent();
+  }
+
+  setAnalysis(a: Analysis | null) {
+    this.analysis = a;
+    this.render(true);
+  }
+
+  /** Redraws everything from the current data and settings. */
+  render(keepView = false) {
+    const range = keepView ? this.chart.timeScale().getVisibleLogicalRange() : null;
+    this.markers?.detach();
+    for (const s of [this.main, ...this.extra]) if (s) this.chart.removeSeries(s);
+    this.extra = [];
+    this.lines = [];
+    this.markers = null;
+    // Remove empty lower panes left from earlier settings.
+    while (this.chart.panes().length > 1) this.chart.removePane(this.chart.panes().length - 1);
+    const d = this.data;
+    if (!d || !d.bars.length) {
+      this.main = this.chart.addSeries(LineSeries, { color: C.navy });
+      this.legend.innerHTML = d ? `<span class="muted">No prices yet for ${esc(d.symbol)}. They download in the background; try again in a moment.</span>` : "";
+      return;
+    }
+    const intra = this.intraday();
+    const T = (t: number) => toTime(t, intra);
+    const bars = d.bars;
+    const up = (d.change_pct ?? 0) >= 0;
+
+    if (this.style === "candles") {
+      this.main = this.chart.addSeries(CandlestickSeries, { upColor: C.up, downColor: C.down, wickUpColor: C.up, wickDownColor: C.down, borderVisible: false });
+      this.main.setData(bars.map((b) => ({ time: T(b.t), open: b.o, high: b.h, low: b.l, close: b.c })));
+    } else if (this.style === "area") {
+      const col = up ? C.up : C.down;
+      this.main = this.chart.addSeries(AreaSeries, { lineColor: col, topColor: up ? "rgba(10,122,61,0.22)" : "rgba(194,65,12,0.22)", bottomColor: "rgba(255,255,255,0)", lineWidth: 2 });
+      this.main.setData(bars.map((b) => ({ time: T(b.t), value: b.c })));
+    } else {
+      this.main = this.chart.addSeries(LineSeries, { color: C.navy, lineWidth: 2 });
+      this.main.setData(bars.map((b) => ({ time: T(b.t), value: b.c })));
+    }
+    this.chart.priceScale("right").applyOptions({ mode: this.ov.log ? PriceScaleMode.Logarithmic : PriceScaleMode.Normal });
+
+    const line = (vals: (number | null)[], color: string, width = 1, style = LineStyle.Solid, pane = 0, title = "") => {
+      const s = this.chart.addSeries(LineSeries, { color, lineWidth: width as 1, lineStyle: style, priceLineVisible: false, lastValueVisible: !!title, crosshairMarkerVisible: false, title }, pane);
+      s.setData(bars.flatMap((b, i) => (vals[i] == null ? [] : [{ time: T(b.t), value: vals[i]! }])));
+      this.extra.push(s);
+      return s;
+    };
+    if (this.ov.bb) {
+      line(d.bands.map((x) => x?.upper ?? null), C.band, 1, LineStyle.Dotted);
+      line(d.bands.map((x) => x?.lower ?? null), C.band, 1, LineStyle.Dotted);
+    }
+    if (this.ov.sma20) line(d.sma20, C.blue, 1);
+    if (this.ov.sma50) line(d.sma50, C.amber, 1);
+    if (this.ov.sma200) line(d.sma200, C.purple, 2);
+
+    if (this.ov.vol) {
+      const v = this.chart.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, priceLineVisible: false, lastValueVisible: false });
+      v.priceScale().applyOptions({ scaleMargins: { top: 0.82, bottom: 0 } });
+      v.setData(bars.map((b) => ({ time: T(b.t), value: b.v, color: b.c >= b.o ? "rgba(10,122,61,0.28)" : "rgba(194,65,12,0.28)" })));
+      this.extra.push(v);
+    }
+
+    let pane = 1;
+    if (this.ov.rsi) {
+      const r = line(d.rsi, C.navy, 1, LineStyle.Solid, pane, "RSI");
+      r.createPriceLine({ price: 70, color: C.down, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
+      r.createPriceLine({ price: 30, color: C.up, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false, title: "" });
+      this.chart.panes()[pane]?.setHeight(80);
+      pane++;
+    }
+    if (this.ov.macd) {
+      const h = this.chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, pane);
+      h.setData(bars.flatMap((b, i) => (d.macd[i] ? [{ time: T(b.t), value: d.macd[i]!.hist, color: d.macd[i]!.hist >= 0 ? "rgba(10,122,61,0.5)" : "rgba(194,65,12,0.5)" }] : [])));
+      this.extra.push(h);
+      line(d.macd.map((m) => m?.macd ?? null), C.navy, 1, LineStyle.Solid, pane, "MACD");
+      line(d.macd.map((m) => m?.signal ?? null), C.amber, 1, LineStyle.Solid, pane);
+      this.chart.panes()[pane]?.setHeight(80);
+    }
+
+    // Trend read overlays work on daily history, so show them on daily-or-longer charts.
+    const t = this.analysis?.trend;
+    if (t && !intra) {
+      if (this.ov.sr) {
+        if (t.resistance != null) this.lines.push(this.main.createPriceLine({ price: t.resistance, color: C.down, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: "R1" }));
+        if (t.support != null) this.lines.push(this.main.createPriceLine({ price: t.support, color: C.up, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: true, title: "S1" }));
+      }
+      const first = bars[0].t;
+      if (this.ov.trend && t.trend_line && t.trend_line.t1 >= first) {
+        const tl = t.trend_line;
+        const s = this.chart.addSeries(LineSeries, { color: tl.kind === "support" ? C.up : C.down, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+        const lastT = bars[bars.length - 1].t;
+        const pts = [{ time: T(tl.t1), value: tl.p1 }, { time: T(tl.t2), value: tl.p2 }];
+        if (lastT > tl.t2) pts.push({ time: T(lastT), value: tl.now });
+        s.setData(pts);
+        this.extra.push(s);
+      }
+      if (this.ov.sig) {
+        const ms = t.signals
+          .filter((s) => s.t >= first)
+          .map((s) => ({ time: T(s.t), position: s.tone >= 0 ? ("belowBar" as const) : ("aboveBar" as const), color: s.tone > 0 ? C.up : s.tone < 0 ? C.down : C.muted, shape: s.tone > 0 ? ("arrowUp" as const) : s.tone < 0 ? ("arrowDown" as const) : ("circle" as const), text: s.text.length > 26 ? s.text.slice(0, 25) + "…" : s.text }))
+          .sort((a, b) => (a.time as number) - (b.time as number));
+        this.markers = createSeriesMarkers(this.main, ms);
+      }
+    }
+
+    this.renderDrawings();
+    this.showLegend(null);
+    if (range) this.chart.timeScale().setVisibleLogicalRange(range);
+  }
+
+  // ── Drawings, kept per symbol on this computer ──────────────────────────
+  private key() {
+    return `mm.draw.${this.data?.symbol ?? ""}`;
+  }
+  private drawings(): Drawn[] {
+    try { return JSON.parse(localStorage.getItem(this.key()) ?? "[]"); } catch { return []; }
+  }
+  private saveDrawings(d: Drawn[]) {
+    localStorage.setItem(this.key(), JSON.stringify(d));
+  }
+  private renderDrawings() {
+    if (!this.data?.bars.length) return;
+    const intra = this.intraday();
+    const bars = this.data.bars;
+    const first = bars[0].t, last = bars[bars.length - 1].t;
+    for (const d of this.drawings()) {
+      if (d.kind === "hline") {
+        this.lines.push(this.main.createPriceLine({ price: d.p1, color: C.navy, lineWidth: 1, lineStyle: LineStyle.Solid, axisLabelVisible: true, title: "" }));
+      } else if (d.t2 != null && d.p2 != null) {
+        const a = Math.max(d.t1, first), b = Math.min(Math.max(d.t2, d.t1), last);
+        if (a >= b && d.t1 < first) continue;
+        const slope = (d.p2 - d.p1) / Math.max(1, d.t2 - d.t1);
+        const at = (t: number) => d.p1 + slope * (t - d.t1);
+        const s = this.chart.addSeries(LineSeries, { color: C.navy, lineWidth: 2, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false });
+        // Drawn lines extend to the latest bar.
+        const pts = [d.t1 >= first ? { t: d.t1, v: d.p1 } : { t: first, v: at(first) }, { t: last, v: at(last) }];
+        const times = pts.map((p) => toTime(p.t, intra));
+        if ((times[1] as number) > (times[0] as number)) s.setData(pts.map((p, i) => ({ time: times[i], value: p.v })));
+        this.extra.push(s);
+      }
+    }
+  }
+  startDrawing(kind: "line" | "hline" | null) {
+    this.drawMode = kind;
+    this.pending = null;
+    this.hint.style.display = kind ? "block" : "none";
+    this.hint.textContent = kind === "line" ? "Click the start of the line" : kind === "hline" ? "Click a price for the level" : "";
+  }
+  clearDrawings() {
+    this.saveDrawings([]);
+    this.render(true);
+  }
+  private click(p: MouseEventParams) {
+    if (!this.drawMode || !p.point || !this.data?.bars.length) return;
+    const pr = this.main.coordinateToPrice(p.point.y);
+    if (pr == null) return;
+    // Map the clicked bar back to its stored time.
+    const idx = p.logical != null ? Math.max(0, Math.min(this.data.bars.length - 1, Math.round(p.logical))) : this.data.bars.length - 1;
+    const t = this.data.bars[idx].t;
+    const all = this.drawings();
+    if (this.drawMode === "hline") {
+      all.push({ kind: "hline", t1: t, p1: pr });
+      this.saveDrawings(all);
+      this.startDrawing(null);
+      this.render(true);
+    } else if (!this.pending) {
+      this.pending = { t, p: pr };
+      this.hint.textContent = "Click the end of the line";
+    } else {
+      const a = this.pending.t <= t ? this.pending : { t, p: pr };
+      const b = this.pending.t <= t ? { t, p: pr } : this.pending;
+      all.push({ kind: "line", t1: a.t, p1: a.p, t2: b.t, p2: b.p });
+      this.saveDrawings(all);
+      this.startDrawing(null);
+      this.render(true);
+    }
+  }
+
+  private showLegend(p: MouseEventParams | null) {
+    const d = this.data;
+    if (!d?.bars.length) return;
+    let i = d.bars.length - 1;
+    if (p?.logical != null && p.time != null) i = Math.max(0, Math.min(d.bars.length - 1, Math.round(p.logical)));
+    const b = d.bars[i];
+    const prev = i > 0 ? d.bars[i - 1].c : b.o;
+    const chg = (b.c / prev - 1) * 100;
+    const when = this.intraday()
+      ? new Date(b.t * 1000).toLocaleString("en-NZ", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+      : new Date(toTime(b.t, false) * 1000).toLocaleDateString("en-NZ", { timeZone: "UTC", day: "numeric", month: "short", year: "numeric" });
+    const v = (arr: (number | null)[]) => (arr[i] == null ? "—" : price(arr[i]));
+    const parts = [
+      `<span class="muted">${esc(when)}</span>`,
+      `<span>O ${price(b.o)}</span><span>H ${price(b.h)}</span><span>L ${price(b.l)}</span><span>C <b>${price(b.c)}</b></span>`,
+      `<span class="${chg >= 0 ? "up" : "down"}">${pct(chg)}</span>`,
+    ];
+    if (this.ov.sma20) parts.push(`<span style="color:${C.blue}">MA20 ${v(d.sma20)}</span>`);
+    if (this.ov.sma50) parts.push(`<span style="color:${C.amber}">MA50 ${v(d.sma50)}</span>`);
+    if (this.ov.sma200) parts.push(`<span style="color:${C.purple}">MA200 ${v(d.sma200)}</span>`);
+    if (this.ov.rsi) parts.push(`<span style="color:${C.navy}">RSI ${d.rsi[i] == null ? "—" : d.rsi[i]!.toFixed(0)}</span>`);
+    this.legend.innerHTML = parts.join("");
+  }
+
+  destroy() {
+    this.chart.remove();
+  }
+}

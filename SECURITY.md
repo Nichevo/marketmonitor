@@ -1,0 +1,26 @@
+# Privacy and security
+
+This repository is public. It holds code only.
+
+## Never commit
+
+- Anyone's name, email address or other personal details (the owner's, partners', family's).
+- Holdings, amounts, account numbers, balances, or anything copied from a personal spreadsheet.
+- A personal watchlist. Watchlists live only in the local database on the PC.
+- API keys, tokens, spreadsheet IDs, OAuth client IDs, private domains or hostnames.
+- Database files (`*.db`), exports or logs from a real install.
+
+Tests, fixtures and the browser demo use made-up data only (symbols like `SAMPLE`, `DEMO1`).
+
+## Commits and pull requests
+
+- Commit as the GitHub username with the GitHub noreply email.
+- PR descriptions credit the GitHub username only. No "Requested by <name>" line.
+- Before pushing run `sh scripts/check-private.sh --all`. It reads a blocklist of words kept
+  outside the repo at `~/.config/marketmonitor/blocklist.txt`.
+
+## What the app sends
+
+Only ticker symbols and search words go to Yahoo Finance and Stooq, with a generic browser
+User-Agent. Nothing about the person or their holdings leaves the PC. Later integrations
+(Newsdesk, worldmodel, a local model) run on the same PC or local network.

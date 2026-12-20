@@ -1,0 +1,54 @@
+// Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
+// demo data from mock.ts instead, so the layout can be worked on without the desktop app.
+
+import type { Alert, Analysis, AppInfo, ChartData, Found, Movers, Pin, Quote, ScanRow, Watchlist } from "./types";
+import * as mock from "./mock";
+
+export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (!inTauri) return mock.call(cmd, args) as Promise<T>;
+  const { invoke } = await import("@tauri-apps/api/core");
+  return invoke<T>(cmd, args);
+}
+
+export async function on<T>(event: string, fn: (payload: T) => void): Promise<void> {
+  if (!inTauri) {
+    mock.on(event, fn as (p: unknown) => void);
+    return;
+  }
+  const { listen } = await import("@tauri-apps/api/event");
+  await listen<T>(event, (e) => fn(e.payload));
+}
+
+export const api = {
+  appInfo: () => call<AppInfo>("app_info"),
+  watchlists: () => call<Watchlist[]>("watchlists"),
+  createWatchlist: (name: string) => call<number>("create_watchlist", { name }),
+  renameWatchlist: (id: number, name: string) => call<void>("rename_watchlist", { id, name }),
+  deleteWatchlist: (id: number) => call<void>("delete_watchlist", { id }),
+  addItems: (id: number, text: string) => call<number>("add_items", { id, text }),
+  removeItem: (id: number) => call<void>("remove_item", { id }),
+  quotes: () => call<Quote[]>("quotes"),
+  chart: (symbol: string, range: string) => call<ChartData>("chart", { symbol, range }),
+  analysis: (symbol: string) => call<Analysis>("analysis", { symbol }),
+  scanner: (symbols: string[]) => call<ScanRow[]>("scanner", { symbols }),
+  movers: (symbols: string[], n: number) => call<Movers>("movers", { symbols, n }),
+  sparklines: (symbols: string[]) => call<Record<string, [number, number][]>>("sparklines", { symbols }),
+  search: (query: string) => call<Found[]>("search", { query }),
+  pins: () => call<Pin[]>("pins"),
+  addPin: (kind: string, symbol: string, range: string) => call<number>("add_pin", { kind, symbol, range }),
+  removePin: (id: number) => call<void>("remove_pin", { id }),
+  orderPins: (ids: number[]) => call<void>("order_pins", { ids }),
+  openPinned: () => call<void>("open_pinned"),
+  closePinned: () => call<void>("close_pinned"),
+  pinnedOnTop: (on: boolean) => call<void>("pinned_on_top", { on }),
+  pauseAlerts: (minutes: number) => call<void>("pause_alerts", { minutes }),
+  settings: () => call<Record<string, string>>("settings"),
+  setSetting: (key: string, value: string) => call<void>("set_setting", { key, value }),
+  refreshNow: () => call<void>("refresh_now"),
+  clearDownloads: () => call<void>("clear_downloads"),
+  redownload: (symbol: string) => call<void>("redownload", { symbol }),
+};
+
+export type { Alert };

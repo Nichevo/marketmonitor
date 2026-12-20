@@ -27,10 +27,14 @@ const PARALLEL: usize = 4;
 
 pub struct Service {
     store: Mutex<Store>,
-    client: reqwest::Client,
+    pub(crate) client: reqwest::Client,
     pub home: PathBuf,
     alerts: Mutex<Alerts>,
     refreshed: Mutex<HashMap<String, i64>>,
+    /// Yahoo cookie + crumb for company dates, made when first needed.
+    pub(crate) session: Mutex<Option<std::sync::Arc<mm_sources::company::Session>>>,
+    /// Calendar feeds that failed on their last try.
+    pub(crate) problems: Mutex<std::collections::BTreeMap<String, String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -107,7 +111,7 @@ impl Service {
     }
 
     pub fn with_store(store: Store, home: PathBuf) -> Self {
-        Self { store: Mutex::new(store), client: mm_sources::client(), home, alerts: Mutex::new(Alerts::default()), refreshed: Mutex::new(HashMap::new()) }
+        Self { store: Mutex::new(store), client: mm_sources::client(), home, alerts: Mutex::new(Alerts::default()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()) }
     }
 
     /// The store, for the window's simple reads and writes. Never hold it across an await.

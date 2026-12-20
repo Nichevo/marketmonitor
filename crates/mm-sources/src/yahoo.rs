@@ -7,7 +7,7 @@ use mm_core::symbols::is_valid_symbol;
 use mm_core::Bar;
 use serde::{Deserialize, Serialize};
 
-const HOSTS: [&str; 2] = ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"];
+pub(crate) const HOSTS: [&str; 2] = ["https://query1.finance.yahoo.com", "https://query2.finance.yahoo.com"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Interval {

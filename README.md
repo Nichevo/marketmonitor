@@ -10,11 +10,18 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Graph wall** (F3): a small live chart for every market, macro series and watchlist entry.
 - **Trend scanner** (F4): short/medium/long trend, RSI, distance from 52-week high and low, and
   the latest signal for everything you follow, sortable.
+- **Economic calendar** (F10): a month at a glance like a bank's monthly economic calendar.
+  Central bank decisions, data releases (forecast, previous and actual), public holidays, and
+  results and dividend dates of watchlist companies, for NZ, Australia, the US, Europe, the UK,
+  Japan and China. Dates and times are New Zealand time.
+- **Chart events and news**: EVENTS marks results, dividends, splits and annual/quarterly
+  reports, plus the big releases and rate decisions for the share's own market; NEWS marks
+  stories from Newsdesk. Point at a bar to read them; a strip lists what is coming up.
 - **Tray and pinned panel**: closing the window keeps it in the tray. Pin charts (F6) to a narrow
   always-on-top panel (F7) docked to the right edge of the screen.
 - **Alerts**: a notification when a watchlist share moves 3% in a day (and 6%, 9%…).
 - **Command line**: type `NVDA 5Y`, `ADD FPH.NZ, 2330.TW`, `WL Chips`, `SEARCH fisher paykel`,
-  `PIN`, `WALL`, `SCAN`, `HELP`. Press `/` to jump to it.
+  `PIN`, `WALL`, `SCAN`, `CAL MAR`, `HELP`. Press `/` to jump to it.
 
 ## Install
 
@@ -41,9 +48,15 @@ starts afresh and keeps watchlists, pins and settings.
 - Yahoo Finance chart and search endpoints (unofficial, free, may be delayed or change).
   Quotes every 30 s for markets that are open, every 15 min for closed ones.
 - Stooq daily CSV as a fallback for US share history.
+- Calendar: ForexFactory's weekly calendar (every major economy, this week and next, every
+  3 hours), interest.co.nz (NZ releases with actual figures, back six months), Nager.Date (public
+  holidays), central bank meeting dates built in (RBNZ, RBA, Fed, ECB, BoE, BoJ, through 2027).
+- Company dates: Yahoo (results with expected and reported earnings per share, ex-dividend
+  dates, splits, US 10-K/10-Q filings), refreshed daily for watchlist shares.
+- News: Newsdesk's local API (`/api/entity/company:SYMBOL/stories`), default
+  `http://127.0.0.1:8020` (Settings).
 
-Planned next: news and stories from Newsdesk, economy and sector context from worldmodel, report
-reading with a local model, an economic calendar.
+Planned next: economy and sector context from worldmodel, report reading with a local model.
 
 ## Build from source
 
@@ -62,8 +75,8 @@ cargo test --workspace
 
 | Path | What |
 | --- | --- |
-| `crates/mm-core` | Pure calculations: bars, indicators, trend read, long view, symbols, market hours |
-| `crates/mm-sources` | Yahoo and Stooq: URL building and parsing (tested on saved answers) plus fetching |
+| `crates/mm-core` | Pure calculations: bars, indicators, trend read, long view, symbols, market hours, calendar merge |
+| `crates/mm-sources` | Yahoo, Stooq, calendar feeds and Newsdesk: URL building and parsing (tested on made-up answers) plus fetching |
 | `crates/mm-store` | The SQLite store: bars, quotes, watchlists, pins, settings |
 | `crates/mm-service` | Sync (quotes, history top-ups), chart ranges, scanner, alerts |
 | `app/src-tauri` | Desktop shell: window, tray, pinned panel, poller, commands |

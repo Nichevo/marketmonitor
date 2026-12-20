@@ -2,6 +2,7 @@
 //! downloaded once and then topped up, the latest quotes, watchlists, pinned charts and settings.
 
 use anyhow::Result;
+use mm_core::calendar::Event;
 use mm_core::Bar;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -90,7 +91,11 @@ impl Store {
              CREATE TABLE IF NOT EXISTS items(id INTEGER PRIMARY KEY, watchlist_id INTEGER NOT NULL REFERENCES watchlists(id) ON DELETE CASCADE,
                 symbol TEXT NOT NULL, label TEXT NOT NULL, position INTEGER NOT NULL);
              CREATE TABLE IF NOT EXISTS pins(id INTEGER PRIMARY KEY, kind TEXT NOT NULL, symbol TEXT NOT NULL, range TEXT NOT NULL, position INTEGER NOT NULL);
-             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+             CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS events(key TEXT PRIMARY KEY, date TEXT NOT NULL, symbol TEXT NOT NULL, source TEXT NOT NULL, json TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS events_date ON events(date);
+             CREATE INDEX IF NOT EXISTS events_symbol ON events(symbol, date);
+             CREATE TABLE IF NOT EXISTS fetches(key TEXT PRIMARY KEY, at INTEGER NOT NULL);",
         )?;
         con.pragma_update(None, "foreign_keys", "ON")?;
         con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema', ?1)", [SCHEMA_VERSION.to_string()])?;
@@ -301,6 +306,60 @@ impl Store {
         Ok(())
     }
 
+    // ── Calendar events ─────────────────────────────────────────────────────
+
+    /// Adds events, replacing any saved before with the same key.
+    pub fn put_events(&mut self, events: &[Event]) -> Result<usize> {
+        let tx = self.con.transaction()?;
+        {
+            let mut st = tx.prepare_cached("INSERT OR REPLACE INTO events(key, date, symbol, source, json) VALUES(?1,?2,?3,?4,?5)")?;
+            for e in events {
+                st.execute(params![e.key(), e.date.to_string(), e.symbol.as_deref().unwrap_or(""), e.source, serde_json::to_string(e)?])?;
+            }
+        }
+        tx.commit()?;
+        Ok(events.len())
+    }
+
+    /// Replaces one source's events for a symbol (or for no symbol, with "") from a date on:
+    /// a moved results date or a week the feed re-published leaves nothing stale behind.
+    pub fn replace_events(&mut self, source: &str, symbol: &str, from: &str, to: &str, events: &[Event]) -> Result<usize> {
+        self.con.execute("DELETE FROM events WHERE source = ?1 AND symbol = ?2 AND date >= ?3 AND date <= ?4", params![source, symbol, from, to])?;
+        self.put_events(events)
+    }
+
+    fn read_events(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Event>> {
+        let mut st = self.con.prepare_cached(sql)?;
+        let rows = st.query_map(p, |r| r.get::<_, String>(0))?;
+        let mut out = Vec::new();
+        for j in rows {
+            if let Ok(e) = serde_json::from_str(&j?) {
+                out.push(e);
+            }
+        }
+        Ok(out)
+    }
+
+    /// Every saved event between two dates (YYYY-MM-DD, both included).
+    pub fn events_between(&self, from: &str, to: &str) -> Result<Vec<Event>> {
+        self.read_events("SELECT json FROM events WHERE date >= ?1 AND date <= ?2 ORDER BY date", params![from, to])
+    }
+
+    /// One company's saved events.
+    pub fn events_for(&self, symbol: &str) -> Result<Vec<Event>> {
+        self.read_events("SELECT json FROM events WHERE symbol = ?1 ORDER BY date", params![symbol])
+    }
+
+    /// When a feed (or one company's dates) was last fetched.
+    pub fn fetched_at(&self, key: &str) -> Result<Option<i64>> {
+        Ok(self.con.query_row("SELECT at FROM fetches WHERE key = ?1", [key], |r| r.get(0)).optional()?)
+    }
+
+    pub fn mark_fetch(&mut self, key: &str, at: i64) -> Result<()> {
+        self.con.execute("INSERT OR REPLACE INTO fetches(key, at) VALUES(?1, ?2)", params![key, at])?;
+        Ok(())
+    }
+
     // ── Settings ────────────────────────────────────────────────────────────
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
@@ -318,7 +377,7 @@ impl Store {
 
     /// Clears everything the app downloaded (history and quotes), keeping watchlists, pins and settings.
     pub fn clear_downloads(&mut self) -> Result<()> {
-        self.con.execute_batch("DELETE FROM bars; DELETE FROM history; DELETE FROM quotes;")?;
+        self.con.execute_batch("DELETE FROM bars; DELETE FROM history; DELETE FROM quotes; DELETE FROM events; DELETE FROM fetches;")?;
         self.con.execute_batch("VACUUM;")?;
         Ok(())
     }
@@ -423,6 +482,29 @@ mod tests {
         s.clear_downloads().unwrap();
         assert!(s.bars("AAA", "1d", None).unwrap().is_empty());
         assert_eq!(s.setting("poll_seconds").unwrap().as_deref(), Some("30"));
+    }
+
+    #[test]
+    fn events_saved_and_replaced() {
+        use mm_core::calendar::Kind;
+        let d = |s: &str| chrono::NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        let mut s = Store::open_in_memory().unwrap();
+        let mut a = Event::new(d("2031-02-10"), "US", "Results (expected)", Kind::Results, 3, "yahoo");
+        a.symbol = Some("ZZZQ".into());
+        let b = Event::new(d("2031-02-11"), "NZ", "GDP", Kind::Data, 3, "forexfactory");
+        s.put_events(&[a.clone(), b.clone()]).unwrap();
+        s.put_events(std::slice::from_ref(&b)).unwrap();
+        assert_eq!(s.events_between("2031-02-01", "2031-02-28").unwrap().len(), 2);
+        assert_eq!(s.events_for("ZZZQ").unwrap(), vec![a.clone()]);
+        // The results date moved: the old one goes.
+        let mut moved = a.clone();
+        moved.date = d("2031-02-17");
+        s.replace_events("yahoo", "ZZZQ", "2031-01-01", "2099-12-31", &[moved.clone()]).unwrap();
+        assert_eq!(s.events_for("ZZZQ").unwrap(), vec![moved]);
+        assert_eq!(s.events_between("2031-02-11", "2031-02-11").unwrap(), vec![b]);
+        assert_eq!(s.fetched_at("ff").unwrap(), None);
+        s.mark_fetch("ff", 9).unwrap();
+        assert_eq!(s.fetched_at("ff").unwrap(), Some(9));
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // Made-up demo data for working on the screens in a browser. Nothing here is real: prices are
 // random walks from a fixed seed. The desktop app never uses this file.
 
-import type { Analysis, Bar, ChartData, Pin, Quote, ScanRow, Watchlist } from "./types";
+import type { Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 
 const MARKETS = [
   ["^NZ50", "NZX 50", "Asia-Pacific"], ["^AXJO", "ASX 200", "Asia-Pacific"], ["^N225", "Nikkei 225", "Asia-Pacific"],
@@ -278,6 +278,9 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "order_pins": pins = (a.ids as number[]).map((id) => pins.find((p) => p.id === id)!).filter(Boolean); fire("pins-changed", null); return;
     case "settings": return { ...settings };
     case "set_setting": settings[a.key] = a.value; return;
+    case "calendar_month": return calendarMonth(a.year, a.month);
+    case "chart_events": return chartEvents(a.symbol);
+    case "news": return { stories: demoNews(a.symbol, a.days), note: null };
     case "toggle_pinned":
     case "open_pinned": window.open("#pinned", "pinned", "width=380,height=900"); return;
     default: return null;
@@ -286,4 +289,89 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
 
 function fire(event: string, payload: unknown) {
   (listeners.get(event) ?? []).forEach((f) => f(payload));
+}
+
+// ── Demo calendar: made-up releases on a fixed pattern, nothing real ─────────
+
+const iso = (d: Date) => d.toISOString().slice(0, 10);
+const RELEASES: [string, string, number][] = [
+  ["NZ", "Demo business survey", 2], ["AU", "Demo retail sales m/m", 2], ["US", "Demo jobs report", 3], ["EU", "Demo inflation flash y/y", 3],
+  ["JP", "Demo industrial output", 1], ["GB", "Demo GDP q/q", 3], ["CN", "Demo factory index", 2], ["NZ", "Demo card spending", 1], ["US", "Demo CPI m/m", 3],
+];
+
+function demoEvent(date: string, country: string, title: string, kind: CalEvent["kind"], impact: number, extra: Partial<CalEvent> = {}): CalEvent {
+  return { date, at: null, country, title, kind, impact, actual: null, forecast: null, previous: null, symbol: null, source: "demo", confirmed: true, ...extra };
+}
+
+function demoEvents(from: Date, to: Date): CalEvent[] {
+  const out: CalEvent[] = [];
+  const today = iso(new Date());
+  for (let d = new Date(from); d <= to; d.setUTCDate(d.getUTCDate() + 1)) {
+    const day = iso(d);
+    const n = Math.floor(d.getTime() / 86400000);
+    const r = rng(n);
+    const wd = d.getUTCDay();
+    if (wd === 0 || wd === 6) continue;
+    for (let k = 0; k < 3; k++) {
+      const [c, t, imp] = RELEASES[(n * 3 + k) % RELEASES.length];
+      const past = day < today;
+      const f = (r() * 2 - 0.5).toFixed(1) + "%";
+      out.push(demoEvent(day, c, t, "data", imp, { at: Math.floor(d.getTime() / 1000) - 3 * 3600 + k * 5400, forecast: f, previous: (r() * 2 - 0.5).toFixed(1) + "%", actual: past ? (r() * 2 - 0.5).toFixed(1) + "%" : null }));
+    }
+    if (d.getUTCDate() === 10) out.push(demoEvent(day, "NZ", "Demo central bank rate decision", "rates", 3, { forecast: "3.00%", previous: "3.25%" }));
+    if (d.getUTCDate() === 17) out.push(demoEvent(day, "US", "Demo central bank rate decision", "rates", 3));
+    if (d.getUTCDate() === 24) out.push(demoEvent(day, "NZ", "NZ holiday: Demo Day", "holiday", 1));
+    if (d.getUTCDate() === 20) out.push(demoEvent(day, "US", "Results (expected)", "results", 3, { symbol: "DEMO1", source: "demo", confirmed: false, forecast: "EPS 1.2" }));
+    if (d.getUTCDate() === 13) out.push(demoEvent(day, "NZ", "Ex-dividend", "dividend", 2, { symbol: "DEMO4.NZ", actual: "0.12 NZD" }));
+  }
+  return out;
+}
+
+function calendarMonth(year: number, month: number) {
+  const first = new Date(Date.UTC(year, month - 1, 1));
+  const start = new Date(first);
+  start.setUTCDate(1 - ((first.getUTCDay() + 6) % 7));
+  const events = demoEvents(new Date(start.getTime() - 86400000), new Date(Date.UTC(year, month, 7)));
+  const weeks = [];
+  const d = new Date(start);
+  do {
+    const week = [];
+    for (let i = 0; i < 7; i++) {
+      const day = iso(d);
+      week.push({ date: day, in_month: d.getUTCMonth() === month - 1, events: events.filter((e) => e.date === day) });
+      d.setUTCDate(d.getUTCDate() + 1);
+    }
+    weeks.push(week);
+  } while (d.getUTCMonth() === month - 1);
+  return { year, month, weeks, names: { DEMO1: "Demo One Corp", "DEMO4.NZ": "Demo Four Ltd" }, problems: [] };
+}
+
+function chartEvents(sym: string): CalEvent[] {
+  const out: CalEvent[] = [];
+  const r = rng(hash(sym + "ev"));
+  const today = new Date();
+  for (let q = -20; q <= 1; q++) {
+    const d = new Date(today.getTime() + (q * 91 + 12) * 86400000);
+    const day = iso(d);
+    const est = 0.5 + r();
+    out.push(demoEvent(day, "US", q > 0 ? "Results (expected)" : "Results", "results", 3, { symbol: sym, forecast: `EPS ${est.toFixed(2)}`, actual: q > 0 ? null : `EPS ${(est * (0.9 + r() * 0.25)).toFixed(2)}`, confirmed: q <= 0 }));
+    const dv = new Date(d.getTime() + 20 * 86400000);
+    if (q % 2 === 0) out.push(demoEvent(iso(dv), "US", "Ex-dividend", "dividend", 2, { symbol: sym, actual: "0.10 USD" }));
+  }
+  for (let m = -24; m <= 3; m++) {
+    const d = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + m, 15));
+    if (m % 2 === 0) out.push(demoEvent(iso(d), "US", "Demo central bank rate decision", "rates", 3));
+    d.setUTCDate(11);
+    out.push(demoEvent(iso(d), "US", "Demo CPI m/m", "data", 3, { forecast: "0.2%", actual: m < 0 ? "0.3%" : null }));
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date));
+}
+
+function demoNews(sym: string, days: number): Story[] {
+  const r = rng(hash(sym + "news"));
+  const n = Math.min(40, Math.round(days / 6));
+  return Array.from({ length: n }, (_, i) => {
+    const at = NOW - Math.floor(r() * days * 86400);
+    return { id: String(i), title: `Demo headline ${i + 1} about ${sym}`, at, articles: 1 + Math.floor(r() * 9), outlets: 1 + Math.floor(r() * 5), score: null, market_moving: r() > 0.85, outlet_names: ["Demo Paper"], link: "" };
+  }).sort((a, b) => a.at - b.at);
 }

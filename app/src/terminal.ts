@@ -4,11 +4,12 @@
 
 import { api, inTauri, on } from "./api";
 import { DEFAULT_OVERLAYS, Studio, type Overlays, type Style } from "./chart";
+import { renderCalendar } from "./calendar";
 import { $, CLOCKS, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
-import type { Alert, Analysis, AppInfo, Fixed, Found, Movers, Pin, Quote, ScanRow, Watchlist } from "./types";
+import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
 
-type View = "work" | "wall" | "scan" | "settings" | "help";
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal";
 
 const S = {
   info: null as AppInfo | null,
@@ -66,6 +67,7 @@ const FKEYS: [string, string, () => void][] = [
   ["F7", "Pinned panel", () => api.togglePinned()],
   ["F8", "Add tickers", () => addDialog()],
   ["F9", "Settings", () => show("settings")],
+  ["F10", "Calendar", () => show("cal")],
 ];
 
 export async function startTerminal(root: HTMLElement) {
@@ -120,6 +122,11 @@ export async function startTerminal(root: HTMLElement) {
   on<Alert>("alert", (a) => toast(`${a.title} · ${a.body}`));
   on("pins-changed", async () => (S.pins = await api.pins()));
   on("settings-changed", async () => (S.settings = await api.settings()));
+  // New calendar data: redraw the calendar page, or the chart's markers.
+  on("calendar", () => {
+    if (S.view === "cal") show("cal");
+    else if (S.view === "work") loadEvents(S.symbol);
+  });
   // In the browser demo, nothing pushes quotes: redraw now and then.
   if (!inTauri) setInterval(() => onQuotes(), 30_000);
 }
@@ -187,7 +194,7 @@ function renderTape() {
 
 function show(v: View) {
   S.view = v;
-  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings"][i] === v));
+  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal"][i] === v));
   const el = $("#view");
   studio?.destroy();
   studio = null;
@@ -195,6 +202,7 @@ function show(v: View) {
   else if (v === "wall") { el.innerHTML = `<div class="wall"></div>`; renderWall(); }
   else if (v === "scan") renderScanView(el);
   else if (v === "settings") renderSettings(el);
+  else if (v === "cal") renderCalendar(el, { openSymbol, setStatus });
   else renderHelp(el);
   renderTape();
 }
@@ -215,12 +223,13 @@ function renderWork(el: HTMLElement) {
       <header><span class="code">G1</span><span class="title">CHART STUDIO</span><span class="sp"></span>
         <button id="st-pin" title="Pin this chart to the side panel (F6)">PIN</button><button id="st-reload" title="Download this history again">RELOAD</button></header>
       <div class="studio-head"></div>
+      <div class="ev-strip"></div>
       <div class="toolbar">
         ${RANGES.map((r) => `<button class="tool rg" data-r="${r}">${r}</button>`).join("")}
         <span class="sep"></span>
         <button class="tool sty" data-s="candles">CANDLE</button><button class="tool sty" data-s="line">LINE</button><button class="tool sty" data-s="area">AREA</button>
         <span class="sep"></span>
-        ${(["sma20", "sma50", "sma200", "bb", "vol", "rsi", "macd", "sr", "trend", "sig", "log"] as (keyof Overlays)[]).map((k) => `<button class="tool ov" data-o="${k}">${{ sma20: "MA20", sma50: "MA50", sma200: "MA200", bb: "BOLL", vol: "VOL", rsi: "RSI", macd: "MACD", sr: "S/R", trend: "TREND", sig: "SIGNALS", log: "LOG" }[k]}</button>`).join("")}
+        ${(["sma20", "sma50", "sma200", "bb", "vol", "rsi", "macd", "sr", "trend", "sig", "log", "ev", "news"] as (keyof Overlays)[]).map((k) => `<button class="tool ov" data-o="${k}" ${k === "ev" ? `title="Results, dividends, splits, annual reports, and the big releases and rate decisions for this market"` : k === "news" ? `title="News stories from Newsdesk"` : ""}>${{ sma20: "MA20", sma50: "MA50", sma200: "MA200", bb: "BOLL", vol: "VOL", rsi: "RSI", macd: "MACD", sr: "S/R", trend: "TREND", sig: "SIGNALS", log: "LOG", ev: "EVENTS", news: "NEWS" }[k]}</button>`).join("")}
         <span class="sep"></span>
         <button class="tool" id="dr-line" title="Draw a trend line: click start then end">╱ LINE</button><button class="tool" id="dr-h" title="Draw a level">― LEVEL</button><button class="tool" id="dr-clear">CLEAR</button>
       </div>
@@ -416,10 +425,52 @@ async function loadSymbol(sym: string, fit: boolean) {
     else { studio.setData(chart, an); }
     renderQuoteHead(chart.change_pct);
     renderRead();
+    loadEvents(sym);
     setStatus(chart.bars.length ? `${sym} · ${chart.bars.length} bars of ${chart.bar_label}` : `No prices for ${sym} yet. Check the symbol (try SEARCH ${sym}).`);
   } catch (e) {
     setStatus(`Could not load ${sym}: ${e}`);
   }
+}
+
+/** Years of events and days of news to ask for, by chart range. */
+function eventSpan(range: string): [number, number] {
+  const years: Record<string, number> = { "5Y": 5, "10Y": 10, "20Y": 20, MAX: 60 };
+  const y = years[range] ?? 2;
+  const days: Record<string, number> = { "1D": 3, "5D": 8, "1M": 35, "3M": 95, "6M": 190, YTD: 370, "1Y": 370 };
+  return [y, days[range] ?? 365 * Math.min(y, 5)];
+}
+
+let eventsSeq = 0;
+async function loadEvents(sym: string) {
+  const seq = ++eventsSeq;
+  const [years, days] = eventSpan(S.range);
+  const [events, news] = await Promise.all([
+    api.chartEvents(sym, years).catch(() => [] as CalEvent[]),
+    api.news(sym, days).catch((e) => ({ stories: [] as Story[], note: String(e) })),
+  ]);
+  if (seq !== eventsSeq || sym !== S.symbol || !studio) return;
+  studio.setEvents(events, news.stories);
+  renderEventStrip(events, news.stories, news.note);
+}
+
+/** Under the quote line: what is coming up for this symbol, and a news count. */
+function renderEventStrip(events: CalEvent[], news: Story[], note: string | null) {
+  const el = document.querySelector<HTMLElement>(".ev-strip");
+  if (!el) return;
+  const now = new Date();
+  const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  const coming = events.filter((e) => e.date >= today);
+  const pick = [
+    coming.find((e) => e.kind === "results"),
+    coming.find((e) => e.kind === "dividend"),
+    ...coming.filter((e) => e.kind === "rates").slice(0, 1),
+    ...coming.filter((e) => e.kind === "data").slice(0, 2),
+  ].filter(Boolean) as CalEvent[];
+  const day = (d: string) => new Date(d + "T00:00:00Z").toLocaleDateString("en-NZ", { timeZone: "UTC", day: "numeric", month: "short" });
+  const parts = pick.sort((a, b) => a.date.localeCompare(b.date)).map((e) => `<span><b>${esc(day(e.date))}</b> ${esc(e.symbol ? "" : e.country + " ")}${esc(e.title)}${e.confirmed ? "" : " (est.)"}</span>`);
+  const n = news.length;
+  parts.push(note ? `<span class="muted" title="${esc(note)}">news: ${esc(note)}</span>` : `<span class="muted">${n} news stor${n === 1 ? "y" : "ies"} on the chart</span>`);
+  el.innerHTML = `<span class="muted">COMING</span>${parts.join("")}`;
 }
 
 function renderQuoteHead(rangeChange?: number | null) {
@@ -580,7 +631,11 @@ function renderSettings(el: HTMLElement) {
       <div>Prices and history are saved in <code>${esc(S.info?.home ?? "")}\\data</code>. History downloads once, then only new bars are fetched.</div>
       <label><button class="tool" id="cleardl">Delete downloaded prices</button><span class="muted">keeps watchlists, pins and settings; everything downloads again</span></label>
     </div>
-    <div class="box"><h4>Coming in later versions</h4><div class="muted">News and company stories from Newsdesk, economy and sector context from worldmodel, report reading with a local model, economic calendar.</div></div>
+    <div class="box"><h4>News and calendar</h4>
+      <label>Newsdesk address <input type="text" style="width:220px" data-k="newsdesk_url" value="${esc(s.newsdesk_url ?? "http://127.0.0.1:8020")}"> <span class="muted">news stories on charts (NEWS); this PC or home network only</span></label>
+      <div class="muted">The calendar (F10) and chart EVENTS use ForexFactory, interest.co.nz, Nager.Date and Yahoo, saved in the data folder and checked every 30 minutes.</div>
+    </div>
+    <div class="box"><h4>Coming in later versions</h4><div class="muted">Economy and sector context from worldmodel, report reading with a local model.</div></div>
     <div class="muted">MarketMonitor ${esc(S.info?.version ?? "")}. Prices from Yahoo Finance (unofficial, can be delayed), Stooq as a fallback for US daily history.</div>
   </div></section></div>`;
   el.querySelectorAll<HTMLInputElement>("input[data-k]").forEach((i) => (i.onchange = async () => {
@@ -611,12 +666,16 @@ function renderHelp(el: HTMLElement) {
     ["WALL / SCAN / SET / HELP", "Graph wall, trend scanner, settings, this page"],
     ["REFRESH", "Fetch prices now"],
     ["QUIT", "Close MarketMonitor completely (closing the window keeps it in the tray)"],
+    ["CAL / CAL MAR / CAL 2027-03", "Economic calendar for a month (F10)"],
+    ["EVENTS / NEWS", "Show or hide company dates, big releases and news on the chart"],
     ["MA20 MA50 MA200 BOLL RSI MACD VOL LOG", "Toggle a chart overlay"],
   ];
   el.innerHTML = `<div class="full"><section class="pane grow"><header><span class="code">F1</span><span class="title">HELP</span></header><div class="body help">
     <p>Type in the command line at the top (press <code>/</code> to jump there), then Enter. Arrow keys recall earlier commands.</p>
     <table>${rows.map(([c, d]) => `<tr><td><code>${esc(c)}</code></td><td>${esc(d)}</td></tr>`).join("")}</table>
     <p><b>Chart studio.</b> Ranges go back to the first trading day Yahoo has. Candles, line or area; 20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale. S/R draws the support (S1) and resistance (R1) found from recent swing lows and highs, TREND the line through the latest swing points, SIGNALS marks crosses and RSI turns. Draw your own trend lines and levels with ╱ LINE and ― LEVEL; they are kept per symbol. The trend read under the chart explains each call.</p>
+    <p><b>Calendar (F10).</b> A month at a glance: central bank decisions (highlighted), data releases with forecast, previous and actual figures, public holidays (hatched), and results and dividend dates for the companies in your watchlists. Times and dates are New Zealand time, so US releases show on the NZ morning they land. Filter by economy and impact; click a day for the details, double-click a company to chart it.</p>
+    <p><b>Events and news on charts.</b> EVENTS marks results (R, square), dividends (D), splits (S), annual and quarterly reports (AR, Q) above the bars, and the big releases and rate decisions for the share's own market (OCR, FED, CPI, GDP, JOBS) below them. NEWS marks Newsdesk stories (N; bigger for market-moving news). Point at a bar to read what happened. The strip under the price lists what is coming up.</p>
     <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top.</p>
     <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, and again at 6%, 9%… Change the step in Settings or pause from the tray.</p>
   </div></section></div>`;
@@ -672,7 +731,7 @@ function setupCommandLine() {
   });
 }
 
-const OVERLAY_WORDS: Record<string, keyof Overlays> = { MA20: "sma20", MA50: "sma50", MA200: "sma200", BOLL: "bb", BB: "bb", RSI: "rsi", MACD: "macd", VOL: "vol", LOG: "log", SR: "sr", "S/R": "sr", TREND: "trend", SIGNALS: "sig" };
+const OVERLAY_WORDS: Record<string, keyof Overlays> = { MA20: "sma20", MA50: "sma50", MA200: "sma200", BOLL: "bb", BB: "bb", RSI: "rsi", MACD: "macd", VOL: "vol", LOG: "log", SR: "sr", "S/R": "sr", TREND: "trend", SIGNALS: "sig", EVENTS: "ev", EV: "ev", NEWS: "news" };
 
 async function run(raw: string) {
   const [w0, ...rest] = raw.trim().split(/\s+/);
@@ -686,6 +745,20 @@ async function run(raw: string) {
       case "SCAN": case "SCANNER": return show("scan");
       case "SET": case "SETTINGS": return show("settings");
       case "WORK": case "HOME": return show("work");
+      case "CAL": case "CALENDAR": case "ECO": {
+        if (S.view === "cal" && !arg) return;
+        // CAL, CAL 2027-03, CAL MAR
+        const m = /^(\d{4})-(\d{1,2})$/.exec(arg) ?? null;
+        const names = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+        const mi = names.indexOf(U.slice(0, 3));
+        S.view = "cal";
+        document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", i === 9));
+        studio?.destroy();
+        studio = null;
+        const now = new Date();
+        const ym: [number, number] | undefined = m ? [Number(m[1]), Number(m[2])] : mi >= 0 ? [mi + 1 < now.getMonth() + 1 ? now.getFullYear() + 1 : now.getFullYear(), mi + 1] : undefined;
+        return renderCalendar($("#view"), { openSymbol, setStatus }, ym);
+      }
       case "REFRESH": case "R": return refreshAll(true);
       case "PANEL": return api.togglePinned();
       case "QUIT": case "EXIT": return api.quit();

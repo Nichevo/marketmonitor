@@ -22,5 +22,7 @@ Tests, fixtures and the browser demo use made-up data only (symbols like `SAMPLE
 ## What the app sends
 
 Only ticker symbols and search words go to Yahoo Finance and Stooq, with a generic browser
-User-Agent. Nothing about the person or their holdings leaves the PC. Later integrations
-(Newsdesk, worldmodel, a local model) run on the same PC or local network.
+User-Agent. The calendar feeds (ForexFactory, interest.co.nz, Nager.Date) are fetched without
+any personal input. Nothing about the person or their holdings leaves the PC. Newsdesk is only
+called on this PC or the local network (other addresses are refused); later integrations
+(worldmodel, a local model) do the same.

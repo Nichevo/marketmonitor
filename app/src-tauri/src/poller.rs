@@ -1,5 +1,5 @@
 //! Background work: fresh quotes every few seconds for markets that are open (every 15 minutes
-//! for closed ones), history top-ups every 30 minutes, and move alerts.
+//! for closed ones), history top-ups every 30 minutes, the calendar, and move alerts.
 
 use crate::AppState;
 use chrono::Utc;
@@ -12,7 +12,22 @@ use tauri_plugin_notification::NotificationExt;
 pub fn start(app: AppHandle, st: Arc<AppState>) {
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { quotes_loop(a, s).await });
-    tauri::async_runtime::spawn(async move { history_loop(app, st).await });
+    let (a, s) = (app.clone(), st.clone());
+    tauri::async_runtime::spawn(async move { history_loop(a, s).await });
+    tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
+}
+
+/// The economic calendar feeds and company dates: checked every 30 minutes, each fetched only
+/// when it is due (ForexFactory every 3 hours, company dates daily...).
+async fn calendar_loop(app: AppHandle, st: Arc<AppState>) {
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    loop {
+        let n = st.svc.sync_economy().await + st.svc.sync_companies().await;
+        if n > 0 {
+            let _ = app.emit("calendar", n);
+        }
+        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+    }
 }
 
 async fn quotes_loop(app: AppHandle, st: Arc<AppState>) {

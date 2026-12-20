@@ -110,3 +110,41 @@ export interface Alert { symbol: string; title: string; body: string }
 
 export const RANGES = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "5Y", "10Y", "20Y", "MAX"] as const;
 export type RangeCode = (typeof RANGES)[number];
+
+// ── Calendar and chart events (crates/mm-core/src/calendar.rs) ──────────────
+
+export type EventKind = "rates" | "data" | "holiday" | "results" | "dividend" | "split" | "company";
+
+export interface CalEvent {
+  /** New Zealand date, YYYY-MM-DD. */
+  date: string;
+  /** Exact time (Unix seconds) when known. */
+  at: number | null;
+  country: string;
+  title: string;
+  kind: EventKind;
+  /** 1 low, 2 medium, 3 high. */
+  impact: number;
+  actual: string | null;
+  forecast: string | null;
+  previous: string | null;
+  symbol: string | null;
+  source: string;
+  confirmed: boolean;
+}
+
+export interface CalDay { date: string; in_month: boolean; events: CalEvent[] }
+export interface CalMonth { year: number; month: number; weeks: CalDay[][]; names: Record<string, string>; problems: string[] }
+
+export interface Story {
+  id: string;
+  title: string;
+  at: number;
+  articles: number;
+  outlets: number;
+  score: number | null;
+  market_moving: boolean;
+  outlet_names: string[];
+  link: string;
+}
+export interface News { stories: Story[]; note: string | null }

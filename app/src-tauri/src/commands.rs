@@ -1,7 +1,10 @@
 //! Commands the screens call through `invoke`. Errors go back as plain text for the status bar.
 
 use crate::{windows, AppState};
+use mm_core::calendar::Event;
+use mm_service::calendar::Month;
 use mm_service::charts::{ChartData, Range};
+use mm_sources::newsdesk::Story;
 use mm_service::defaults::{Fixed, MACRO, MARKETS};
 use mm_service::scan::{Movers, ScanRow};
 use mm_service::sync::Analysis;
@@ -126,6 +129,36 @@ pub async fn search(st: St<'_>, query: String) -> Res<Vec<Found>> {
     st.svc.search(&query).await.map_err(e)
 }
 
+// ── Calendar and chart events ───────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn calendar_month(st: St<'_>, year: i32, month: u32) -> Res<Month> {
+    st.svc.month(year, month).map_err(e)
+}
+
+/// A chart's markers: company dates (fetched first if more than a day old) and the big
+/// releases for the symbol's economy.
+#[tauri::command]
+pub async fn chart_events(st: St<'_>, symbol: String, years: i64) -> Res<Vec<Event>> {
+    st.svc.sync_company(&symbol).await;
+    st.svc.chart_events(&symbol, years).map_err(e)
+}
+
+#[derive(Serialize)]
+pub struct News {
+    stories: Vec<Story>,
+    note: Option<String>,
+}
+
+/// News stories about a company from Newsdesk (if it is running on this PC).
+#[tauri::command]
+pub async fn news(st: St<'_>, symbol: String, days: i64) -> Res<News> {
+    Ok(match st.svc.news(&symbol, days).await {
+        Ok(stories) => News { stories, note: None },
+        Err(note) => News { stories: vec![], note: Some(note) },
+    })
+}
+
 // ── Pins and the pinned panel ───────────────────────────────────────────────
 
 #[tauri::command]
@@ -200,6 +233,11 @@ const SETTINGS: &[(&str, &str)] = &[
     ("pinned_on_top", "1"),
     ("chart_style", "candles"),
     ("layout", ""),
+    ("newsdesk_url", "http://127.0.0.1:8020"),
+    ("chart_events", "1"),
+    ("chart_news", "1"),
+    ("calendar_countries", "NZ,AU,US,EU,GB,JP,CN"),
+    ("calendar_min_impact", "2"),
 ];
 
 #[tauri::command]

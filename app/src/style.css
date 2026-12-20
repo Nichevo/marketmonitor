@@ -169,6 +169,9 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .pin .row .grow { overflow: hidden; text-overflow: ellipsis; color: var(--muted); flex: 1; min-width: 0; }
 .pin .row > b:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
 .pinned-list { overflow-x: hidden; }
+.pinned-movers { border-top: 1px solid var(--line); background: var(--panel); }
+.pinned-movers .name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+.pinned-head .tool.on { background: var(--navy); color: #fff; border-color: var(--navy); }
 .pinned-news { border-top: 1px solid var(--line); display: flex; flex-direction: column; max-height: 38%; min-height: 0; }
 .pinned-news.hidden .pn-list { display: none; }
 .pinned-news .tool.on { background: var(--navy); color: #fff; border-color: var(--navy); }
@@ -258,3 +261,11 @@ td.spark { width: 70px; padding: 0 4px !important; }
 #p-read .returns { grid-template-columns: repeat(5, 1fr); }
 @media (min-width: 1900px) { #p-read .returns { grid-template-columns: repeat(9, 1fr); } }
 #p-read .t td:first-child, #p-read .t td:nth-child(2) { white-space: nowrap; }
+
+/* ── Right-click menu ────────────────────────────────── */
+.ctx { position: fixed; z-index: 120; background: #fff; border: 1px solid var(--navy); box-shadow: 0 4px 14px rgba(20, 23, 26, 0.18); min-width: 220px; padding: 2px 0; }
+.ctx-h { padding: 3px 10px; font-weight: 700; color: var(--navy); border-bottom: 1px solid var(--line2); white-space: nowrap; }
+.ctx button { display: block; width: 100%; text-align: left; border: 0; background: transparent; padding: 3px 10px; cursor: pointer; white-space: nowrap; }
+.ctx button:hover:not([disabled]) { background: var(--sel); }
+.ctx button[disabled] { color: var(--muted); cursor: default; }
+.ctx hr { border: 0; border-top: 1px solid var(--line2); margin: 2px 0; }

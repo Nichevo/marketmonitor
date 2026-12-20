@@ -95,6 +95,7 @@ export async function startTerminal(root: HTMLElement) {
       const f = FKEYS.find(([k]) => k === e.key);
       if (f) { e.preventDefault(); f[2](); }
     } else if (e.key === "Escape") {
+      closeMenu();
       document.querySelector(".modal")?.remove();
       studio?.startDrawing(null);
     } else if (e.key === "/" && document.activeElement?.tagName !== "INPUT" && document.activeElement?.tagName !== "TEXTAREA") {
@@ -103,6 +104,9 @@ export async function startTerminal(root: HTMLElement) {
     }
   });
   setupCommandLine();
+  document.addEventListener("contextmenu", (e) => contextMenu(e));
+  document.addEventListener("click", (e) => { if (!(e.target as HTMLElement).closest(".ctx")) closeMenu(); });
+  window.addEventListener("blur", closeMenu);
   tickClocks();
   setInterval(tickClocks, 15_000);
 
@@ -276,7 +280,7 @@ function renderWork(el: HTMLElement) {
   el.innerHTML = `<div class="work">
     <div class="col" style="grid-area:w">
       ${pane("W1", "WATCHLIST", "p-watch", `<button id="wl-add" title="Add tickers (F8)">+ ADD</button><button id="wl-new" title="New watchlist">NEW</button>`, "grow")}
-      ${pane("MV", "MOVERS", "p-movers", `<button id="mv-set" class="tool">LIST</button>`)}
+      ${pane("MV", "MOVERS", "p-movers", `<button id="mv-pin" class="tool" title="Show movers on the pinned side panel">PIN</button><button id="mv-set" class="tool">LIST</button>`)}
     </div>
     <section class="pane" style="grid-area:g" id="p-studio">
       <header><span class="code">G1</span><span class="title">CHART STUDIO</span><span class="sp"></span>
@@ -316,6 +320,12 @@ function renderWork(el: HTMLElement) {
     if (name?.trim()) { S.list = await api.createWatchlist(name.trim()); await loadLists(); renderWatchlist(); }
   };
   $("#mv-set").onclick = () => { moversAll = !moversAll; renderMovers(); };
+  $("#mv-pin").onclick = async () => {
+    const on = S.settings.pinned_movers !== "1";
+    await api.setSetting("pinned_movers", on ? "1" : "0");
+    S.settings.pinned_movers = on ? "1" : "0";
+    toast(on ? "Movers added to the pinned panel (F7 opens it)" : "Movers taken off the pinned panel");
+  };
   $("#st-pin").onclick = () => pinCurrent();
   $("#st-reload").onclick = async () => { setStatus(`Downloading ${S.symbol} again…`); await api.redownload(S.symbol); loadSymbol(S.symbol, true); };
 
@@ -368,19 +378,74 @@ function quoteRow(sym: string, name: string, opts: { spark?: boolean; itemId?: n
 
 function bindRows(root: HTMLElement) {
   root.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => (r.onclick = () => openSymbol(r.dataset.s!)));
-  // Right-click removes a watchlist row, including unlisted companies (which have no symbol).
-  root.querySelectorAll<HTMLElement>("tr[data-i]").forEach((r) => {
-    r.oncontextmenu = async (e) => {
-      e.preventDefault();
-      const what = r.dataset.s || r.dataset.l || "this entry";
-      if (confirm(`Remove ${what} from ${current()?.name}?`)) {
-        await api.removeItem(Number(r.dataset.i));
+}
+
+// ── Right-click menu ──────────────────────────────────────────────────────
+// On any symbol (watchlist, markets, macro board, movers, scanner, ticker tape, graph wall,
+// calendar and news tickers): open, pin, add to a watchlist, remove from this one.
+
+function closeMenu() {
+  document.querySelector(".ctx")?.remove();
+}
+
+async function contextMenu(e: MouseEvent) {
+  const t = e.target as HTMLElement;
+  if (t.closest("input, textarea")) return;
+  const host = t.closest<HTMLElement>("[data-s], tr[data-i]");
+  if (!host) return;
+  e.preventDefault();
+  closeMenu();
+  const sym = host.dataset.s ?? "";
+  // A row of the watchlist pane can be removed (unlisted companies have no symbol).
+  const itemId = host.closest("#p-watch") && host.dataset.i ? Number(host.dataset.i) : null;
+  const name = sym ? `${sym.replace(/^\^/, "")}  ${label(sym) !== sym ? label(sym) : ""}`.trim() : host.dataset.l ?? "";
+  const items: ([string, () => void] | null)[] = [];
+  if (sym) {
+    items.push([`Open chart`, () => openSymbol(sym)]);
+    const pinned = S.pins.find((p) => p.symbol === sym);
+    items.push(pinned
+      ? [`Unpin from side panel`, async () => { await api.removePin(pinned.id); S.pins = await api.pins(); setStatus(`Unpinned ${sym}`); }]
+      : [`Pin to side panel`, async () => { await api.addPin("chart", sym, "1D"); S.pins = await api.pins(); setStatus(`Pinned ${sym}. F7 opens the panel.`); }]);
+    items.push(null);
+    for (const w of S.lists) {
+      const has = w.items.some((i) => i.symbol === sym);
+      items.push([has ? `✓ In ${w.name}` : `Add to ${w.name}`, has ? () => undefined : async () => {
+        await api.addItems(w.id, sym);
         await loadLists();
-        renderWatchlist();
-        renderMovers();
-      }
-    };
-  });
+        await loadSparks();
+        if (S.view === "work") { renderWatchlist(); renderMovers(); }
+        setStatus(`Added ${sym} to ${w.name}`);
+      }]);
+    }
+    items.push([`Add to a new watchlist…`, async () => {
+      const n = prompt("Name for the new watchlist");
+      if (!n?.trim()) return;
+      const id = await api.createWatchlist(n.trim());
+      await api.addItems(id, sym);
+      await loadLists();
+      if (S.view === "work") renderWatchlist();
+      setStatus(`Added ${sym} to ${n.trim()}`);
+    }]);
+  }
+  if (itemId != null) {
+    items.push(null);
+    items.push([`Remove from ${current()?.name ?? "this list"}`, async () => {
+      await api.removeItem(itemId);
+      await loadLists();
+      renderWatchlist();
+      renderMovers();
+      setStatus(`Removed ${name}`);
+    }]);
+  }
+  if (!items.length) return;
+  const m = document.createElement("div");
+  m.className = "ctx";
+  m.innerHTML = `<div class="ctx-h">${esc(name)}</div>` + items.map((it, i) => (it ? `<button data-i="${i}" ${it[0].startsWith("✓") ? "disabled" : ""}>${esc(it[0])}</button>` : `<hr>`)).join("");
+  document.body.appendChild(m);
+  const r = m.getBoundingClientRect();
+  m.style.left = `${Math.min(e.clientX, window.innerWidth - r.width - 4)}px`;
+  m.style.top = `${Math.min(e.clientY, window.innerHeight - r.height - 4)}px`;
+  m.querySelectorAll<HTMLButtonElement>("button[data-i]").forEach((b) => (b.onclick = () => { closeMenu(); items[Number(b.dataset.i)]![1](); }));
 }
 
 function renderWatchlist() {
@@ -393,7 +458,7 @@ function renderWatchlist() {
     rows = `<div class="empty">This list is empty. Press <code>F8</code> or type <code>ADD NVDA, FPH.NZ, 2330.TW</code> in the command line. Paste a whole list at once (one per line or comma separated). Use Yahoo symbols: NZ shares end in <code>.NZ</code>, Australian in <code>.AX</code>. Unlisted companies can be added as <code>Name (private)</code>.</div>`;
   } else {
     rows = `<table class="t"><thead><tr><th>SYM</th><th>NAME</th><th>TODAY</th><th class="num">LAST</th><th class="num">CHG</th></tr></thead><tbody>${w.items
-      .map((i) => (i.symbol ? quoteRow(i.symbol, S.quotes.get(i.symbol)?.name ?? "", { spark: true, itemId: i.id }) : `<tr data-i="${i.id}" data-l="${esc(i.label)}" title="Right-click to remove"><td class="sym muted" colspan="5">${esc(i.label)} <span class="chip flat">unlisted</span></td></tr>`))
+      .map((i) => (i.symbol ? quoteRow(i.symbol, S.quotes.get(i.symbol)?.name ?? "", { spark: true, itemId: i.id }) : `<tr data-i="${i.id}" data-l="${esc(i.label)}" title="Right-click for options"><td class="sym muted" colspan="5">${esc(i.label)} <span class="chip flat">unlisted</span></td></tr>`))
       .join("")}</tbody></table>`;
   }
   p.innerHTML = tabs + `<div>${rows}</div>`;

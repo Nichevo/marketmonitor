@@ -33,10 +33,16 @@ pub fn open_pinned(app: &AppHandle) -> tauri::Result<()> {
         return Ok(());
     }
     let on_top = on_top_setting(app);
-    // Dock to the right edge of the main screen. Size and place it while building, in logical
-    // pixels, rather than moving it afterwards.
-    let (mut x, mut y, mut h) = (None, 0.0, 900.0);
-    if let Ok(Some(m)) = app.primary_monitor() {
+    // Where the person left it last time, if that is still on a screen. Otherwise dock to the
+    // right edge of the main screen. Size and place it while building, in logical pixels,
+    // rather than moving it afterwards.
+    let (mut x, mut y, mut w, mut h) = (None, 0.0, 380.0, 900.0);
+    if let Some((sx, sy, sw, sh)) = saved_place(app) {
+        x = Some(sx);
+        y = sy;
+        w = sw;
+        h = sh;
+    } else if let Ok(Some(m)) = app.primary_monitor() {
         let scale = m.scale_factor();
         let pos = m.position().to_logical::<f64>(scale);
         let size = m.size().to_logical::<f64>(scale);
@@ -46,7 +52,7 @@ pub fn open_pinned(app: &AppHandle) -> tauri::Result<()> {
     }
     let mut b = WebviewWindowBuilder::new(app, "pinned", WebviewUrl::App("index.html#pinned".into()))
         .title("MarketMonitor · pinned")
-        .inner_size(380.0, h)
+        .inner_size(w, h)
         .min_inner_size(300.0, 300.0)
         .always_on_top(on_top)
         .resizable(true);
@@ -57,6 +63,44 @@ pub fn open_pinned(app: &AppHandle) -> tauri::Result<()> {
     let svc = app.state::<Arc<AppState>>().svc.clone();
     let _ = svc.store().set_setting("pinned_open", "1");
     Ok(())
+}
+
+/// Saves where the pinned panel is and how big (logical pixels), half a second after the last
+/// move or resize, off the window thread.
+pub fn remember_pinned_place(window: &tauri::Window) {
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let (Ok(pos), Ok(size), Ok(scale)) = (window.outer_position(), window.inner_size(), window.scale_factor()) else { return };
+    if window.is_minimized().unwrap_or(false) || size.width == 0 {
+        return;
+    }
+    let p = pos.to_logical::<f64>(scale);
+    let s = size.to_logical::<f64>(scale);
+    let value = format!("{:.0},{:.0},{:.0},{:.0}", p.x, p.y, s.width, s.height);
+    let me = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let svc = window.app_handle().state::<Arc<AppState>>().svc.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        if SEQ.load(Ordering::SeqCst) == me {
+            let _ = svc.store().set_setting("pinned_place", &value);
+        }
+    });
+}
+
+/// The saved place, when its top-left corner is still on one of the screens.
+fn saved_place(app: &AppHandle) -> Option<(f64, f64, f64, f64)> {
+    let v = app.state::<Arc<AppState>>().svc.store().setting("pinned_place").ok().flatten()?;
+    let n: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+    let [x, y, w, h] = n[..] else { return None };
+    if w < 200.0 || h < 200.0 {
+        return None;
+    }
+    let on_screen = app.available_monitors().ok()?.iter().any(|m| {
+        let scale = m.scale_factor();
+        let pos = m.position().to_logical::<f64>(scale);
+        let size = m.size().to_logical::<f64>(scale);
+        x + 40.0 >= pos.x && x + 40.0 < pos.x + size.width && y + 10.0 >= pos.y && y + 10.0 < pos.y + size.height
+    });
+    on_screen.then_some((x, y, w, h))
 }
 
 /// Opens the panel, or closes it when open. Returns whether it is open now.

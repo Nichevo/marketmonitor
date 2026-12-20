@@ -276,6 +276,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("tape_size", "medium"),
     ("tape_speed", "slow"),
     ("news_tape", "1"),
+    ("pinned_movers", "0"),
     ("chart_news", "1"),
     ("calendar_countries", "NZ,AU,US,EU,GB,JP,CN"),
     ("calendar_min_impact", "2"),

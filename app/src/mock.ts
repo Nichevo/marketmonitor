@@ -34,7 +34,7 @@ let pins: Pin[] = [
   { id: 3, kind: "chart", symbol: "NZDUSD=X", range: "5D" },
   { id: 4, kind: "chart", symbol: "DEMO1", range: "1M" },
 ];
-const settings: Record<string, string> = { quote_secs: "30", closed_secs: "900", alert_step_pct: "3", close_to_tray: "1", pinned_on_top: "1", chart_style: "candles", layout: "", tape_size: "medium", tape_speed: "slow", news_tape: "1" };
+const settings: Record<string, string> = { quote_secs: "30", closed_secs: "900", alert_step_pct: "3", close_to_tray: "1", pinned_on_top: "1", chart_style: "candles", layout: "", tape_size: "medium", tape_speed: "slow", news_tape: "1", pinned_movers: "1" };
 
 function rng(seed: number) {
   let s = seed >>> 0;

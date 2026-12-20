@@ -5,7 +5,7 @@
 import { api, inTauri, on } from "./api";
 import { DEFAULT_OVERLAYS, Studio, type Overlays, type Style } from "./chart";
 import { renderCalendar } from "./calendar";
-import { renderNewsPane, renderNewsView } from "./news";
+import { getFeed, renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
@@ -82,6 +82,7 @@ export async function startTerminal(root: HTMLElement) {
       <div class="clocks"></div>
     </div>
     <div class="tape"><div class="tape-inner"></div></div>
+    <div class="tape news" title="News from Newsdesk: click a headline to open it"><div class="tape-inner"></div></div>
     <div id="view" style="min-height:0;display:grid"></div>
     <div class="fkeys">${FKEYS.map(([k, n], i) => `<button data-f="${i}"><b>${k}</b>${n}</button>`).join("")}</div>
     <div class="status">${inTauri ? "" : `<span class="demo">DEMO DATA, NOT REAL PRICES</span>`}<span class="msg"></span><span class="upd"></span><span class="home"></span></div>
@@ -123,7 +124,7 @@ export async function startTerminal(root: HTMLElement) {
   on<string>("status", (m) => setStatus(m));
   on<Alert>("alert", (a) => toast(`${a.title} · ${a.body}`));
   on("pins-changed", async () => (S.pins = await api.pins()));
-  on("settings-changed", async () => (S.settings = await api.settings()));
+  on("settings-changed", async () => { S.settings = await api.settings(); applyTape(); renderNewsTape(); });
   // New calendar data: redraw the calendar page, or the chart's markers.
   on("calendar", () => {
     if (S.view === "cal") show("cal");
@@ -131,8 +132,10 @@ export async function startTerminal(root: HTMLElement) {
   });
   // In the browser demo, nothing pushes quotes: redraw now and then.
   if (!inTauri) setInterval(() => onQuotes(), 30_000);
+  renderNewsTape();
   // News: fresh every 5 minutes while the workspace is showing.
   setInterval(() => {
+    renderNewsTape(true);
     const np = document.querySelector<HTMLElement>("#p-news");
     if (np && S.view === "work") renderNewsPane(np, S.symbol, openSymbol, true);
   }, 300_000);
@@ -191,12 +194,60 @@ function renderTape() {
     const c = change(q);
     return `<span data-s="${esc(s)}"><b>${esc(label(s))}</b>${price(q?.price)} <span class="${tone(c)}">${c == null ? "" : (c >= 0 ? "▲" : "▼") + pct(c).replace(/^[+−]/, "")}</span></span>`;
   }).join("");
-  const el = $(".tape-inner");
+  const el = $(".tape:not(.news) .tape-inner");
   if (el.dataset.html !== html) {
     el.innerHTML = html;
     el.dataset.html = html;
     el.querySelectorAll<HTMLElement>("span[data-s]").forEach((x) => (x.onclick = () => openSymbol(x.dataset.s!)));
   }
+  applyTape();
+}
+
+/** Ticker tape size and speed from Settings. Speed is in screen pixels a second, so a longer
+ *  list does not scroll faster. */
+const TAPE_SIZE: Record<string, [number, number]> = { small: [24, 12], medium: [30, 14], large: [38, 18], huge: [46, 22] };
+const TAPE_SPEED: Record<string, number> = { "very slow": 20, slow: 35, medium: 60, fast: 100 };
+function applyTape() {
+  const shell = document.querySelector<HTMLElement>(".shell");
+  if (!shell) return;
+  shell.classList.toggle("no-news", S.settings.news_tape === "0");
+  const [h, f] = TAPE_SIZE[S.settings.tape_size] ?? TAPE_SIZE.medium;
+  shell.style.setProperty("--tape-h", `${h}px`);
+  shell.style.setProperty("--tape-font", `${f}px`);
+  const speed = TAPE_SPEED[S.settings.tape_speed] ?? TAPE_SPEED.slow;
+  // The animation moves the strip by its own width (which includes one screen of padding).
+  document.querySelectorAll<HTMLElement>(".tape-inner").forEach((el) => {
+    const secs = Math.max(20, Math.round(el.scrollWidth / speed));
+    if (el.dataset.secs !== String(secs)) {
+      el.dataset.secs = String(secs);
+      el.style.animationDuration = `${secs}s`;
+    }
+  });
+}
+
+/** The news ticker: market-moving and the most important markets stories, then your
+ *  watchlist companies' stories, from Newsdesk. */
+async function renderNewsTape(force = false) {
+  const el = document.querySelector<HTMLElement>(".tape.news .tape-inner");
+  if (!el || S.settings.news_tape === "0") return;
+  const f = await getFeed(S.symbol, 3, force);
+  let html: string;
+  if (!f || f.note) {
+    html = `<span class="muted">News ticker: ${esc(f?.note ?? "loading")}. News comes from Newsdesk on this PC.</span>`;
+  } else {
+    const day = Date.now() / 1000 - 36 * 3600;
+    const market = f.market.filter((s) => s.at >= day).slice(0, 15);
+    const mine = f.watchlist.filter((s) => s.at >= day || s.market_moving).slice(0, 25);
+    const item = (s: (typeof market)[number], tag: string) =>
+      `<span data-link="${esc(s.link)}">${s.market_moving ? `<span class="star">★</span>` : ""}${s.symbols.length ? s.symbols.slice(0, 2).map((x) => `<span class="cc co">${esc(x.replace(/\.(NZ|AX)$/, ""))}</span>`).join("") : `<span class="tag">${tag}</span>`}${esc(s.title)}</span>`;
+    html = [...market.map((s) => item(s, "MARKETS")), ...mine.map((s) => item(s, ""))].join("") || `<span class="muted">No news in the last day and a half.</span>`;
+  }
+  if (el.dataset.html !== html) {
+    el.innerHTML = html;
+    el.dataset.html = html;
+    el.querySelectorAll<HTMLElement>("span[data-link]").forEach((x) => (x.onclick = () => { if (x.dataset.link) api.openStory(x.dataset.link).catch(() => undefined); }));
+  }
+  applyTape();
 }
 
 function show(v: View) {
@@ -542,9 +593,17 @@ async function pinCurrent() {
 
 // ── Graph wall ─────────────────────────────────────────────────────────────
 
+/** Graph wall card sizes: minimum card width and chart height, in pixels. */
+const WALL_SIZES: Record<string, [number, number]> = { S: [180, 54], M: [230, 74], L: [340, 130], XL: [480, 200], XXL: [680, 300] };
+const wallSize = () => (WALL_SIZES[localStorage.getItem("mm.wallSize") ?? ""] ? localStorage.getItem("mm.wallSize")! : "M");
+
 async function renderWall() {
   const el = document.querySelector<HTMLElement>(".wall");
   if (!el || !S.info) return;
+  const size = WALL_SIZES[wallSize()];
+  el.style.setProperty("--card-w", `${size[0]}px`);
+  el.classList.toggle("big", size[0] >= 340 && size[0] < 600);
+  el.classList.toggle("huge", size[0] >= 600);
   const sets: [string, string, string[]][] = [
     ["markets", "World markets", S.info.markets.map((m) => m.symbol)],
     ["macro", "Currencies, rates, commodities", S.info.macro_board.map((m) => m.symbol)],
@@ -553,6 +612,8 @@ async function renderWall() {
   const chosen = S.wallSet === "all" ? sets : sets.filter((s) => s[0] === S.wallSet);
   const bar = `<div class="wall-bar">
     ${["1D", "5D", "1M", "3M", "6M", "1Y", "5Y"].map((r) => `<button class="tool wr ${r === S.wallRange ? "on" : ""}" data-r="${r}">${r}</button>`).join("")}
+    <span class="sep" style="width:1px;height:16px;background:var(--line)"></span>
+    <span class="muted">SIZE</span>${Object.keys(WALL_SIZES).map((z) => `<button class="tool wz ${z === wallSize() ? "on" : ""}" data-z="${z}">${z}</button>`).join("")}
     <span class="sep" style="width:1px;height:16px;background:var(--line)"></span>
     <button class="tool ws ${S.wallSet === "all" ? "on" : ""}" data-w="all">ALL</button>
     ${sets.map((s) => `<button class="tool ws ${S.wallSet === s[0] ? "on" : ""}" data-w="${s[0]}">${esc(s[1].toUpperCase())}</button>`).join("")}
@@ -579,9 +640,10 @@ async function renderWall() {
     const b = base[s];
     const c = S.wallRange === "1D" ? change(q) : pts.length && b ? (pts[pts.length - 1][1] / b - 1) * 100 : null;
     return `<div class="card" data-s="${esc(s)}"><div class="row"><b>${esc(label(s))}</b><span class="${tone(c)}">${pct(c)}</span></div>
-      <div class="row muted"><span>${esc(s)}</span><span>${price(q?.price)}</span></div>${miniChart(pts, { w: 230, h: 74, base: b, labels: true })}</div>`;
+      <div class="row muted"><span>${esc(s)}</span><span>${price(q?.price)}</span></div>${miniChart(pts, { w: size[0], h: size[1], base: b, labels: true })}</div>`;
   };
   el.innerHTML = bar + chosen.map(([, name, list]) => (list.length ? `<h3>${esc(name)}</h3><div class="wall-grid">${list.map(card).join("")}</div>` : "")).join("");
+  el.querySelectorAll<HTMLButtonElement>(".wz").forEach((b) => (b.onclick = () => { localStorage.setItem("mm.wallSize", b.dataset.z!); renderWall(); }));
   el.querySelectorAll<HTMLButtonElement>(".wr").forEach((b) => (b.onclick = () => { S.wallRange = b.dataset.r!; localStorage.setItem("mm.wallRange", S.wallRange); renderWall(); }));
   el.querySelectorAll<HTMLButtonElement>(".ws").forEach((b) => (b.onclick = () => { S.wallSet = b.dataset.w!; localStorage.setItem("mm.wallSet", S.wallSet); renderWall(); }));
   el.querySelectorAll<HTMLElement>(".card").forEach((c) => (c.onclick = () => openSymbol(c.dataset.s!)));
@@ -639,6 +701,9 @@ function renderSettings(el: HTMLElement) {
       <label><button class="tool" id="pause1">Pause alerts 1 hour</button><button class="tool" id="pause0">Resume alerts</button></label>
     </div>
     <div class="box"><h4>Window</h4>
+      <label>Ticker tape size <select data-k="tape_size">${["small", "medium", "large", "huge"].map((v) => `<option ${(s.tape_size || "medium") === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+        <input type="checkbox" data-k="news_tape" ${s.news_tape !== "0" ? "checked" : ""}> news ticker under it
+        speed <select data-k="tape_speed">${["very slow", "slow", "medium", "fast"].map((v) => `<option ${(s.tape_speed || "slow") === v ? "selected" : ""}>${v}</option>`).join("")}</select> <span class="muted">hover the tape to pause it</span></label>
       <label><input type="checkbox" data-k="close_to_tray" ${s.close_to_tray !== "0" ? "checked" : ""}> Closing the window keeps MarketMonitor running in the tray</label>
       <label><input type="checkbox" data-k="pinned_on_top" ${s.pinned_on_top !== "0" ? "checked" : ""}> Pinned panel stays on top of other windows</label>
       <label><button class="tool" id="openpin">Open pinned panel</button><button class="tool" id="closepin">Close pinned panel</button></label>
@@ -655,10 +720,12 @@ function renderSettings(el: HTMLElement) {
     <div class="box"><h4>Coming in later versions</h4><div class="muted">Economy and sector context from worldmodel, report reading with a local model.</div></div>
     <div class="muted">MarketMonitor ${esc(S.info?.version ?? "")}. Prices from Yahoo Finance (unofficial, can be delayed), Stooq as a fallback for US daily history.</div>
   </div></section></div>`;
-  el.querySelectorAll<HTMLInputElement>("input[data-k]").forEach((i) => (i.onchange = async () => {
+  el.querySelectorAll<HTMLInputElement>("input[data-k], select[data-k]").forEach((i) => (i.onchange = async () => {
     const v = i.type === "checkbox" ? (i.checked ? "1" : "0") : i.value;
     await api.setSetting(i.dataset.k!, v);
     S.settings[i.dataset.k!] = v;
+    applyTape();
+    if (i.dataset.k === "news_tape") renderNewsTape();
     setStatus(`Saved ${i.dataset.k}`);
   }));
   $("#pause1").onclick = () => { api.pauseAlerts(60); setStatus("Alerts paused for an hour"); };

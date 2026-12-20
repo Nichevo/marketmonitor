@@ -62,6 +62,29 @@ pub fn benchmark_for(symbol: &str) -> &'static str {
     }
 }
 
+/// The fixed symbol meant by what someone typed: "NZ50", "nzx 50", "S&P 500" or "FTSE" all
+/// mean an index whose Yahoo symbol starts with ^. Anything else comes back unchanged.
+pub fn resolve(typed: &str) -> String {
+    let t = typed.trim();
+    let norm = |s: &str| s.to_uppercase().chars().filter(|c| c.is_ascii_alphanumeric()).collect::<String>();
+    let n = norm(t);
+    if n.is_empty() {
+        return t.to_string();
+    }
+    for f in MARKETS.iter().chain(MACRO) {
+        if f.symbol.eq_ignore_ascii_case(t) {
+            return f.symbol.to_string();
+        }
+    }
+    for f in MARKETS.iter().chain(MACRO) {
+        let bare = f.symbol.trim_start_matches('^');
+        if (f.symbol.starts_with('^') && bare.eq_ignore_ascii_case(t)) || norm(f.label) == n {
+            return f.symbol.to_string();
+        }
+    }
+    t.to_uppercase()
+}
+
 pub fn label_for(symbol: &str) -> Option<&'static str> {
     MARKETS.iter().chain(MACRO).find(|x| x.symbol == symbol).map(|x| x.label)
 }
@@ -69,6 +92,16 @@ pub fn label_for(symbol: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn resolves_typed_index_names() {
+        assert_eq!(resolve("NZ50"), "^NZ50");
+        assert_eq!(resolve("ftse"), "^FTSE");
+        assert_eq!(resolve("NZX 50"), "^NZ50");
+        assert_eq!(resolve("S&P 500"), "^GSPC");
+        assert_eq!(resolve("ZZZQ.NZ"), "ZZZQ.NZ");
+        assert_eq!(resolve("nzdusd=x"), "NZDUSD=X");
+    }
 
     #[test]
     fn benchmarks() {

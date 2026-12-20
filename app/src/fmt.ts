@@ -95,6 +95,19 @@ export function miniChart(points: [number, number][], opts: { w: number; h: numb
     <path d="${line}" fill="none" stroke="${col}" stroke-width="1.4" vector-effect="non-scaling-stroke"/>${lab}</svg>`;
 }
 
+/** The fixed symbol meant by a typed name: "NZ50", "nzx 50" or "S&P 500" become "^NZ50",
+ *  "^NZ50", "^GSPC" (same rules as defaults::resolve on the Rust side). */
+export function resolveSymbol(typed: string, fixed: { symbol: string; label: string }[]): string {
+  const t = typed.trim();
+  const norm = (s: string) => s.toUpperCase().replace(/[^A-Z0-9]/g, "");
+  const n = norm(t);
+  if (!n) return t;
+  const exact = fixed.find((f) => f.symbol.toUpperCase() === t.toUpperCase());
+  if (exact) return exact.symbol;
+  const f = fixed.find((x) => (x.symbol.startsWith("^") && x.symbol.slice(1).toUpperCase() === t.toUpperCase()) || norm(x.label) === n);
+  return f ? f.symbol : t.toUpperCase();
+}
+
 /** Exchange clocks for the header. */
 export const CLOCKS: { code: string; tz: string; open: [number, number][] }[] = [
   { code: "AKL", tz: "Pacific/Auckland", open: [[600, 1005]] },

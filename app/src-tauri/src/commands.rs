@@ -192,11 +192,20 @@ fn open_in_browser(url: &str) -> std::io::Result<()> {
 
 #[tauri::command]
 pub async fn pins(st: St<'_>) -> Res<Vec<Pin>> {
-    st.svc.store().pins().map_err(e)
+    let mut s = st.svc.store();
+    // Pins made by typing an index name ("NZ50") get the real symbol ("^NZ50").
+    for p in s.pins().map_err(e)? {
+        let fixed = mm_service::defaults::resolve(&p.symbol);
+        if fixed != p.symbol {
+            s.repoint_pin(p.id, &fixed).map_err(e)?;
+        }
+    }
+    s.pins().map_err(e)
 }
 
 #[tauri::command]
 pub async fn add_pin(app: AppHandle, st: St<'_>, kind: String, symbol: String, range: String) -> Res<i64> {
+    let symbol = mm_service::defaults::resolve(&symbol);
     let id = st.svc.store().add_pin(&kind, &symbol, &range).map_err(e)?;
     let _ = app.emit("pins-changed", ());
     st.poke.notify_one();

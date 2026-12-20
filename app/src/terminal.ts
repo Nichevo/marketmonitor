@@ -6,7 +6,7 @@ import { api, inTauri, on } from "./api";
 import { DEFAULT_OVERLAYS, Studio, type Overlays, type Style } from "./chart";
 import { renderCalendar } from "./calendar";
 import { getFeed, renderNewsPane, renderNewsView } from "./news";
-import { $, CLOCKS, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
+import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
 
@@ -463,7 +463,7 @@ async function renderMovers() {
 // ── Symbol, chart and read ─────────────────────────────────────────────────
 
 function openSymbol(sym: string) {
-  sym = sym.trim().toUpperCase();
+  sym = resolveSymbol(sym, [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])]);
   if (!sym) return;
   if (S.view !== "work") show("work");
   loadSymbol(sym, true);

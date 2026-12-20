@@ -2,6 +2,7 @@
 
 import { api, on } from "./api";
 import { change, esc, miniChart, pct, price, tone } from "./fmt";
+import { getFeed } from "./news";
 import type { Pin, Quote } from "./types";
 
 const RANGES = ["1D", "5D", "1M", "3M", "6M", "1Y"];
@@ -15,6 +16,11 @@ export async function startPinned(root: HTMLElement) {
       <label class="muted"><input type="checkbox" id="ontop"> on top</label>
       <button class="tool" id="closepanel" title="Close the panel (F7 in the main window opens it again)">✕</button></div>
     <div class="pinned-list"></div>
+    <div class="pinned-news">
+      <div class="pinned-head"><b style="color:var(--navy)">NEWS</b><span class="grow"></span>
+        <button class="tool pn" data-n="watchlist">WATCHLIST</button><button class="tool pn" data-n="market">MARKETS</button><button class="tool" id="pn-hide" title="Hide or show news">▾</button></div>
+      <div class="pn-list"></div>
+    </div>
     <div class="pinned-head"><input id="addpin" placeholder="+ PIN SYMBOL" spellcheck="false" style="flex:1;border:1px solid var(--line);text-transform:uppercase"></div>
   </div>`;
   const info = await api.appInfo();
@@ -32,6 +38,13 @@ export async function startPinned(root: HTMLElement) {
       await reload();
     }
   };
+  document.querySelectorAll<HTMLButtonElement>(".pn").forEach((b) => (b.onclick = () => { localStorage.setItem("mm.pinNews", b.dataset.n!); drawNews(); }));
+  document.querySelector<HTMLButtonElement>("#pn-hide")!.onclick = () => {
+    localStorage.setItem("mm.pinNewsHidden", localStorage.getItem("mm.pinNewsHidden") === "1" ? "0" : "1");
+    drawNews();
+  };
+  drawNews();
+  setInterval(() => drawNews(true), 300_000);
   (await api.quotes()).forEach((q) => quotes.set(q.symbol, q));
   await reload();
   on<Quote[]>("quotes", (qs) => {
@@ -41,6 +54,30 @@ export async function startPinned(root: HTMLElement) {
   on("pins-changed", reload);
   on("settings-changed", async () => (onTop.checked = (await api.settings()).pinned_on_top !== "0"));
   setInterval(draw, 60_000);
+}
+
+/** The news box at the bottom of the panel: watchlist or markets headlines from Newsdesk. */
+async function drawNews(force = false) {
+  const box = document.querySelector<HTMLElement>(".pinned-news");
+  const list = document.querySelector<HTMLElement>(".pn-list");
+  if (!box || !list) return;
+  const hidden = localStorage.getItem("mm.pinNewsHidden") === "1";
+  const tab = localStorage.getItem("mm.pinNews") === "market" ? "market" : "watchlist";
+  box.classList.toggle("hidden", hidden);
+  document.querySelector("#pn-hide")!.textContent = hidden ? "▴" : "▾";
+  document.querySelectorAll<HTMLButtonElement>(".pn").forEach((b) => b.classList.toggle("on", b.dataset.n === tab));
+  if (hidden) return;
+  const f = await getFeed("", 3, force);
+  if (!f || f.note) {
+    list.innerHTML = `<div class="empty">${esc(f?.note ?? "Loading news…")}</div>`;
+    return;
+  }
+  const items = f[tab].slice(0, 30);
+  const ago = (t: number) => { const s = Date.now() / 1000 - t; return s < 3600 ? `${Math.max(1, Math.round(s / 60))}m` : s < 86400 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`; };
+  list.innerHTML = items.length
+    ? items.map((s) => `<div class="nw ${s.market_moving ? "mv" : ""}" data-link="${esc(s.link)}"><span class="ago">${ago(s.at)}</span><span class="hd">${s.market_moving ? `<span class="star">★</span>` : ""}${esc(s.title)}</span>${s.symbols.slice(0, 2).map((x) => `<span class="cc co">${esc(x.replace(/\.(NZ|AX)$/, ""))}</span>`).join("")}</div>`).join("")
+    : `<div class="empty">No stories lately.</div>`;
+  list.querySelectorAll<HTMLElement>(".nw").forEach((r) => (r.onclick = () => { if (r.dataset.link) api.openStory(r.dataset.link).catch(() => undefined); }));
 }
 
 async function reload() {

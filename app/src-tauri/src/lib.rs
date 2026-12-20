@@ -48,6 +48,8 @@ pub fn run() {
             commands::calendar_month,
             commands::chart_events,
             commands::news,
+            commands::news_feed,
+            commands::open_story,
             commands::analysis,
             commands::scanner,
             commands::movers,

@@ -10,6 +10,9 @@ pub const DEFAULT_URL: &str = "http://127.0.0.1:8020";
 /// One story: a group of articles about the same thing.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Story {
+    /// Watchlist symbols the story is about (filled in by the caller).
+    #[serde(default)]
+    pub symbols: Vec<String>,
     pub id: String,
     pub title: String,
     /// When it started (Unix seconds).
@@ -54,7 +57,8 @@ pub fn parse_time(s: &str) -> Option<i64> {
 
 #[derive(Deserialize)]
 struct Answer {
-    #[serde(default)]
+    /// `/api/entity/{id}/stories` answers `stories`; `/api/stories` answers `rows`.
+    #[serde(default, alias = "rows")]
     stories: Vec<RawStory>,
 }
 
@@ -74,11 +78,22 @@ struct RawStory {
     #[serde(default)]
     score: Option<f64>,
     #[serde(default)]
-    market_moving: Option<bool>,
+    market_moving: Option<serde_json::Value>,
     #[serde(default)]
     outlet_names: Vec<String>,
     #[serde(default)]
     link: Option<String>,
+}
+
+/// Reads a stories answer. `base` makes the story link when the answer has none.
+pub fn parse_stories_from(text: &str, base: &str) -> Result<Vec<Story>> {
+    let mut s = parse_stories(text)?;
+    for x in &mut s {
+        if x.link.is_empty() {
+            x.link = format!("{}/story/{}", base.trim_end_matches('/'), x.id);
+        }
+    }
+    Ok(s)
 }
 
 pub fn parse_stories(text: &str) -> Result<Vec<Story>> {
@@ -89,6 +104,7 @@ pub fn parse_stories(text: &str) -> Result<Vec<Story>> {
         .filter_map(|r| {
             let at = r.started_at.as_deref().and_then(parse_time).or_else(|| r.first_seen.as_deref().and_then(parse_time))?;
             Some(Story {
+                symbols: vec![],
                 id: match r.id {
                     serde_json::Value::String(s) => s,
                     other => other.to_string(),
@@ -98,7 +114,7 @@ pub fn parse_stories(text: &str) -> Result<Vec<Story>> {
                 articles: r.articles.unwrap_or(0),
                 outlets: r.outlets.unwrap_or(0),
                 score: r.score,
-                market_moving: r.market_moving.unwrap_or(false),
+                market_moving: matches!(r.market_moving, Some(serde_json::Value::Bool(true))) || r.market_moving.as_ref().and_then(|v| v.as_i64()).is_some_and(|n| n != 0),
                 outlet_names: r.outlet_names,
                 link: r.link.unwrap_or_default(),
             })
@@ -106,6 +122,23 @@ pub fn parse_stories(text: &str) -> Result<Vec<Story>> {
         .collect();
     out.sort_by_key(|s| s.at);
     Ok(out)
+}
+
+/// Newsdesk's "Markets and finance" topic (`/api/stories?theme=markets`), most important first.
+pub fn market_url(base: &str, days: f64) -> Option<String> {
+    if !base_ok(base) {
+        return None;
+    }
+    Some(format!("{}/api/stories?days={days}&min_outlets=1&theme=markets&sort=score", base.trim_end_matches('/')))
+}
+
+pub async fn fetch_market(client: &reqwest::Client, base: &str, days: f64) -> Result<Vec<Story>> {
+    let url = market_url(base, days).ok_or_else(|| SourceError::BadSymbol(base.into()))?;
+    let r = client.get(url).timeout(std::time::Duration::from_secs(8)).send().await?;
+    if !r.status().is_success() {
+        return Err(SourceError::Status { source_name: "Newsdesk", status: r.status().as_u16() });
+    }
+    parse_stories_from(&r.text().await?, base)
 }
 
 pub async fn fetch_stories(client: &reqwest::Client, base: &str, symbol: &str, since: &str) -> Result<Vec<Story>> {
@@ -118,7 +151,7 @@ pub async fn fetch_stories(client: &reqwest::Client, base: &str, symbol: &str, s
     if !r.status().is_success() {
         return Err(SourceError::Status { source_name: "Newsdesk", status: r.status().as_u16() });
     }
-    parse_stories(&r.text().await?)
+    parse_stories_from(&r.text().await?, base)
 }
 
 #[cfg(test)]
@@ -145,5 +178,15 @@ mod tests {
         assert_eq!(s[1].title, "Example Co wins big order");
         assert!(s[1].market_moving);
         assert_eq!(parse_time("2031-01-05T03:00:00Z"), Some(1925348400));
+    }
+
+    #[test]
+    fn reads_market_rows() {
+        let j = r#"{"rows":[{"id":7,"title":"Example central bank surprises","started_at":"2031-01-05T03:00:00","articles":20,"outlets":12,"market_moving":1}],"total":1}"#;
+        let s = parse_stories_from(j, "http://127.0.0.1:8020/").unwrap();
+        assert_eq!(s.len(), 1);
+        assert!(s[0].market_moving);
+        assert_eq!(s[0].link, "http://127.0.0.1:8020/story/7");
+        assert!(market_url("http://127.0.0.1:8020", 2.0).unwrap().ends_with("/api/stories?days=2&min_outlets=1&theme=markets&sort=score"));
     }
 }

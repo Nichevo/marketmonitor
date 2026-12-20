@@ -281,6 +281,8 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "calendar_month": return calendarMonth(a.year, a.month);
     case "chart_events": return chartEvents(a.symbol);
     case "news": return { stories: demoNews(a.symbol, a.days), note: null };
+    case "news_feed": return demoFeed(a.symbol, a.days);
+    case "open_story": return;
     case "toggle_pinned":
     case "open_pinned": window.open("#pinned", "pinned", "width=380,height=900"); return;
     default: return null;
@@ -372,6 +374,14 @@ function demoNews(sym: string, days: number): Story[] {
   const n = Math.min(40, Math.round(days / 6));
   return Array.from({ length: n }, (_, i) => {
     const at = NOW - Math.floor(r() * days * 86400);
-    return { id: String(i), title: `Demo headline ${i + 1} about ${sym}`, at, articles: 1 + Math.floor(r() * 9), outlets: 1 + Math.floor(r() * 5), score: null, market_moving: r() > 0.85, outlet_names: ["Demo Paper"], link: "" };
+    return { symbols: [sym], id: String(i), title: `Demo headline ${i + 1} about ${sym}`, at, articles: 1 + Math.floor(r() * 9), outlets: 1 + Math.floor(r() * 5), score: null, market_moving: r() > 0.85, outlet_names: ["Demo Paper"], link: "" };
   }).sort((a, b) => a.at - b.at);
+}
+
+function demoFeed(sym: string, days: number) {
+  const watched = watch.flatMap((w) => w.items.map((i) => i.symbol)).filter(Boolean);
+  const all = [...new Set(watched)].flatMap((s) => demoNews(s, days).slice(-4)).sort((a, b) => b.at - a.at);
+  const r = rng(hash("market" + days));
+  const market = Array.from({ length: 25 }, (_, i) => ({ symbols: [], id: "m" + i, title: `Demo markets story ${i + 1}: shares, rates and currencies`, at: NOW - Math.floor(r() * days * 86400), articles: 3 + Math.floor(r() * 30), outlets: 2 + Math.floor(r() * 20), score: 90 - i * 3, market_moving: i < 4, outlet_names: ["Demo Paper"], link: "" }));
+  return { symbol: sym, this: demoNews(sym, days).reverse(), watchlist: all, market, note: null, base: "" };
 }

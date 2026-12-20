@@ -2,7 +2,7 @@
 
 use crate::{windows, AppState};
 use mm_core::calendar::Event;
-use mm_service::calendar::Month;
+use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
 use mm_sources::newsdesk::Story;
 use mm_service::defaults::{Fixed, MACRO, MARKETS};
@@ -157,6 +157,35 @@ pub async fn news(st: St<'_>, symbol: String, days: i64) -> Res<News> {
         Ok(stories) => News { stories, note: None },
         Err(note) => News { stories: vec![], note: Some(note) },
     })
+}
+
+/// The news pane: the open share, the watchlist companies and the markets topic.
+#[tauri::command]
+pub async fn news_feed(st: St<'_>, symbol: String, days: i64) -> Res<NewsFeed> {
+    Ok(st.svc.news_feed(&symbol, days).await)
+}
+
+/// Opens a Newsdesk story in the web browser (only Newsdesk addresses).
+#[tauri::command]
+pub async fn open_story(st: St<'_>, url: String) -> Res<()> {
+    if !mm_sources::newsdesk::base_ok(&url) {
+        return Err("only Newsdesk links open from here".into());
+    }
+    let _ = &st;
+    open_in_browser(&url).map_err(e)
+}
+
+fn open_in_browser(url: &str) -> std::io::Result<()> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // CREATE_NO_WINDOW: no console flashes up.
+        std::process::Command::new("rundll32").args(["url.dll,FileProtocolHandler", url]).creation_flags(0x0800_0000).spawn().map(|_| ())
+    }
+    #[cfg(not(windows))]
+    {
+        std::process::Command::new("xdg-open").arg(url).spawn().map(|_| ())
+    }
 }
 
 // ── Pins and the pinned panel ───────────────────────────────────────────────

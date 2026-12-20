@@ -137,6 +137,7 @@ export interface CalDay { date: string; in_month: boolean; events: CalEvent[] }
 export interface CalMonth { year: number; month: number; weeks: CalDay[][]; names: Record<string, string>; problems: string[] }
 
 export interface Story {
+  symbols: string[];
   id: string;
   title: string;
   at: number;
@@ -148,3 +149,4 @@ export interface Story {
   link: string;
 }
 export interface News { stories: Story[]; note: string | null }
+export interface NewsFeed { symbol: string; this: Story[]; watchlist: Story[]; market: Story[]; note: string | null; base: string }

@@ -14,6 +14,9 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   Central bank decisions, data releases (forecast, previous and actual), public holidays, and
   results and dividend dates of watchlist companies, for NZ, Australia, the US, Europe, the UK,
   Japan and China. Dates and times are New Zealand time.
+- **News** (pane under the chart, full page F11): stories from Newsdesk about your watchlist
+  companies, Newsdesk's markets and finance topic, and the share on screen. Click a headline to
+  open it in Newsdesk.
 - **Chart events and news**: EVENTS marks results, dividends, splits and annual/quarterly
   reports, plus the big releases and rate decisions for the share's own market; NEWS marks
   stories from Newsdesk. Point at a bar to read them; a strip lists what is coming up.

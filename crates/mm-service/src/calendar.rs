@@ -9,6 +9,7 @@ use mm_sources::company::{self, Session};
 use mm_sources::econ;
 use mm_sources::newsdesk::{self, Story};
 use serde::Serialize;
+use futures::StreamExt;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -43,6 +44,22 @@ pub struct ChartEvents {
     pub news: Vec<Story>,
     /// Why news is missing, when it is ("Newsdesk not running").
     pub news_note: Option<String>,
+}
+
+/// What the news pane shows.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct NewsFeed {
+    pub symbol: String,
+    /// Stories about the share on screen.
+    pub this: Vec<Story>,
+    /// Stories about any watchlist company, each tagged with the symbols it names.
+    pub watchlist: Vec<Story>,
+    /// Newsdesk's "Markets and finance" stories.
+    pub market: Vec<Story>,
+    /// Why something is missing ("Newsdesk not running").
+    pub note: Option<String>,
+    /// The Newsdesk address, for links.
+    pub base: String,
 }
 
 fn first_of(year: i32, month: u32) -> Option<NaiveDate> {
@@ -243,12 +260,87 @@ impl Service {
         Ok(calendar::merge(all))
     }
 
-    /// News stories about a company from Newsdesk, over the last `days` days.
-    pub async fn news(&self, symbol: &str, days: i64) -> std::result::Result<Vec<Story>, String> {
+    fn newsdesk_base(&self) -> std::result::Result<String, String> {
         let base = self.store().setting("newsdesk_url").ok().flatten().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| newsdesk::DEFAULT_URL.to_string());
         if !newsdesk::base_ok(&base) {
             return Err("Newsdesk address must be on this PC or the home network".into());
         }
+        Ok(base)
+    }
+
+    /// The news pane: stories about the open share, about every watchlist company, and
+    /// Newsdesk's markets topic, over the last `days` days. Newest first, except the markets
+    /// list, which is most important first.
+    pub async fn news_feed(&self, symbol: &str, days: i64) -> NewsFeed {
+        let base = match self.newsdesk_base() {
+            Ok(b) => b,
+            Err(note) => return NewsFeed { note: Some(note), ..Default::default() },
+        };
+        let since = format!("{}d", days.clamp(1, 60));
+        let watched = self.store().watched_symbols().unwrap_or_default();
+        let wanted: Vec<String> = watched.iter().filter(|s| has_company_dates(s)).cloned().collect();
+        let client = &self.client;
+        let per: Vec<(String, std::result::Result<Vec<Story>, mm_sources::SourceError>)> = futures::stream::iter(wanted)
+            .map(|s| {
+                let (base, since) = (base.clone(), since.clone());
+                async move {
+                    let r = newsdesk::fetch_stories(client, &base, &s, &since).await;
+                    (s, r)
+                }
+            })
+            .buffer_unordered(6)
+            .collect()
+            .await;
+        let mut note = None;
+        let mut by_id: HashMap<String, Story> = HashMap::new();
+        for (sym, r) in per {
+            match r {
+                Ok(list) => {
+                    for mut st in list {
+                        let e = by_id.entry(st.id.clone()).or_insert_with(|| {
+                            st.symbols.clear();
+                            st
+                        });
+                        if !e.symbols.contains(&sym) {
+                            e.symbols.push(sym.clone());
+                        }
+                    }
+                }
+                Err(mm_sources::SourceError::Network(_)) => note = Some("Newsdesk not running".to_string()),
+                Err(e) => note = Some(e.to_string()),
+            }
+        }
+        let mut watchlist: Vec<Story> = by_id.into_values().collect();
+        watchlist.sort_by_key(|s| std::cmp::Reverse(s.at));
+        let mut this: Vec<Story> = watchlist.iter().filter(|s| s.symbols.iter().any(|x| x == symbol)).cloned().collect();
+        if this.is_empty() && has_company_dates(symbol) && !watched.iter().any(|w| w == symbol) {
+            if let Ok(mut l) = newsdesk::fetch_stories(client, &base, symbol, &since).await {
+                l.sort_by_key(|s| std::cmp::Reverse(s.at));
+                this = l;
+            }
+        }
+        let market = match newsdesk::fetch_market(client, &base, days.clamp(1, 30) as f64).await {
+            Ok(mut m) => {
+                m.sort_by(|a, b| b.score.unwrap_or(0.0).total_cmp(&a.score.unwrap_or(0.0)).then(b.at.cmp(&a.at)));
+                m.truncate(60);
+                m
+            }
+            Err(mm_sources::SourceError::Network(_)) => {
+                note = Some("Newsdesk not running".to_string());
+                vec![]
+            }
+            Err(e) => {
+                note.get_or_insert(e.to_string());
+                vec![]
+            }
+        };
+        watchlist.truncate(150);
+        NewsFeed { symbol: symbol.to_string(), this, watchlist, market, note, base }
+    }
+
+    /// News stories about a company from Newsdesk, over the last `days` days.
+    pub async fn news(&self, symbol: &str, days: i64) -> std::result::Result<Vec<Story>, String> {
+        let base = self.newsdesk_base()?;
         let since = format!("{}d", days.clamp(1, 3650));
         newsdesk::fetch_stories(&self.client, &base, symbol, &since).await.map_err(|e| match e {
             mm_sources::SourceError::Network(_) => "Newsdesk not running".to_string(),

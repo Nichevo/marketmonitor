@@ -214,3 +214,31 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .ev-strip b { color: var(--navy); }
 .legend .evl { color: var(--accent); }
 .legend .nwl { color: #7c3aed; }
+
+/* ── News ────────────────────────────────────────────── */
+.bottom { display: grid; grid-template-columns: minmax(0, 1fr) 440px; gap: 4px; min-height: 0; }
+.bottom > .pane { min-height: 0; }
+#p-news .body, #p-read .body { overflow: auto; min-height: 0; flex: 1; }
+.ntabs { display: flex; gap: 2px; }
+.ntabs button { border: 1px solid var(--line); background: #fff; height: 18px; padding: 0 5px; cursor: pointer; font-size: 11px; }
+.ntabs button.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+.ntabs button.on .muted { color: #c7d2fe; }
+.nw { display: flex; gap: 6px; align-items: baseline; padding: 2px 6px; border-bottom: 1px solid var(--line2); cursor: pointer; line-height: 16px; }
+.nw:hover { background: var(--sel); }
+.nw .ago { color: var(--muted); width: 26px; flex: none; text-align: right; font-size: 11px; }
+.nw .hd { flex: 1; min-width: 0; }
+.nw.mv .hd { font-weight: 600; }
+.nw .star { color: var(--amber); margin-right: 3px; }
+.nw .cc { cursor: pointer; }
+.nw .ol { font-size: 10.5px; flex: none; }
+.news-cols { display: grid; grid-template-columns: 1fr 1fr 1fr; min-height: 0; flex: 1; }
+.news-cols > div { display: flex; flex-direction: column; min-height: 0; border-right: 1px solid var(--line); }
+.news-cols h4 { margin: 0; padding: 4px 8px; background: var(--head); color: var(--navy); border-bottom: 1px solid var(--line); }
+.news-cols .nl { overflow: auto; min-height: 0; flex: 1; }
+/* Trend read beside the news pane: wrap the reasons, returns in two rows. */
+#p-read .read { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); }
+#p-read .t td { white-space: normal; }
+#p-read .t td:nth-child(3) { font-size: 10.5px; }
+#p-read .returns { grid-template-columns: repeat(5, 1fr); }
+@media (min-width: 1900px) { #p-read .returns { grid-template-columns: repeat(9, 1fr); } }
+#p-read .t td:first-child, #p-read .t td:nth-child(2) { white-space: nowrap; }

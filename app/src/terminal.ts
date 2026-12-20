@@ -5,11 +5,12 @@
 import { api, inTauri, on } from "./api";
 import { DEFAULT_OVERLAYS, Studio, type Overlays, type Style } from "./chart";
 import { renderCalendar } from "./calendar";
+import { renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal";
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news";
 
 const S = {
   info: null as AppInfo | null,
@@ -68,6 +69,7 @@ const FKEYS: [string, string, () => void][] = [
   ["F8", "Add tickers", () => addDialog()],
   ["F9", "Settings", () => show("settings")],
   ["F10", "Calendar", () => show("cal")],
+  ["F11", "News", () => show("news")],
 ];
 
 export async function startTerminal(root: HTMLElement) {
@@ -129,6 +131,11 @@ export async function startTerminal(root: HTMLElement) {
   });
   // In the browser demo, nothing pushes quotes: redraw now and then.
   if (!inTauri) setInterval(() => onQuotes(), 30_000);
+  // News: fresh every 5 minutes while the workspace is showing.
+  setInterval(() => {
+    const np = document.querySelector<HTMLElement>("#p-news");
+    if (np && S.view === "work") renderNewsPane(np, S.symbol, openSymbol, true);
+  }, 300_000);
 }
 
 function tickClocks() {
@@ -194,7 +201,7 @@ function renderTape() {
 
 function show(v: View) {
   S.view = v;
-  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal"][i] === v));
+  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal", "news"][i] === v));
   const el = $("#view");
   studio?.destroy();
   studio = null;
@@ -203,6 +210,7 @@ function show(v: View) {
   else if (v === "scan") renderScanView(el);
   else if (v === "settings") renderSettings(el);
   else if (v === "cal") renderCalendar(el, { openSymbol, setStatus });
+  else if (v === "news") renderNewsView(el, S.symbol, openSymbol);
   else renderHelp(el);
   renderTape();
 }
@@ -229,16 +237,22 @@ function renderWork(el: HTMLElement) {
         <span class="sep"></span>
         <button class="tool sty" data-s="candles">CANDLE</button><button class="tool sty" data-s="line">LINE</button><button class="tool sty" data-s="area">AREA</button>
         <span class="sep"></span>
-        ${(["sma20", "sma50", "sma200", "bb", "vol", "rsi", "macd", "sr", "trend", "sig", "log", "ev", "news"] as (keyof Overlays)[]).map((k) => `<button class="tool ov" data-o="${k}" ${k === "ev" ? `title="Results, dividends, splits, annual reports, and the big releases and rate decisions for this market"` : k === "news" ? `title="News stories from Newsdesk"` : ""}>${{ sma20: "MA20", sma50: "MA50", sma200: "MA200", bb: "BOLL", vol: "VOL", rsi: "RSI", macd: "MACD", sr: "S/R", trend: "TREND", sig: "SIGNALS", log: "LOG", ev: "EVENTS", news: "NEWS" }[k]}</button>`).join("")}
+        ${(["sma20", "sma50", "sma200", "bb", "vol", "rsi", "macd", "sr", "trend", "sig", "log", "ev", "news"] as (keyof Overlays)[]).map((k) => `<button class="tool ov" data-o="${k}" ${k === "ev" ? `title="Results, dividends, splits, annual reports, and the big releases and rate decisions for this market"` : k === "news" ? `title="News stories from Newsdesk"` : ""}>${{ sma20: "MA20", sma50: "MA50", sma200: "MA200", bb: "BOLL", vol: "VOL", rsi: "RSI", macd: "MACD", sr: "S/R", trend: "TREND", sig: "SIGNALS", log: "LOG", ev: "EVENTS", news: "NEWS DOTS" }[k]}</button>`).join("")}
         <span class="sep"></span>
         <button class="tool" id="dr-line" title="Draw a trend line: click start then end">╱ LINE</button><button class="tool" id="dr-h" title="Draw a level">― LEVEL</button><button class="tool" id="dr-clear">CLEAR</button>
       </div>
       <div class="chart-wrap"><div class="chart-el"></div><div class="legend"></div><div class="drawing-hint" style="display:none"></div></div>
     </section>
-    <section class="pane" style="grid-area:b" id="p-read">
+    <div class="bottom" style="grid-area:b">
+    <section class="pane" id="p-read">
       <header><span class="code">TR</span><span class="title">TREND READ</span><span class="sp"></span><span class="code">LV</span><span class="title">LONG VIEW</span></header>
       <div class="body"></div>
     </section>
+    <section class="pane" id="p-news">
+      <header><span class="code">NW</span><span class="title">NEWS</span><span class="ntabs"></span><span class="sp"></span><button id="nw-full" title="All news (F11)">FULL</button></header>
+      <div class="body"></div>
+    </section>
+    </div>
     <div class="col" style="grid-area:r">
       ${pane("M1", "WORLD MARKETS", "p-markets", "", "grow")}
       ${pane("X1", "MACRO BOARD", "p-macro", "", "grow")}
@@ -282,6 +296,7 @@ function renderWork(el: HTMLElement) {
   $("#dr-clear").onclick = () => studio!.clearDrawings();
   syncTools();
 
+  $("#nw-full").onclick = () => show("news");
   renderWatchlist();
   renderMarkets();
   renderMacro();
@@ -426,6 +441,8 @@ async function loadSymbol(sym: string, fit: boolean) {
     renderQuoteHead(chart.change_pct);
     renderRead();
     loadEvents(sym);
+    const np = document.querySelector<HTMLElement>("#p-news");
+    if (np) renderNewsPane(np, sym, openSymbol);
     setStatus(chart.bars.length ? `${sym} · ${chart.bars.length} bars of ${chart.bar_label}` : `No prices for ${sym} yet. Check the symbol (try SEARCH ${sym}).`);
   } catch (e) {
     setStatus(`Could not load ${sym}: ${e}`);
@@ -667,7 +684,8 @@ function renderHelp(el: HTMLElement) {
     ["REFRESH", "Fetch prices now"],
     ["QUIT", "Close MarketMonitor completely (closing the window keeps it in the tray)"],
     ["CAL / CAL MAR / CAL 2027-03", "Economic calendar for a month (F10)"],
-    ["EVENTS / NEWS", "Show or hide company dates, big releases and news on the chart"],
+    ["NEWS", "News page (F11): your watchlist companies, markets and finance, the share on screen"],
+    ["EVENTS / MARKS", "Show or hide company dates and big releases (EVENTS) or news dots (MARKS) on the chart"],
     ["MA20 MA50 MA200 BOLL RSI MACD VOL LOG", "Toggle a chart overlay"],
   ];
   el.innerHTML = `<div class="full"><section class="pane grow"><header><span class="code">F1</span><span class="title">HELP</span></header><div class="body help">
@@ -676,6 +694,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>Chart studio.</b> Ranges go back to the first trading day Yahoo has. Candles, line or area; 20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale. S/R draws the support (S1) and resistance (R1) found from recent swing lows and highs, TREND the line through the latest swing points, SIGNALS marks crosses and RSI turns. Draw your own trend lines and levels with ╱ LINE and ― LEVEL; they are kept per symbol. The trend read under the chart explains each call.</p>
     <p><b>Calendar (F10).</b> A month at a glance: central bank decisions (highlighted), data releases with forecast, previous and actual figures, public holidays (hatched), and results and dividend dates for the companies in your watchlists. Times and dates are New Zealand time, so US releases show on the NZ morning they land. Filter by economy and impact; click a day for the details, double-click a company to chart it.</p>
     <p><b>Events and news on charts.</b> EVENTS marks results (R, square), dividends (D), splits (S), annual and quarterly reports (AR, Q) above the bars, and the big releases and rate decisions for the share's own market (OCR, FED, CPI, GDP, JOBS) below them. NEWS marks Newsdesk stories (N; bigger for market-moving news). Point at a bar to read what happened. The strip under the price lists what is coming up.</p>
+    <p><b>News.</b> From Newsdesk on this PC. The NEWS pane under the chart lists stories about your watchlist companies, Newsdesk's markets and finance stories, and the share on screen; F11 shows all three side by side. Click a headline to open the story in Newsdesk, a ticker to chart it. ★ marks market-moving stories; the number is how many outlets covered it.</p>
     <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top.</p>
     <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, and again at 6%, 9%… Change the step in Settings or pause from the tray.</p>
   </div></section></div>`;
@@ -731,7 +750,7 @@ function setupCommandLine() {
   });
 }
 
-const OVERLAY_WORDS: Record<string, keyof Overlays> = { MA20: "sma20", MA50: "sma50", MA200: "sma200", BOLL: "bb", BB: "bb", RSI: "rsi", MACD: "macd", VOL: "vol", LOG: "log", SR: "sr", "S/R": "sr", TREND: "trend", SIGNALS: "sig", EVENTS: "ev", EV: "ev", NEWS: "news" };
+const OVERLAY_WORDS: Record<string, keyof Overlays> = { MA20: "sma20", MA50: "sma50", MA200: "sma200", BOLL: "bb", BB: "bb", RSI: "rsi", MACD: "macd", VOL: "vol", LOG: "log", SR: "sr", "S/R": "sr", TREND: "trend", SIGNALS: "sig", EVENTS: "ev", EV: "ev", MARKS: "news" };
 
 async function run(raw: string) {
   const [w0, ...rest] = raw.trim().split(/\s+/);
@@ -745,6 +764,7 @@ async function run(raw: string) {
       case "SCAN": case "SCANNER": return show("scan");
       case "SET": case "SETTINGS": return show("settings");
       case "WORK": case "HOME": return show("work");
+      case "NEWS": case "N": return show("news");
       case "CAL": case "CALENDAR": case "ECO": {
         if (S.view === "cal" && !arg) return;
         // CAL, CAL 2027-03, CAL MAR

@@ -14,6 +14,8 @@ type Layout = {
   split?: Record<string, number>;
   /** Blocks shrunk to their title bar. */
   shrunk?: string[];
+  /** Blocks turned off entirely (BLOCKS menu). */
+  hidden?: string[];
 };
 
 // A block can be dragged down to about its code badge; the middle keeps room for the chart.
@@ -25,6 +27,21 @@ function load(): Layout {
 function save(l: Layout) {
   localStorage.setItem(KEY, JSON.stringify(l));
 }
+let setBlock: (id: string, on: boolean) => void = () => undefined;
+
+/** The workspace blocks that can be turned off, and whether each is on. */
+export function blocks(): { id: string; code: string; title: string; on: boolean }[] {
+  const hidden = new Set(load().hidden ?? []);
+  return [...document.querySelectorAll<HTMLElement>(".work .pane[id]")]
+    .filter((p) => p.id !== "p-studio" && p.id !== "p-g2")
+    .map((p) => ({ id: p.id, code: p.querySelector(":scope > header .code")?.textContent ?? "", title: [...p.querySelectorAll(":scope > header .title")].map((t) => t.textContent).join(" / "), on: !hidden.has(p.id) }));
+}
+
+/** Turns a workspace block on or off (kept per PC). */
+export function showBlock(id: string, on: boolean) {
+  setBlock(id, on);
+}
+
 export function resetLayout() {
   localStorage.removeItem(KEY);
 }
@@ -43,16 +60,24 @@ export function setupLayout(work: HTMLElement) {
 
   const apply = () => {
     const W = work.clientWidth, H = work.clientHeight;
+    // Blocks turned off take no room; a column or the bottom row with none left goes too.
+    const hidden = new Set(l.hidden ?? []);
+    work.querySelectorAll<HTMLElement>(".pane[id]").forEach((p) => (p.style.display = p.id !== "p-studio" && hidden.has(p.id) ? "none" : ""));
+    const allOff = (c: HTMLElement) => [...c.querySelectorAll<HTMLElement>(":scope > .pane")].every((p) => hidden.has(p.id));
+    const leftOff = allOff(left), rightOff = allOff(right), bottomOff = allOff(bottom);
+    left.style.display = leftOff ? "none" : "";
+    right.style.display = rightOff ? "none" : "";
+    bottom.style.display = bottomOff ? "none" : "";
     // Keep everything on screen if the window got smaller.
     const lw = clamp(l.left ?? 330, MIN_W, Math.max(MIN_W, W - MIN_MID - MIN_W));
     const rw = clamp(l.right ?? 340, MIN_W, Math.max(MIN_W, W - MIN_MID - lw));
-    const bottomShrunk = [...bottom.querySelectorAll(".pane")].every((p) => p.classList.contains("shrunk"));
+    const bottomShrunk = [...bottom.querySelectorAll<HTMLElement>(".pane")].every((p) => p.classList.contains("shrunk") || hidden.has(p.id));
     const bh = bottomShrunk ? HEAD : clamp(l.bottom ?? 260, MIN_H, Math.max(MIN_H, H - 200));
-    work.style.gridTemplateColumns = `${lw}px minmax(0, 1fr) ${rw}px`;
-    work.style.gridTemplateRows = `minmax(0, 1fr) ${bh}px`;
+    work.style.gridTemplateColumns = `${leftOff ? 0 : lw}px minmax(0, 1fr) ${rightOff ? 0 : rw}px`;
+    work.style.gridTemplateRows = `minmax(0, 1fr) ${bottomOff ? 0 : bh}px`;
     const nw = clamp(l.news ?? 440, MIN_W, Math.max(MIN_W, work.clientWidth - lw - rw - MIN_W));
     const read = bottom.querySelector<HTMLElement>("#p-read");
-    bottom.style.gridTemplateColumns = news.classList.contains("shrunk") ? `minmax(0, 1fr) 160px` : read?.classList.contains("shrunk") ? `160px minmax(0, 1fr)` : `minmax(0, 1fr) ${nw}px`;
+    bottom.style.gridTemplateColumns = hidden.has("p-news") || hidden.has("p-read") ? "minmax(0, 1fr)" : news.classList.contains("shrunk") ? `minmax(0, 1fr) 160px` : read?.classList.contains("shrunk") ? `160px minmax(0, 1fr)` : `minmax(0, 1fr) ${nw}px`;
     const max = work.querySelector<HTMLElement>(".pane.max");
     if (max) {
       const r = work.getBoundingClientRect();
@@ -60,7 +85,7 @@ export function setupLayout(work: HTMLElement) {
     }
     for (const col of [left, right, mid]) {
       // Every block but the last keeps the height it was dragged to; the last takes the rest.
-      const ps = [...col.querySelectorAll<HTMLElement>(":scope > .pane")];
+      const ps = [...col.querySelectorAll<HTMLElement>(":scope > .pane")].filter((p) => !hidden.has(p.id));
       ps.forEach((p, i) => {
         const h = l.split?.[p.id];
         const later = ps.slice(i + 1).some((q) => !q.classList.contains("shrunk"));
@@ -95,6 +120,14 @@ export function setupLayout(work: HTMLElement) {
       apply();
     };
     if (canShrink) head.appendChild(b);
+    if (canShrink && p.id !== "p-g2") {
+      const x = document.createElement("button");
+      x.className = "pane-min";
+      x.title = "Turn this block off (BLOCKS on the chart studio brings it back)";
+      x.textContent = "✕";
+      x.onclick = (e) => { e.stopPropagation(); setBlock(p.id, false); };
+      head.appendChild(x);
+    }
     head.ondblclick = (e) => {
       if ((e.target as HTMLElement).closest("button, input, select")) return;
       const on = !p.classList.contains("max");
@@ -141,6 +174,13 @@ export function setupLayout(work: HTMLElement) {
     if (e.key === "Escape" && work.isConnected) unmax();
   });
   new ResizeObserver(() => apply()).observe(work);
+  setBlock = (id, on) => {
+    const set = new Set(l.hidden ?? []);
+    if (on) set.delete(id); else set.add(id);
+    l.hidden = [...set];
+    save(l);
+    apply();
+  };
   apply();
   // Reload the layout if another window reset it.
   window.addEventListener("storage", (e) => { if (e.key === KEY) { l = load(); apply(); } });

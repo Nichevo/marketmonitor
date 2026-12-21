@@ -314,7 +314,9 @@ impl Service {
         ] {
             add_family(fam(id, "Results", name, about), &mut families);
         }
-        for e in self.store().results_events().unwrap_or_default() {
+        // Read first: a guard in the loop head would stay locked through the loop.
+        let results = self.store().results_events().unwrap_or_default();
+        for e in results {
             let (Some(sym), Some(act)) = (e.symbol.as_ref(), e.actual.as_ref()) else { continue };
             if e.kind != Kind::Results {
                 continue;
@@ -367,7 +369,8 @@ impl Service {
         }
 
         // News stories (Newsdesk), by the kind of company news the headline is, and big ones.
-        for (sym, j) in self.store().all_stories().unwrap_or_default() {
+        let stories = self.store().all_stories().unwrap_or_default();
+        for (sym, j) in stories {
             let Ok(s) = serde_json::from_str::<mm_sources::newsdesk::Story>(&j) else { continue };
             let date = chrono::DateTime::from_timestamp(s.at, 0).map(|d| d.format("%Y-%m-%d").to_string()).unwrap_or_default();
             let mut fams: Vec<(String, String)> = Vec::new();
@@ -499,5 +502,25 @@ mod tests {
         assert_eq!(v.breakdown.iter().find(|(k, _)| k == "Party").unwrap().1[0].value, "I");
         // Chart signals were measured too (the share has 300 days).
         assert!(v.rows.iter().any(|r| r.family.group == "Chart signals") || v.rows.len() >= 2);
+    }
+
+    /// Results and news for a share with no Congress trades: the rebuild must finish (it once
+    /// held the store's lock through these loops and waited on itself).
+    #[test]
+    fn results_and_news_do_not_lock_up() {
+        let svc = std::sync::Arc::new(Service::with_store(mm_store::Store::open_in_memory().unwrap(), std::env::temp_dir()));
+        let mk = |slope: f64| -> Vec<Bar> { (0..300).map(|i| { let c = 100.0 + slope * i as f64; Bar::new((20000 + i) * 86400 + 52200, c, c, c, c, 1.0) }).collect() };
+        svc.store().put_bars("ZZZQ", "1d", &mk(0.5)).unwrap();
+        svc.store().put_bars("^GSPC", "1d", &mk(0.1)).unwrap();
+        let date = chrono::DateTime::from_timestamp(20050 * 86400, 0).unwrap().date_naive();
+        let ev = mm_core::calendar::Event { date, at: None, country: "US".into(), title: "Results".into(), kind: Kind::Results, impact: 2, actual: Some("1.10 (+10.0%)".into()), forecast: Some("1.00".into()), previous: None, symbol: Some("ZZZQ".into()), source: "yahoo".into(), confirmed: true };
+        svc.store().put_events(&[ev]).unwrap();
+        let story = mm_sources::newsdesk::Story { symbols: vec![], id: "s1".into(), title: "Zedcorp to acquire a made-up rival".into(), at: 20060 * 86400, articles: 3, outlets: 2, score: None, market_moving: true, outlet_names: vec![], link: String::new(), themes: vec![] };
+        svc.save_stories("ZZZQ", &[story]);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let s2 = svc.clone();
+        std::thread::spawn(move || tx.send(s2.rebuild_after()).unwrap());
+        let n = rx.recv_timeout(std::time::Duration::from_secs(20)).expect("rebuild_after locked up");
+        assert!(n >= 2, "{n} cases");
     }
 }

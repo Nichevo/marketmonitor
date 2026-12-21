@@ -411,24 +411,24 @@ impl Service {
     pub fn regime_view(&self) -> Vec<RegimeRead> {
         self.regime_symbols()
             .iter()
-            .filter_map(|sym| {
+            .map(|sym| {
                 let closes = self.daily_closes(sym, 11 * 365);
                 let waiting = || RegimeRead { symbol: sym.clone(), name: label(sym), state: 1, probs: vec![], days_in: 0, ret: vec![], vol: vec![], stay: vec![], strip: vec![], last_day: 0, years: 0.0, note: Some("not enough history yet (a year of daily prices needed)".into()) };
-                let Some(last) = closes.last().map(|x| x.0) else { return Some(waiting()) };
+                let Some(last) = closes.last().map(|x| x.0) else { return waiting() };
                 let key = format!("regime:{sym}");
                 let saved = self.store().blob(&key).ok().flatten();
                 if let Some((at, j)) = saved {
                     if at == last {
                         if let Ok(r) = serde_json::from_str::<RegimeRead>(&j) {
-                            return Some(r);
+                            return r;
                         }
                     }
                 }
-                let Some(r) = regime_read(sym, &closes) else { return Some(waiting()) };
+                let Some(r) = regime_read(sym, &closes) else { return waiting() };
                 if let Ok(j) = serde_json::to_string(&r) {
                     let _ = self.store().put_blob(&key, last, &j);
                 }
-                Some(r)
+                r
             })
             .collect()
     }

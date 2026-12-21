@@ -392,6 +392,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("calendar_countries", "NZ,AU,US,EU,GB,JP,CN"),
     ("calendar_min_impact", "2"),
     ("econ_series", ""),
+    ("fred_api_key", ""),
     ("ollama_url", "http://127.0.0.1:11434"),
     ("report_model", ""),
     ("report_pause_newsdesk", "1"),
@@ -411,6 +412,15 @@ pub async fn set_setting(app: AppHandle, st: St<'_>, key: String, value: String)
     st.svc.store().set_setting(&key, &value).map_err(e)?;
     if key == "pinned_on_top" {
         windows::set_pinned_on_top(&app, value != "0");
+    }
+    if key == "fred_api_key" || key == "econ_series" {
+        st.svc.retry_failed_series();
+        let (state, app2) = (st.inner().clone(), app.clone());
+        tauri::async_runtime::spawn(async move {
+            if state.svc.sync_indicators().await > 0 {
+                let _ = app2.emit("economy", ());
+            }
+        });
     }
     let _ = app.emit("settings-changed", ());
     Ok(())

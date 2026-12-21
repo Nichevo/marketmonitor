@@ -274,7 +274,8 @@ impl Service {
             if !self.store().fetched_at(&key).ok().flatten().is_none_or(|t| now - t >= 12 * 3600) {
                 continue;
             }
-            match fred::fetch(&self.client, &series).await {
+            let api_key = self.store().setting("fred_api_key").ok().flatten();
+            match fred::fetch(&self.client, &series, api_key.as_deref()).await {
                 Ok(points) => {
                     let mut s = self.store();
                     if s.save_series(&series, &as_strings(&points)).is_ok() {
@@ -293,6 +294,15 @@ impl Service {
             tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
         }
         n
+    }
+
+    /// Makes every series that failed due again now (after the FRED API key is set).
+    pub fn retry_failed_series(&self) {
+        let keys: Vec<String> = self.problems.lock().unwrap_or_else(|e| e.into_inner()).keys().filter(|k| k.starts_with("fred:")).cloned().collect();
+        let mut s = self.store();
+        for k in keys {
+            let _ = s.mark_fetch(&k, 0);
+        }
     }
 
     /// Downloads the IMF outlook for every country once a week (it changes in April and October).
@@ -365,7 +375,14 @@ impl Service {
             });
         }
         let failing = tiles.iter().filter(|t| t.summary.is_none() && t.problem.as_deref() != Some("Downloading…")).count();
-        let note = (failing > 0).then(|| format!("{failing} indicator(s) could not be downloaded from FRED; trying again within the hour."));
+        let has_key = self.store().setting("fred_api_key").ok().flatten().is_some_and(|k| !k.trim().is_empty());
+        let note = (failing > 0).then(|| {
+            if has_key {
+                format!("{failing} indicator(s) could not be downloaded from FRED; trying again within the hour.")
+            } else {
+                format!("{failing} indicator(s) could not be downloaded: FRED turns away direct downloads. Add a free FRED API key in Settings (F9).")
+            }
+        });
         let (fx, fx_label, index, index_label) = market_pair(country);
         let (fx_bars, ix_bars) = {
             let s = self.store();

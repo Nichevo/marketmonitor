@@ -69,7 +69,7 @@ pub struct CongressView {
 }
 
 fn party_for(members: &[Member], t: &mut Trade) {
-    let last_word = |n: &str| n.split_whitespace().rfind(|w| !matches!(w.trim_end_matches('.'), "Jr" | "Sr" | "II" | "III" | "IV")).unwrap_or("").to_lowercase();
+    let last_word = |n: &str| n.split_whitespace().map(|w| w.trim_end_matches(',')).rfind(|w| !matches!(w.trim_end_matches('.'), "Jr" | "Sr" | "II" | "III" | "IV")).unwrap_or("").to_lowercase();
     let last = last_word(&t.member);
     let first = t.member.split_whitespace().next().unwrap_or("").to_lowercase();
     let found = if t.chamber == "House" && t.state.len() >= 3 {
@@ -320,7 +320,7 @@ mod tests {
         let mut t = trade("House", "Alex Demo", "ZZ03");
         party_for(&members, &mut t);
         assert_eq!(t.party, "I");
-        let mut t = trade("Senate", "Pat Example Jr.", "");
+        let mut t = trade("Senate", "Pat Example, Jr.", "");
         party_for(&members, &mut t);
         assert_eq!((t.party.as_str(), t.state.as_str()), ("D", "ZY"));
         let mut t = trade("Senate", "Lee Nobody", "");

@@ -25,14 +25,19 @@ export async function renderRegimeBox(pane: HTMLElement, hooks: Hooks) {
   try { rs = await api.regimes(); } catch { body.innerHTML = `<div class="empty">Regimes not available.</div>`; return; }
   if (!body.isConnected) return;
   if (!rs.length) { body.innerHTML = `<div class="empty">Waiting for daily history of the regime markets (a year or more is needed).</div>`; return; }
-  body.innerHTML = `<table class="t rg-box"><tbody>${rs.map((r) => {
+  const read = rs.filter((r) => r.probs.length);
+  body.innerHTML = `<div class="rg-what muted">How jumpy each market is, not which way it will go.</div><table class="t rg-box"><tbody>${rs.map((r) => {
+    if (!r.probs.length) return `<tr data-s="${esc(r.symbol)}"><td><b>${esc(r.name)}</b></td><td colspan="3" class="muted">${esc(r.note ?? "not enough history yet")}</td></tr>`;
     const tip = `${r.name}: hidden Markov model fitted on ${r.years.toFixed(0)} years of daily moves.\n` +
       r.ret.map((_, k) => `${STATE[k]}: volatility ${pl(r.vol[k])} a year, drift ${pc(r.ret[k])} a year, lasts ~${Math.round(1 / Math.max(1e-6, 1 - r.stay[k]))} trading days`).join("\n") +
       `\nToday: ${r.probs.map((p, k) => `${STATE[k].toLowerCase()} ${pl(p)}`).join(", ")}. Last close ${dayStr(r.last_day)}.`;
     const w = 250 / Math.max(1, r.strip.length);
     const strip = `<svg class="rg-strip" viewBox="0 0 250 10" preserveAspectRatio="none">${r.strip.map((s, i) => `<rect x="${(i * w).toFixed(2)}" width="${(w + 0.2).toFixed(2)}" height="10" fill="${STATE_COL[s]}"/>`).join("")}</svg>`;
-    return `<tr data-s="${esc(r.symbol)}" title="${esc(tip)}"><td><b>${esc(r.name)}</b></td><td><span class="rg-tag ${STATE_CLS[r.state]}">${STATE[r.state]}</span> <span class="muted">${pl(r.probs[r.state])}</span></td><td class="num muted">${r.days_in}d</td><td class="rg-cell">${strip}</td></tr>`;
-  }).join("")}</tbody></table><div class="rg-foot muted">last year, day by day · hover for detail</div>`;
+    const week = Math.pow(r.stay[r.state], 5);
+    return `<tr data-s="${esc(r.symbol)}" title="${esc(tip + `\nChance it is still ${STATE[r.state].toLowerCase()} in a week: about ${pl(week)}.`)}"><td><b>${esc(r.name)}</b></td><td><span class="rg-tag ${STATE_CLS[r.state]} ${r.probs[r.state] < 0.7 ? "rg-unsure" : ""}" ${r.probs[r.state] < 0.7 ? `title="Unsure: under 70%"` : ""}>${STATE[r.state]}${r.probs[r.state] < 0.7 ? "?" : ""}</span> <span class="muted">${pl(r.probs[r.state])}</span></td><td class="num ${r.days_in <= 3 ? "rg-new" : "muted"}" ${r.days_in <= 3 ? `title="Changed mood in the last 3 trading days"` : ""}>${r.days_in <= 3 ? "NEW " : ""}${r.days_in}d</td><td class="rg-cell">${strip}</td></tr>`;
+  }).join("")}</tbody></table>
+  <div class="rg-sum">${STATE.map((n, k) => `<span class="rg-tag ${STATE_CLS[k]}">${read.filter((r) => r.state === k).length}</span> ${n.toLowerCase()}`).join(" &nbsp; ")} <span class="muted">of ${read.length} · add or remove markets in Settings (Research)</span></div>
+  <div class="rg-foot muted">Strip: <span style="color:#0a7a3d">■</span> calm <span style="color:#9aa1aa">■</span> normal <span style="color:#c2410c">■</span> stressed. <b>CALM</b> small daily swings, prices have usually drifted up · <b>NORMAL</b> ordinary swings · <b>STRESSED</b> big swings, prices have usually fallen. % = how sure the model is today; d = trading days in this mood; the strip is the last year, day by day (hover a row for each mood's usual swings and how long it lasts).</div>`;
   body.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => (r.onclick = () => hooks.openSymbol(r.dataset.s!)));
 }
 

@@ -241,7 +241,7 @@ export interface VsView { periods: string[]; period: number; market: string; own
 /** Calm (0) / normal (1) / stressed (2) reading for a market (hidden Markov model). */
 export interface RegimeRead {
   symbol: string; name: string; state: number; probs: number[]; days_in: number;
-  ret: number[]; vol: number[]; stay: number[]; strip: number[]; last_day: number; years: number;
+  ret: number[]; vol: number[]; stay: number[]; strip: number[]; last_day: number; years: number; note?: string | null;
 }
 export interface CorrQuery { symbols: string[]; days?: number; weekly?: boolean; pair?: [number, number] | null }
 export interface CorrView {

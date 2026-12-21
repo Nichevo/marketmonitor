@@ -440,6 +440,9 @@ table.wl tr.sel td:first-child { background: var(--sel); }
 /* Blocks clip what does not fit, so their own drag edges sit just inside. */
 .pane > .rz-left-of { left: 0; }
 .pane > .rz-bottom-of { bottom: 0; }
+.pane > header .pane-btns { position: sticky; right: 0; flex: none; margin-left: auto; display: flex; gap: 2px; padding-left: 4px; background: var(--head); }
+.pane > header .title { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.pane.shrunk > header { cursor: pointer; }
 .pane > header .pane-min { border: none; background: transparent; padding: 0 2px; color: var(--muted); }
 .pane > header .pane-min:hover { color: var(--navy); }
 .pane.shrunk > :not(header) { display: none !important; }
@@ -545,3 +548,8 @@ table.wl tr.sel td:first-child { background: var(--sel); }
 #p-g2 > header button.on, #p-studio > header button.on { background: var(--navy); color: #fff; }
 .mx-mixes th { white-space: normal; vertical-align: bottom; }
 .rk-body .pane > .body { overflow: auto; }
+.rg-sum { padding: 3px 6px; }
+.rg-foot { white-space: normal; line-height: 1.35; }
+.rg-unsure { opacity: 0.55; }
+.rg-new { color: #c2410c; font-weight: 700; }
+.rg-what { padding: 2px 6px; }

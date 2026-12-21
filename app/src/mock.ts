@@ -164,6 +164,8 @@ function chart(symbol: string, range: string): ChartData {
   return {
     symbol, range, bar_label: { "1D": "5 min", "5D": "15 min", "1M": "1 hour", "10Y": "1 week", "20Y": "1 week", MAX: "1 month" }[range] ?? "1 day",
     bars, sma20: s20.slice(start), sma50: sma(c, 50).slice(start), sma200: sma(c, 200).slice(start), bands: bands.slice(start),
+    kalman: ema(c, 8).map((k, i) => (k == null ? null : ([k, i > 0 && c[i - 1] ? ((k / (ema(c, 8)[i - 1] ?? k)) - 1) * 100 : 0] as [number, number]))).slice(start),
+    ...(symbol !== "^GSPC" && !["1D", "5D", "1M"].includes(range) ? (() => { const m = chart("^GSPC", range).bars.map((b) => b.c); return { market_symbol: "^GSPC", market_name: "S&P 500", market: bars.map((_, i) => m[i] ?? m[m.length - 1] ?? null) }; })() : {}),
     rsi: rsi(c).slice(start), macd: macd.slice(start), change_pct: (bars[bars.length - 1].c / base - 1) * 100,
     high: Math.max(...bars.map((b) => b.h)), low: Math.min(...bars.map((b) => b.l)),
   };
@@ -285,6 +287,10 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "watch_info": return (a.symbols as string[]).map(demoInfo);
     case "congress": return demoCongress(a.query ?? {});
     case "after": return demoAfter(a.query ?? {});
+    case "regimes": return demoRegimes();
+    case "correlations": return demoCorr(a.query);
+    case "mix": return demoMix(a.query);
+    case "vs_market": return demoVs(a.query);
     case "reports": return [DEMO_REPORT];
     case "report": return { row: DEMO_REPORT, summary: DEMO_SUMMARY };
     case "report_page": return `Page ${a.page} of the demo report.\nRevenue was 35.5 billion, up from 30.2 billion.\nMade-up text for the browser demo.`;
@@ -563,6 +569,82 @@ const DEMO_SUMMARY = {
 };
 
 // Made-up company details for the watchlist columns in the browser demo.
+// ── Made-up model readings for the browser demo ───────────────────────────
+function demoRegimes() {
+  const mk: [string, string, number][] = [["^GSPC", "S&P 500", 0], ["^NZ50", "NZX 50", 1], ["^AXJO", "ASX 200", 2]];
+  return mk.map(([symbol, name, st], k) => {
+    const strip: number[] = [];
+    let cur = 1;
+    for (let i = 0; i < 250; i++) { if ((i * 7 + k * 13) % 41 === 0) cur = (cur + 1 + (i % 2)) % 3; strip.push(i > 230 ? st : cur); }
+    const probs = [0.1, 0.15, 0.1]; probs[st] = 0.8 - k * 0.05;
+    return { symbol, name, state: st, probs, days_in: 19 - k * 4, ret: [0.16, 0.07, -0.21], vol: [0.09, 0.15, 0.34], stay: [0.985, 0.97, 0.93], strip, last_day: Math.floor(Date.now() / 86400000) - 1, years: 10.9 };
+  });
+}
+const rnd = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+function demoCorr(q: import("./types").CorrQuery) {
+  const syms = (q.symbols ?? []).slice(0, 25);
+  if (syms.length < 2) return { symbols: syms, missing: [], returns: 0, weekly: false, a: 0, b: 0, now: [], year_ago: [], usual: [], days: [], average: [], pair: null, status: "Pick at least two shares." };
+  const n = syms.length, r = rnd(11);
+  const grp = (s: string) => (s.endsWith(".NZ") ? 0 : s.endsWith(".AX") ? 1 : 2);
+  const usual = syms.map((a, i) => syms.map((b, j) => (i === j ? 1 : grp(a) === grp(b) ? 0.45 + ((i * j) % 5) * 0.05 : 0.15 + ((i + j) % 4) * 0.04)));
+  for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) usual[i][j] = usual[j][i];
+  const shift = (k: number) => usual.map((row, i) => row.map((c, j) => (i === j ? 1 : Math.max(-0.3, Math.min(0.95, c + k * (((i * 3 + j * 5) % 7) / 7 - 0.3))))));
+  const now = shift(0.35), year_ago = shift(-0.2);
+  for (let i = 0; i < n; i++) for (let j = 0; j < i; j++) { now[i][j] = now[j][i]; year_ago[i][j] = year_ago[j][i]; }
+  const T = q.weekly ? 156 : 750, today = Math.floor(Date.now() / 86400000);
+  const days = Array.from({ length: T }, (_, i) => today - Math.round((T - i) * (q.weekly ? 7 : 1.45)));
+  const average = days.map((_, i) => 0.3 + 0.12 * Math.sin(i / (T / 5)) + (i > T * 0.8 ? 0.15 : 0) + (r() - 0.5) * 0.04);
+  const pair = q.pair ? days.map((_, i) => usual[q.pair![0]][q.pair![1]] + 0.2 * Math.sin(i / (T / 7)) + (r() - 0.5) * 0.06) : null;
+  return { symbols: syms, missing: [], returns: T, weekly: !!q.weekly, a: 0.02, b: 0.95, now, year_ago, usual, days, average, pair, status: "" };
+}
+function demoMix(q: import("./types").MixQuery) {
+  const syms = (q.symbols ?? []).filter((s) => !s.startsWith("^") && !s.includes("=")).slice(0, 25);
+  const cap = q.cap ?? 0.25;
+  if (syms.length < 2) return { symbols: syms, missing: [], skipped: [], rows: [], mixes: [], avg_corr: 0, years: 0, cap, status: "Mixes need at least two shares in the list." };
+  const capW = syms.map((s, i) => demoInfo(s, i).market_cap_usd);
+  const tot = capW.reduce((a, b) => a + b, 0);
+  const w = capW.map((x) => x / tot);
+  const rows = syms.map((symbol, i) => {
+    const vol = 0.18 + (i % 5) * 0.06, implied = 0.04 + vol * 0.25;
+    const view = q.views?.find((v) => v.symbol === symbol);
+    return { symbol, past: -0.05 + ((i * 7) % 9) * 0.05, vol, implied, blended: view ? implied + (view.ret - implied) * view.confidence * 0.8 : implied, market_w: w[i], view: view?.ret ?? null };
+  });
+  const capped = (v: number[]) => { const s = v.reduce((a, b) => a + b, 0); let x = v.map((y) => y / s); for (let k = 0; k < 20; k++) { const over = x.map((y) => Math.max(0, y - cap)).reduce((a, b) => a + b, 0); if (over < 1e-9) break; const free = x.filter((y) => y < cap).length || 1; x = x.map((y) => (y > cap ? cap : y + over / free)); } return x; };
+  const mk = (key: string, name: string, note: string, raw: number[]) => { const weights = capped(raw); const ret = weights.reduce((a, y, i) => a + y * rows[i].blended, 0); const vol = Math.sqrt(weights.reduce((a, y, i) => a + (y * rows[i].vol) ** 2, 0) + 0.3 * weights.reduce((a, y, i) => a + y * rows[i].vol, 0) ** 2); return { key, name, note, weights, ret, vol, past: weights.reduce((a, y, i) => a + y * rows[i].past, 0) }; };
+  return {
+    symbols: syms, missing: [], skipped: (q.symbols ?? []).filter((s) => !syms.includes(s)), rows, avg_corr: 0.34, years: 2.9, cap, status: "",
+    mixes: [
+      mk("equal", "Equal", "The same in each share", syms.map(() => 1)),
+      mk("market", "By market value", "Like an index of these shares: bigger companies get more", w),
+      mk("least", "Least risk", "The mix that has swung the least, from how the shares moved together (Markowitz)", rows.map((r) => 1 / r.vol ** 2)),
+      mk("bl", "Black-Litterman", "Starts from the market-value mix and leans towards your views by how sure you are", rows.map((r, i) => w[i] * (1 + 6 * (r.blended - r.implied)))),
+      mk("sharpe", "Best return for risk", "Most expected return per unit of risk, using the blended returns", rows.map((r) => Math.max(0, r.blended / r.vol ** 2))),
+      mk("past", "Best on past returns", "Most return per unit of risk over the period measured: past winners, a poor guide alone", rows.map((r) => Math.max(0.0001, r.past / r.vol ** 2))),
+    ],
+  };
+}
+function demoVs(q: { symbols: string[]; period?: number; own_market?: boolean }) {
+  const P = q.period ?? 4;
+  const syms = (q.symbols ?? []).filter((s) => !s.startsWith("^") && !s.includes("="));
+  const len = [5, 21, 63, 245, 252, 1260][P];
+  const pts = Math.min(len, 320);
+  const mret = [0.004, 0.012, 0.031, 0.072, 0.078, 0.74];
+  const market_path = Array.from({ length: pts }, (_, i) => mret[P] * (i / (pts - 1)) + 0.02 * Math.sin(i / 9) * (i / pts));
+  const rows = syms.map((symbol, k) => {
+    const r = rnd(k + 5);
+    const tilt = ((k * 37) % 23) / 23 - 0.45;
+    const excess = mret.map((_m, i) => (k === 1 && i === 5 ? null : tilt * [0.04, 0.09, 0.18, 0.4, 0.45, 1.3][i] + (r() - 0.5) * 0.02));
+    const path: number[] = [];
+    let x = 0;
+    for (let i = 0; i < pts; i++) { x += (mret[P] + (excess[P] ?? 0)) / pts + (r() - 0.5) * 0.02; path.push(x); }
+    const ex = excess[P];
+    const lead = path.map((p, i) => p - market_path[i]);
+    return { symbol, market: q.own_market ? (symbol.endsWith(".NZ") ? "^NZ50" : symbol.endsWith(".AX") ? "^AXJO" : "^GSPC") : "^GSPC", excess, ret: excess.map((e, i) => (e == null ? null : e + mret[i])), beta: 0.6 + (k % 6) * 0.15, corr: 0.3 + (k % 5) * 0.1, path: ex == null ? [] : path, lead: ex == null ? [] : lead };
+  });
+  const today = Math.floor(Date.now() / 86400000);
+  return { periods: ["1W", "1M", "3M", "YTD", "1Y", "5Y"], period: P, market: q.own_market ? "home market" : "S&P 500", own_market: !!q.own_market, market_ret: mret, days: market_path.map((_, i) => today - Math.round(((pts - i) * len * 1.45) / pts)), market_path, rows, skipped: (q.symbols ?? []).filter((s) => !syms.includes(s)), status: "" };
+}
+
 function demoInfo(symbol: string, i: number) {
   const sectors = ["Technology", "Healthcare", "Utilities", "Industrials", "Financial Services", "Consumer Cyclical"];
   const nz = symbol.endsWith(".NZ"), au = symbol.endsWith(".AX");
@@ -572,6 +654,8 @@ function demoInfo(symbol: string, i: number) {
     symbol, market: nz ? "New Zealand" : au ? "Australia" : "United States", sector: sectors[i % sectors.length], industry: "Demo industry", country: nz ? "New Zealand" : au ? "Australia" : "United States",
     market_cap: cap, market_cap_usd: cap * fx, currency: nz ? "NZD" : au ? "AUD" : "USD", pe: 12 + ((i * 7) % 30), forward_pe: 11 + ((i * 5) % 25), dividend_yield: i % 3 ? 0.005 * (i % 7) : null,
     beta: 0.6 + (i % 5) * 0.2, revenue_growth: -0.05 + (i % 6) * 0.04, profit_margin: 0.04 + (i % 5) * 0.05, to_target: -0.1 + (i % 5) * 0.08, recommendation: ["buy", "hold", "strong_buy"][i % 3], place52: (i * 0.17) % 1,
+    vol: 0.16 + (i % 6) * 0.07, vol_place: (i * 0.29) % 1, stretch: ((i * 13) % 9) / 2 - 2, half_life: i % 4 ? 8 + i * 3 : null, mean_price: 100 + i * 5,
+    vs_1m: -0.06 + ((i * 7) % 11) * 0.012, vs_1y: -0.3 + ((i * 5) % 13) * 0.06,
   };
 }
 

@@ -484,3 +484,64 @@ table.wl tr.sel td:first-child { background: var(--sel); }
 .af-cases tr[data-s], .af-sym { cursor: pointer; }
 .af-cases tr[data-s]:hover td, .af-sym:hover td { background: var(--sel); }
 .af-what { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+
+/* Market models: REGIME box, RISK page (vs market, correlations, mixes), G2 */
+.rg-box td { white-space: nowrap; }
+.rg-box tr { cursor: pointer; }
+.rg-box tr:hover td { background: var(--sel); }
+.rg-tag { font-weight: 700; padding: 0 4px; color: #fff; }
+.rg-calm { background: #0a7a3d; }
+.rg-norm { background: #9aa1aa; }
+.rg-stress { background: #c2410c; }
+.rg-cell { width: 45%; }
+.rg-strip { width: 100%; height: 10px; display: block; }
+.rg-foot { padding: 2px 6px; font-size: 10px; }
+.rk-main { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.rk-body { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 4px; }
+.rk-mat { border-collapse: collapse; margin: 4px; font-size: 10px; }
+.rk-mat th { font-weight: 400; color: var(--muted); padding: 1px 3px; }
+.rk-vh { writing-mode: vertical-rl; transform: rotate(180deg); height: 64px; text-align: left; }
+.rk-rh { text-align: right; white-space: nowrap; }
+.rk-c { width: 30px; height: 20px; text-align: center; color: #14171a; cursor: pointer; border: 1px solid #fff; }
+.rk-c.sel { outline: 2px solid #14171a; }
+.rk-d { background: #eceee9; cursor: default; }
+.rk-key { padding: 2px 6px; }
+.rk-right { padding: 4px 6px; }
+.rk-sum { white-space: normal; margin-bottom: 4px; }
+.rk-line { width: 100%; height: 170px; display: block; }
+.rk-p { cursor: pointer; }
+.rk-p:hover td { background: var(--sel); }
+.rk-tog { color: #1d4ed8; }
+.rk-apart { color: #c2410c; }
+.mx-shares input.mx-view { width: 52px; text-align: right; font: inherit; }
+.mx-shares select { font: inherit; }
+.mx-ctl { display: flex; gap: 14px; align-items: center; padding: 6px; flex-wrap: wrap; }
+.mx-help, .mx-notes { padding: 2px 6px; white-space: normal; }
+.mx-notes div { margin: 2px 0; }
+.mx-bar { display: inline-block; height: 8px; background: rgba(29,78,216,0.5); margin-right: 4px; vertical-align: middle; }
+.mx-stat td { border-top: 1px solid var(--line); font-weight: 700; }
+.rk-open { cursor: pointer; }
+.vs-body { flex: 1; min-height: 0; overflow: auto; padding: 4px 6px; background: var(--panel); border: 1px solid var(--line); }
+.vs-sum { margin: 2px 0 6px; white-space: normal; }
+.vs-bars { columns: 2 420px; column-gap: 24px; margin-bottom: 8px; }
+.vs-bar { display: flex; align-items: center; gap: 6px; height: 16px; cursor: pointer; break-inside: avoid; }
+.vs-bar:hover, .vs-bar.sel { background: var(--sel); }
+.vs-l { width: 80px; text-align: right; font-weight: 700; overflow: hidden; text-overflow: ellipsis; }
+.vs-track { position: relative; flex: 1; height: 10px; }
+.vs-fill { position: absolute; top: 0; height: 10px; }
+.vs-fill.pos { background: #0a7a3d; }
+.vs-fill.neg { background: #c2410c; }
+.vs-zero { position: absolute; left: 50%; top: -3px; bottom: -3px; width: 1px; background: #14171a; }
+.vs-n { width: 54px; text-align: right; }
+.vs-lines { width: 100%; height: 360px; display: block; margin-bottom: 8px; }
+.vs-ln { cursor: pointer; }
+.vs-ln.dim { opacity: 0.18; }
+.vs-sort { cursor: pointer; }
+.vs-sort.on { text-decoration: underline; }
+.vs-table tr[data-s] { cursor: pointer; }
+.vs-table tr[data-s]:hover td, .vs-table tr.sel td { background: var(--sel); }
+.col.mid > .pane { flex: 1 1 0; }
+#p-g2 > header .g2-sym { width: 90px; font: inherit; font-weight: 700; height: 18px; border: 1px solid var(--line); padding: 0 4px; }
+#p-g2 > header button.on, #p-studio > header button.on { background: var(--navy); color: #fff; }
+.mx-mixes th { white-space: normal; vertical-align: bottom; }
+.rk-body .pane > .body { overflow: auto; }

@@ -16,6 +16,7 @@ pub mod company;
 pub mod congress;
 pub mod defaults;
 pub mod economy;
+pub mod models;
 pub mod paths;
 pub mod reports;
 pub mod scan;

@@ -85,6 +85,13 @@ pub fn resolve(typed: &str) -> String {
     t.to_uppercase()
 }
 
+/// The Yahoo form of a market typed by name or without its prefix ("FTSE" -> "^FTSE",
+/// "NZ50" -> "^NZ50"), or None for anything else (company tickers stay as typed).
+pub fn market_symbol(typed: &str) -> Option<String> {
+    let r = resolve(typed);
+    (r != typed.trim() && (r.starts_with('^') || r.contains('='))).then_some(r)
+}
+
 /// Newsdesk searches for symbols that are not companies (indices, currencies, rates,
 /// commodities, crypto): words in the headline, or a country's markets stories.
 /// The Newsdesk entity kind for a fixed (non-company) symbol, once Newsdesk follows it.
@@ -153,6 +160,9 @@ mod tests {
     fn resolves_typed_index_names() {
         assert_eq!(resolve("NZ50"), "^NZ50");
         assert_eq!(resolve("ftse"), "^FTSE");
+        assert_eq!(market_symbol("FTSE").as_deref(), Some("^FTSE"));
+        assert_eq!(market_symbol("^FTSE"), None);
+        assert_eq!(market_symbol("NVDA"), None);
         assert_eq!(resolve("NZX 50"), "^NZ50");
         assert_eq!(resolve("S&P 500"), "^GSPC");
         assert_eq!(resolve("ZZZQ.NZ"), "ZZZQ.NZ");

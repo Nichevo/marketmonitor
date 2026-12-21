@@ -10,11 +10,28 @@ use tauri::{AppHandle, Emitter};
 use tauri_plugin_notification::NotificationExt;
 
 pub fn start(app: AppHandle, st: Arc<AppState>) {
+    if st.svc.fix_market_names() > 0 {
+        let _ = app.emit("watchlists", ());
+    }
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { quotes_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { history_loop(a, s).await });
+    let (a, s) = (app.clone(), st.clone());
+    tauri::async_runtime::spawn(async move { economy_loop(a, s).await });
     tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
+}
+
+/// The Economy page's figures (Worldmodel, FRED, IMF): on their own, so a long calendar or
+/// company-dates pass never holds them up. Each source is only fetched when it is due.
+async fn economy_loop(app: AppHandle, st: Arc<AppState>) {
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    loop {
+        if st.svc.sync_worldmodel().await + st.svc.sync_indicators().await + st.svc.sync_outlook().await > 0 {
+            let _ = app.emit("economy", ());
+        }
+        tokio::time::sleep(Duration::from_secs(10 * 60)).await;
+    }
 }
 
 /// The economic calendar feeds and company dates: checked every 30 minutes, each fetched only
@@ -25,9 +42,6 @@ async fn calendar_loop(app: AppHandle, st: Arc<AppState>) {
         let n = st.svc.sync_economy().await + st.svc.sync_companies().await;
         if n > 0 {
             let _ = app.emit("calendar", n);
-        }
-        if st.svc.sync_worldmodel().await + st.svc.sync_indicators().await + st.svc.sync_outlook().await > 0 {
-            let _ = app.emit("economy", ());
         }
         tokio::time::sleep(Duration::from_secs(30 * 60)).await;
     }

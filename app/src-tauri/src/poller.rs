@@ -26,7 +26,7 @@ async fn calendar_loop(app: AppHandle, st: Arc<AppState>) {
         if n > 0 {
             let _ = app.emit("calendar", n);
         }
-        if st.svc.sync_indicators().await + st.svc.sync_outlook().await > 0 {
+        if st.svc.sync_worldmodel().await + st.svc.sync_indicators().await + st.svc.sync_outlook().await > 0 {
             let _ = app.emit("economy", ());
         }
         tokio::time::sleep(Duration::from_secs(30 * 60)).await;

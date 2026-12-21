@@ -6,7 +6,7 @@ use crate::sync::Service;
 use chrono::{Duration, NaiveDate, Utc};
 use mm_core::calendar::{Event, Kind};
 use mm_core::econ::{self, Make, Point, Summary};
-use mm_sources::{fred, imf};
+use mm_sources::{fred, imf, worldmodel};
 use serde::Serialize;
 
 /// One indicator on the page.
@@ -104,6 +104,58 @@ fn market_pair(country: &str) -> (&'static str, &'static str, &'static str, &'st
 
 pub fn indicator(key: &str) -> Option<&'static Indicator> {
     INDICATORS.iter().find(|x| x.key == key)
+}
+
+/// Where Worldmodel keeps an indicator: its figure ids (tried in order), the place, how to turn
+/// it into the tile's figure, and a scale (Worldmodel counts payrolls in jobs, the tile in thousands).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WmSource {
+    pub ids: &'static [&'static str],
+    pub entity: &'static str,
+    pub make: Make,
+    pub scale: f64,
+}
+
+/// Worldmodel's place ids: ISO codes, and its euro-area group.
+pub fn wm_entity(country: &str) -> Option<&'static str> {
+    Some(match country {
+        "NZ" => "NZL",
+        "US" => "USA",
+        "AU" => "AUS",
+        "EU" => "eu",
+        "GB" => "GBR",
+        "JP" => "JPN",
+        "CN" => "CHN",
+        "CA" => "CAN",
+        _ => return None,
+    })
+}
+
+pub fn wm_source(ind: &Indicator) -> Option<WmSource> {
+    let entity = wm_entity(ind.country)?;
+    let w = |ids: &'static [&'static str], make: Make| Some(WmSource { ids, entity, make, scale: 1.0 });
+    match ind.key {
+        // Not the same measure in Worldmodel (annualised GDP, Michigan sentiment) or not there.
+        "us_gdp" | "us_mood" | "us_2y" => None,
+        "us_fed" | "eu_ecb" => w(&["bis_policy_rate_m"], Make::Level),
+        "us_10y" => w(&["mk_bond_10y_d", "m_bond_10y"], Make::Level),
+        "eu_10y" => Some(WmSource { ids: &["m_bond_10y"], entity: "DEU", make: Make::Level, scale: 1.0 }),
+        "us_jobs" => Some(WmSource { ids: &["us_payrolls"], entity, make: Make::Change, scale: 0.001 }),
+        "cn_exports" => w(&["m_exports_usd"], Make::Yoy),
+        k if k.ends_with("_3m") => w(&["m_rate_3m"], Make::Level),
+        k if k.ends_with("_10y") => w(&["m_bond_10y"], Make::Level),
+        k if k.ends_with("_core") => w(&["m_core_cpi_yoy"], Make::Level),
+        k if k.ends_with("_cpi") => w(&["m_cpi_yoy"], Make::Level),
+        k if k.ends_with("_house") => w(&["bis_house_price_nominal"], Make::Yoy),
+        k if k.ends_with("_unemp") => w(&["m_unemployment"], Make::Level),
+        k if k.ends_with("_gdp") => w(&["gdp_growth_q"], Make::Level),
+        _ => None,
+    }
+}
+
+/// The saved series name for a Worldmodel figure.
+pub fn wm_key(id: &str, entity: &str) -> String {
+    format!("wm:{id}:{entity}")
 }
 
 /// "nz_cpi=SERIES; us_house=SERIES" in the `econ_series` setting swaps the series behind a figure.
@@ -266,6 +318,9 @@ impl Service {
         let mut n = 0;
         let mut seen = std::collections::HashSet::new();
         for ind in INDICATORS {
+            if self.wm_points(ind).is_some() {
+                continue;
+            }
             let series = self.series_for(ind);
             if !seen.insert(series.clone()) {
                 continue;
@@ -303,6 +358,7 @@ impl Service {
         for k in keys {
             let _ = s.mark_fetch(&k, 0);
         }
+        let _ = s.mark_fetch("worldmodel", 0);
     }
 
     /// Downloads the IMF outlook for every country once a week (it changes in April and October).
@@ -343,7 +399,75 @@ impl Service {
         outlook_rows(&measures, from, to)
     }
 
+    fn worldmodel_url(&self) -> String {
+        self.store().setting("worldmodel_url").ok().flatten().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| worldmodel::DEFAULT_URL.to_string())
+    }
+
+    /// Downloads the Economy page's figures from Worldmodel every 6 hours (one call a country).
+    /// Returns how many series were saved; 0 when Worldmodel isn't running.
+    pub async fn sync_worldmodel(&self) -> usize {
+        let now = Utc::now().timestamp();
+        if !self.store().fetched_at("worldmodel").ok().flatten().is_none_or(|t| now - t >= 6 * 3600) {
+            return 0;
+        }
+        let base = self.worldmodel_url();
+        let mut by_entity: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
+        for w in INDICATORS.iter().filter_map(wm_source) {
+            let ids = by_entity.entry(w.entity).or_default();
+            for id in w.ids {
+                if !ids.contains(id) {
+                    ids.push(id);
+                }
+            }
+        }
+        let mut n = 0;
+        for (entity, ids) in by_entity {
+            match worldmodel::series_many(&self.client, &base, &ids, &[entity], 1960).await {
+                Ok(figs) => {
+                    let mut s = self.store();
+                    for ((id, e), pts) in figs {
+                        if s.save_series(&wm_key(&id, &e), &as_strings(&pts)).is_ok() {
+                            n += 1;
+                        }
+                    }
+                    drop(s);
+                    self.problems.lock().unwrap_or_else(|e| e.into_inner()).remove("worldmodel");
+                }
+                Err(e) => {
+                    // Not running: try again in half an hour.
+                    let _ = self.store().mark_fetch("worldmodel", now - 6 * 3600 + 1800);
+                    self.problems.lock().unwrap_or_else(|e| e.into_inner()).insert("worldmodel".into(), e.to_string());
+                    return n;
+                }
+            }
+        }
+        let _ = self.store().mark_fetch("worldmodel", now);
+        n
+    }
+
+    /// The indicator's figures from Worldmodel, if it has recent ones (and no FRED series was
+    /// chosen for it in `econ_series`).
+    fn wm_points(&self, ind: &Indicator) -> Option<(String, Vec<Point>)> {
+        let w = wm_source(ind)?;
+        let set = self.store().setting("econ_series").ok().flatten().unwrap_or_default();
+        if series_overrides(&set).iter().any(|(k, _)| k == ind.key) {
+            return None;
+        }
+        let recent = Utc::now().date_naive() - Duration::days(3 * 366);
+        for id in w.ids {
+            let raw = to_points(self.store().series(&wm_key(id, w.entity)).unwrap_or_default());
+            if raw.last().is_some_and(|p| p.0 >= recent) {
+                let scaled: Vec<Point> = raw.iter().map(|(d, v)| (*d, v * w.scale)).collect();
+                return Some((format!("Worldmodel {id}"), econ::transform(&scaled, w.make)));
+            }
+        }
+        None
+    }
+
     fn shown_points(&self, ind: &Indicator) -> (String, Vec<Point>) {
+        if let Some(got) = self.wm_points(ind) {
+            return got;
+        }
         let series = self.series_for(ind);
         let raw = to_points(self.store().series(&series).unwrap_or_default());
         (series, econ::transform(&raw, ind.make))
@@ -380,7 +504,7 @@ impl Service {
             if has_key {
                 format!("{failing} indicator(s) could not be downloaded from FRED; trying again within the hour.")
             } else {
-                format!("{failing} indicator(s) could not be downloaded: FRED turns away direct downloads. Add a free FRED API key in Settings (F9).")
+                format!("{failing} indicator(s) missing: start Worldmodel, or add a free FRED API key in Settings (F9).")
             }
         });
         let (fx, fx_label, index, index_label) = market_pair(country);
@@ -466,6 +590,19 @@ fn release(e: &Event, fx: &[mm_core::Bar], ix: &[mm_core::Bar]) -> Release {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn worldmodel_sources() {
+        let src = |k: &str| wm_source(indicator(k).unwrap());
+        assert_eq!(src("nz_cpi").unwrap().ids, &["m_cpi_yoy"]);
+        assert_eq!(src("nz_cpi").unwrap().entity, "NZL");
+        assert_eq!(src("eu_10y").unwrap().entity, "DEU");
+        assert_eq!(src("us_jobs").unwrap().scale, 0.001);
+        assert_eq!(src("au_house").unwrap().make, Make::Yoy);
+        assert!(src("us_gdp").is_none());
+        // Every other tile has a Worldmodel source.
+        assert_eq!(INDICATORS.iter().filter(|i| wm_source(i).is_none()).count(), 3);
+    }
 
     #[test]
     fn outlook_table() {

@@ -372,6 +372,7 @@ function renderWork(el: HTMLElement) {
   const ov: Overlays = { ...DEFAULT_OVERLAYS, ...JSON.parse(localStorage.getItem("mm.ov") ?? "{}") };
   studio = new Studio($(".chart-el"), $(".legend"), $(".drawing-hint"));
   studio.ov = ov;
+  studio.onNeedMore = loadMore;
   studio.style = (S.settings.chart_style as Style) || "candles";
   const syncTools = () => {
     document.querySelectorAll<HTMLButtonElement>(".rg").forEach((b) => b.classList.toggle("on", b.dataset.r === S.range));
@@ -650,6 +651,30 @@ function setRange(r: string) {
   S.range = r;
   localStorage.setItem("mm.range", r);
   loadSymbol(S.symbol, true);
+}
+
+/** The chart was dragged past its first bar: load the next longer range (1M → 3M → … → MAX)
+ *  and keep the view where it was, so the empty space fills with older history. */
+async function loadMore() {
+  const order = ["1D", "5D", "1M", "3M", "6M", "1Y", "5Y", "10Y", "20Y", "MAX"];
+  const i = order.indexOf(S.range === "YTD" ? "6M" : S.range);
+  if (i < 0 || i === order.length - 1 || !studio) return;
+  const seq = ++loadSeq, sym = S.symbol, r = order[i + 1];
+  setStatus(`Loading older ${sym} history (${r})…`);
+  try {
+    const [chart, an] = await Promise.all([api.chart(sym, r), api.analysis(sym).catch(() => null)]);
+    if (seq !== loadSeq || !studio || sym !== S.symbol) return;
+    S.range = r;
+    localStorage.setItem("mm.range", r);
+    document.querySelectorAll<HTMLButtonElement>(".rg").forEach((b) => b.classList.toggle("on", b.dataset.r === r));
+    S.analysis = an;
+    studio.extend(chart, an);
+    renderQuoteHead(chart.change_pct);
+    loadEvents(sym);
+    setStatus(`${sym} · ${chart.bars.length} bars of ${chart.bar_label} (${r}; drag further left for more)`);
+  } catch (e) {
+    setStatus(`Could not load more of ${sym}: ${e}`);
+  }
 }
 
 let loadSeq = 0;

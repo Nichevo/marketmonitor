@@ -74,6 +74,47 @@ export class Studio {
     });
     this.chart.subscribeCrosshairMove((p) => this.showLegend(p));
     this.chart.subscribeClick((p) => this.click(p));
+    // Dragging the chart past its first bar asks for a longer range to fill the empty space.
+    this.chart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
+      if (!r || !this.data?.bars.length || this.askedMore || !this.onNeedMore) return;
+      clearTimeout(this.moreTimer);
+      if (r.from >= -3) return;
+      // Wait until the drag settles, so one drag loads one step longer.
+      this.moreTimer = window.setTimeout(() => {
+        const now = this.chart.timeScale().getVisibleLogicalRange();
+        if (!now || now.from >= -3 || this.askedMore) return;
+        this.askedMore = true;
+        this.onNeedMore?.();
+      }, 350);
+    });
+  }
+
+  /** Called once per data load when the chart is dragged past its first bar. */
+  onNeedMore: (() => void) | null = null;
+  private askedMore = false;
+  private moreTimer = 0;
+
+  /** Swaps in a longer range, keeping the right edge where it was and showing some of the
+   *  newly loaded history on the left. */
+  extend(d: ChartData, a: Analysis | null) {
+    const old = this.data;
+    const ts = this.chart.timeScale();
+    const r = ts.getVisibleLogicalRange();
+    this.data = d;
+    this.analysis = a;
+    this.askedMore = false;
+    this.render();
+    if (!old?.bars.length || !r || !d.bars.length) { ts.fitContent(); return; }
+    const first = old.bars[0].t;
+    const last = old.bars[Math.min(old.bars.length - 1, Math.max(0, Math.floor(r.to)))].t;
+    const from = Math.max(d.bars[0].t, first - Math.max(last - first, 86400));
+    const i0 = d.bars.findIndex((b) => b.t >= from);
+    let i1 = d.bars.length - 1;
+    while (i1 > 0 && d.bars[i1].t > last) i1--;
+    const right = r.to > old.bars.length - 1 ? r.to - (old.bars.length - 1) : 0;
+    if (i0 < 0 || i1 <= i0) { ts.fitContent(); return; }
+    // Set after the new data has been laid out, or the chart keeps the old bar count.
+    requestAnimationFrame(() => ts.setVisibleLogicalRange({ from: i0, to: i1 + right }));
   }
 
   private intraday() {
@@ -83,6 +124,7 @@ export class Studio {
   setData(d: ChartData, a: Analysis | null) {
     this.data = d;
     this.analysis = a;
+    this.askedMore = false;
     this.render();
     this.chart.timeScale().fitContent();
   }

@@ -282,6 +282,7 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "economy": return demoEconomy(a.country);
     case "company": return demoCompany(a.symbol);
     case "forecast": return demoForecast(a.inputs);
+    case "watch_info": return (a.symbols as string[]).map(demoInfo);
     case "reports": return [DEMO_REPORT];
     case "report": return { row: DEMO_REPORT, summary: DEMO_SUMMARY };
     case "report_page": return `Page ${a.page} of the demo report.\nRevenue was 35.5 billion, up from 30.2 billion.\nMade-up text for the browser demo.`;
@@ -558,3 +559,16 @@ const DEMO_SUMMARY = {
   risks: [{ text: "Export rules could limit sales to one region", page: 47, checked: true }, { text: "Customer concentration: top five are 61% of sales", page: 52, checked: false }],
   tone: "confident, a little cautious",
 };
+
+// Made-up company details for the watchlist columns in the browser demo.
+function demoInfo(symbol: string, i: number) {
+  const sectors = ["Technology", "Healthcare", "Utilities", "Industrials", "Financial Services", "Consumer Cyclical"];
+  const nz = symbol.endsWith(".NZ"), au = symbol.endsWith(".AX");
+  const cap = (i + 2) * (nz ? 2.1e9 : au ? 8.4e9 : 61e9);
+  const fx = nz ? 0.58 : au ? 0.65 : 1;
+  return {
+    symbol, market: nz ? "New Zealand" : au ? "Australia" : "United States", sector: sectors[i % sectors.length], industry: "Demo industry", country: nz ? "New Zealand" : au ? "Australia" : "United States",
+    market_cap: cap, market_cap_usd: cap * fx, currency: nz ? "NZD" : au ? "AUD" : "USD", pe: 12 + ((i * 7) % 30), forward_pe: 11 + ((i * 5) % 25), dividend_yield: i % 3 ? 0.005 * (i % 7) : null,
+    beta: 0.6 + (i % 5) * 0.2, revenue_growth: -0.05 + (i % 6) * 0.04, profit_margin: 0.04 + (i % 5) * 0.05, to_target: -0.1 + (i % 5) * 0.08, recommendation: ["buy", "hold", "strong_buy"][i % 3], place52: (i * 0.17) % 1,
+  };
+}

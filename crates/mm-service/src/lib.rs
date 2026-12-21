@@ -18,5 +18,6 @@ pub mod paths;
 pub mod reports;
 pub mod scan;
 pub mod sync;
+pub mod watchinfo;
 
 pub use sync::Service;

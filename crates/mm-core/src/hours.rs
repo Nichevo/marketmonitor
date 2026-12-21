@@ -48,6 +48,8 @@ pub const TOKYO: Exchange = ex!("TSE", "Tokyo", Tz::Asia__Tokyo, Kind::Shares, [
 pub const HK: Exchange = ex!("HKEX", "Hong Kong", Tz::Asia__Hong_Kong, Kind::Shares, [(hm(9, 30), hm(12, 0)), (hm(13, 0), hm(16, 0))]);
 pub const TAIWAN: Exchange = ex!("TWSE", "Taiwan", Tz::Asia__Taipei, Kind::Shares, [(hm(9, 0), hm(13, 30))]);
 pub const KOREA: Exchange = ex!("KRX", "Seoul", Tz::Asia__Seoul, Kind::Shares, [(hm(9, 0), hm(15, 30))]);
+pub const CHINA: Exchange = ex!("SSE", "Shanghai", Tz::Asia__Shanghai, Kind::Shares, [(hm(9, 30), hm(11, 30)), (hm(13, 0), hm(15, 0))]);
+pub const INDIA: Exchange = ex!("NSE", "Mumbai", Tz::Asia__Kolkata, Kind::Shares, [(hm(9, 15), hm(15, 30))]);
 pub const TORONTO: Exchange = ex!("TSX", "Toronto", Tz::America__Toronto, Kind::Shares, [(hm(9, 30), hm(16, 0))]);
 pub const FX: Exchange = ex!("FX", "Currencies", Tz::America__New_York, Kind::Fx, []);
 pub const FUTURES: Exchange = ex!("FUT", "Futures", Tz::America__New_York, Kind::Futures, []);
@@ -67,6 +69,7 @@ pub fn exchange_of(symbol: &str) -> Exchange {
         "^TWII" => return TAIWAN,
         "^KS11" => return KOREA,
         "^GSPTSE" => return TORONTO,
+        "^NSEI" | "^BSESN" => return INDIA,
         _ => {}
     }
     if s.ends_with("=X") {
@@ -87,9 +90,33 @@ pub fn exchange_of(symbol: &str) -> Exchange {
         Some("T") => TOKYO,
         Some("HK") => HK,
         Some("TW") | Some("TWO") => TAIWAN,
-        Some("KS") => KOREA,
+        Some("KS") | Some("KQ") => KOREA,
+        Some("SS") | Some("SZ") => CHINA,
+        Some("NS") | Some("BO") => INDIA,
         Some("TO") | Some("V") => TORONTO,
         _ => US,
+    }
+}
+
+/// The market a symbol belongs to, for grouping a watchlist: a country for shares, or
+/// Currencies, Futures, Crypto.
+pub fn market_name(symbol: &str) -> &'static str {
+    match exchange_of(symbol).code {
+        "NZX" => "New Zealand",
+        "ASX" => "Australia",
+        "US" => "United States",
+        "LSE" => "United Kingdom",
+        "XETRA" | "EURONEXT" => "Europe",
+        "TSE" => "Japan",
+        "HKEX" => "Hong Kong",
+        "TWSE" => "Taiwan",
+        "KRX" => "Korea",
+        "SSE" => "China",
+        "NSE" => "India",
+        "TSX" => "Canada",
+        "FX" => "Currencies",
+        "FUT" => "Futures",
+        _ => "Crypto",
     }
 }
 
@@ -149,6 +176,12 @@ mod tests {
         assert_eq!(exchange_of("GC=F").code, "FUT");
         assert_eq!(exchange_of("^NZ50").code, "NZX");
         assert_eq!(exchange_of("BTC-USD").code, "CRYPTO");
+        assert_eq!(exchange_of("000300.SS").code, "SSE");
+        assert_eq!(exchange_of("^NSEI").code, "NSE");
+        assert_eq!(market_name("FPH.NZ"), "New Zealand");
+        assert_eq!(market_name("NVDA"), "United States");
+        assert_eq!(market_name("ASML.AS"), "Europe");
+        assert_eq!(market_name("NZDUSD=X"), "Currencies");
     }
 
     #[test]

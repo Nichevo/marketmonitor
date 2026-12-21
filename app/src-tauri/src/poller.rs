@@ -22,13 +22,17 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
 }
 
-/// The Economy page's figures (Worldmodel, FRED, IMF): on their own, so a long calendar or
+/// The Economy page's figures (Worldmodel, FRED, IMF) and the watchlist's company details: on their own, so a long calendar or
 /// company-dates pass never holds them up. Each source is only fetched when it is due.
 async fn economy_loop(app: AppHandle, st: Arc<AppState>) {
     tokio::time::sleep(Duration::from_secs(5)).await;
     loop {
         if st.svc.sync_worldmodel().await + st.svc.sync_indicators().await + st.svc.sync_outlook().await > 0 {
             let _ = app.emit("economy", ());
+        }
+        // Company details for the watchlist's columns (25 a pass, weekly each).
+        if st.svc.sync_sectors().await > 0 {
+            let _ = app.emit("watch-info", ());
         }
         tokio::time::sleep(Duration::from_secs(10 * 60)).await;
     }

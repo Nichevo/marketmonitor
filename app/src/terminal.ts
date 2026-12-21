@@ -11,6 +11,9 @@ import { getFeed, renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
+import type { WatchInfo } from "./types";
+import { resetLayout, setupLayout } from "./layout";
+import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, sortValue, sorted } from "./watchcols";
 
 type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co";
 
@@ -20,6 +23,7 @@ const S = {
   list: Number(localStorage.getItem("mm.list") ?? 0),
   quotes: new Map<string, Quote>(),
   sparks: {} as Record<string, [number, number][]>,
+  winfo: new Map<string, WatchInfo>(),
   symbol: localStorage.getItem("mm.symbol") ?? "^NZ50",
   range: localStorage.getItem("mm.range") ?? "1Y",
   analysis: null as Analysis | null,
@@ -134,6 +138,7 @@ export async function startTerminal(root: HTMLElement) {
   on("settings-changed", async () => { S.settings = await api.settings(); applyTape(); renderNewsTape(); });
   // New calendar data: redraw the calendar page, or the chart's markers.
   on("economy", () => { if (S.view === "eco") show("eco"); });
+  on("watch-info", async () => { await loadWatchInfo(); renderWatchlist(); });
   on("calendar", () => {
     if (S.view === "cal") show("cal");
     else if (S.view === "work") loadEvents(S.symbol);
@@ -171,6 +176,12 @@ async function loadQuotes() {
 async function loadSparks() {
   const syms = [...new Set([...listSymbols(), ...(S.info?.markets ?? []).map((m) => m.symbol), ...(S.info?.macro_board ?? []).map((m) => m.symbol)])];
   S.sparks = await api.sparklines(syms);
+  await loadWatchInfo();
+}
+
+async function loadWatchInfo() {
+  const got = await api.watchInfo(listSymbols()).catch(() => [] as WatchInfo[]);
+  got.forEach((i) => S.winfo.set(i.symbol, i));
 }
 
 let sparkTimer = 0;
@@ -299,7 +310,7 @@ function pane(code: string, title: string, id: string, tools = "", cls = "") {
 function renderWork(el: HTMLElement) {
   el.innerHTML = `<div class="work">
     <div class="col" style="grid-area:w">
-      ${pane("W1", "WATCHLIST", "p-watch", `<button id="wl-add" title="Add tickers (F8)">+ ADD</button><button id="wl-new" title="New watchlist">NEW</button>`, "grow")}
+      ${pane("W1", "WATCHLIST", "p-watch", `<button id="wl-group" title="Group the list by market or sector">${GROUP_LABEL[getGroup()]}</button><button id="wl-cols" title="Choose extra columns for this list">COLS</button><button id="wl-add" title="Add tickers (F8)">+ ADD</button><button id="wl-new" title="New watchlist">NEW</button>`, "grow")}
       ${pane("MV", "MOVERS", "p-movers", `<button id="mv-pin" class="tool" title="Show movers on the pinned side panel">PIN</button><button id="mv-set" class="tool">LIST</button>`)}
     </div>
     <section class="pane" style="grid-area:g" id="p-studio">
@@ -334,7 +345,15 @@ function renderWork(el: HTMLElement) {
     </div>
   </div>`;
 
+  setupLayout(el.querySelector<HTMLElement>(".work")!);
   $("#wl-add").onclick = () => addDialog();
+  $("#wl-group").onclick = () => {
+    const g = GROUP_NEXT[getGroup()];
+    setGroup(g);
+    $("#wl-group").textContent = GROUP_LABEL[g];
+    renderWatchlist();
+  };
+  $("#wl-cols").onclick = (ev) => colsMenu(ev as MouseEvent);
   $("#wl-new").onclick = async () => {
     const name = prompt("Name for the new watchlist");
     if (name?.trim()) { S.list = await api.createWatchlist(name.trim()); await loadLists(); renderWatchlist(); }
@@ -479,11 +498,40 @@ function renderWatchlist() {
   if (!w || !w.items.length) {
     rows = `<div class="empty">This list is empty. Press <code>F8</code> or type <code>ADD NVDA, FPH.NZ, 2330.TW</code> in the command line. Paste a whole list at once (one per line or comma separated). Use Yahoo symbols: NZ shares end in <code>.NZ</code>, Australian in <code>.AX</code>. Unlisted companies can be added as <code>Name (private)</code>.</div>`;
   } else {
-    rows = `<table class="t"><thead><tr><th>SYM</th><th>NAME</th><th>TODAY</th><th class="num">LAST</th><th class="num">CHG</th></tr></thead><tbody>${w.items
-      .map((i) => (i.symbol ? quoteRow(i.symbol, S.quotes.get(i.symbol)?.name ?? "", { spark: true, itemId: i.id }) : `<tr data-i="${i.id}" data-l="${esc(i.label)}" title="Right-click for options"><td class="sym muted" colspan="5">${esc(i.label)} <span class="chip flat">unlisted</span></td></tr>`))
-      .join("")}</tbody></table>`;
+    const cols = listCols(w.id).map((k) => COLS.find((c) => c.key === k)!).filter(Boolean);
+    const sort = getSort();
+    const group = getGroup();
+    const base = (i: (typeof w.items)[number]) => ({ sym: i.symbol || i.label, name: S.quotes.get(i.symbol)?.name ?? "", q: S.quotes.get(i.symbol), chg: change(S.quotes.get(i.symbol)) });
+    let items = [...w.items];
+    if (sort) items = sorted(items, (i) => (i.symbol ? sortValue(sort.key, base(i), S.winfo.get(i.symbol)) : null), sort.dir);
+    const arrow = (k: string) => (sort?.key === k ? (sort.dir === 1 ? " ▲" : " ▼") : "");
+    const th = (k: string, text: string, cls = "", help = "") => `<th class="srt ${cls}" data-k="${k}"${help ? ` title="${esc(help)}"` : ""}>${text}${arrow(k)}</th>`;
+    const ncol = 5 + cols.length;
+    const row = (i: (typeof w.items)[number]) => {
+      if (!i.symbol) return `<tr data-i="${i.id}" data-l="${esc(i.label)}" title="Right-click for options"><td class="sym muted" colspan="${ncol}">${esc(i.label)} <span class="chip flat">unlisted</span></td></tr>`;
+      const inf = S.winfo.get(i.symbol);
+      const extra = cols.map((c) => { const t = inf && c.tone ? c.tone(inf) : null; return `<td class="${c.key === "sector" || c.key === "industry" || c.key === "country" || c.key === "market" ? "txt" : "num"} ${t == null ? "" : tone(t)}">${inf ? c.show(inf) : "—"}</td>`; }).join("");
+      return quoteRow(i.symbol, base(i).name, { spark: true, itemId: i.id }).replace(/<\/tr>\s*$/, `${extra}</tr>`);
+    };
+    let body = "";
+    if (group === "none") body = items.map(row).join("");
+    else {
+      const groups = new Map<string, typeof items>();
+      for (const i of items) {
+        const g = groupOf(group, S.winfo.get(i.symbol), !i.symbol);
+        groups.set(g, [...(groups.get(g) ?? []), i]);
+      }
+      const names = [...groups.keys()].sort((a, b) => (a === "Unlisted" || a === "Not downloaded yet" ? 1 : b === "Unlisted" || b === "Not downloaded yet" ? -1 : a.localeCompare(b)));
+      body = names.map((g) => `<tr class="grp"><td colspan="${ncol}">${esc(g)} <span class="muted">${groups.get(g)!.length}</span></td></tr>${groups.get(g)!.map(row).join("")}`).join("");
+    }
+    rows = `<table class="t wl"><thead><tr>${th("sym", "SYM", "", "Click a heading to sort; again to reverse; a third time for list order")}${th("name", "NAME")}<th>TODAY</th>${th("last", "LAST", "num")}${th("chg", "CHG", "num")}${cols.map((c) => th(c.key, c.head, "num", c.help)).join("")}</tr></thead><tbody>${body}</tbody></table>`;
   }
-  p.innerHTML = tabs + `<div>${rows}</div>`;
+  p.innerHTML = tabs + `<div class="wl-scroll">${rows}</div>`;
+  p.querySelectorAll<HTMLElement>("th.srt").forEach((h) => (h.onclick = () => {
+    const k = h.dataset.k!;
+    nextSort(getSort(), k, ["sym", "name", "sector", "industry", "country", "market", "rec"].includes(k));
+    renderWatchlist();
+  }));
   p.querySelectorAll<HTMLButtonElement>(".tabs button").forEach((b) => {
     b.onclick = async () => {
       S.list = Number(b.dataset.l);
@@ -505,6 +553,36 @@ function renderWatchlist() {
   bindRows(p);
 }
 
+/** The COLS menu: tick columns for the current list, or pick a ready-made set. */
+function colsMenu(ev: MouseEvent) {
+  ev.stopPropagation();
+  const w = current();
+  if (!w) return;
+  document.querySelector(".cols-menu")?.remove();
+  const on = new Set(listCols(w.id));
+  const m = document.createElement("div");
+  m.className = "ctx cols-menu";
+  m.innerHTML = `<div class="muted">Sets: ${PRESETS.map(([n]) => `<button data-p="${esc(n)}">${esc(n)}</button>`).join("")}</div>
+    ${COLS.map((c) => `<label title="${esc(c.help)}"><input type="checkbox" data-c="${c.key}"${on.has(c.key) ? " checked" : ""}> ${esc(c.head)}</label>`).join("")}
+    <div class="muted">Company details download in the background, about 40 every 10 minutes, and refresh weekly.</div>`;
+  const r = (ev.target as HTMLElement).getBoundingClientRect();
+  m.style.left = `${r.left}px`;
+  m.style.top = `${r.bottom + 2}px`;
+  document.body.appendChild(m);
+  const save = (cols: string[]) => { setListCols(w.id, cols); renderWatchlist(); };
+  m.querySelectorAll<HTMLInputElement>("input[data-c]").forEach((i) => (i.onchange = () => {
+    const keys = COLS.map((c) => c.key).filter((k) => m.querySelector<HTMLInputElement>(`input[data-c="${k}"]`)!.checked);
+    save(keys);
+  }));
+  m.querySelectorAll<HTMLButtonElement>("button[data-p]").forEach((b) => (b.onclick = () => {
+    const cols = PRESETS.find((p) => p[0] === b.dataset.p)![1];
+    m.querySelectorAll<HTMLInputElement>("input[data-c]").forEach((i) => (i.checked = cols.includes(i.dataset.c!)));
+    save(cols);
+  }));
+  m.onclick = (e) => e.stopPropagation();
+  setTimeout(() => document.addEventListener("click", () => m.remove(), { once: true }), 0);
+}
+
 function fixedTable(list: Fixed[]) {
   let g = "";
   const rows = list.map((f) => {
@@ -515,11 +593,23 @@ function fixedTable(list: Fixed[]) {
   return `<table class="t"><tbody>${rows.join("")}</tbody></table>`;
 }
 
+/** Narrow panes: the market's name (S&P 500, NZD/USD) in place of its Yahoo code, which shows on hover. */
+function labelRows(p: HTMLElement) {
+  p.querySelectorAll<HTMLTableRowElement>("tr[data-s]").forEach((r) => {
+    const name = r.querySelector(".name"), sym = r.querySelector<HTMLElement>(".sym");
+    if (name && sym && name.textContent) {
+      sym.textContent = name.textContent;
+      sym.title = r.dataset.s ?? "";
+    }
+    name?.remove();
+  });
+}
+
 function renderMarkets() {
   const p = document.querySelector<HTMLElement>("#p-markets .body");
   if (!p || !S.info) return;
   p.innerHTML = fixedTable(S.info.markets);
-  p.querySelectorAll(".name").forEach((n) => n.remove());
+  labelRows(p);
   bindRows(p);
 }
 
@@ -527,7 +617,7 @@ function renderMacro() {
   const p = document.querySelector<HTMLElement>("#p-macro .body");
   if (!p || !S.info) return;
   p.innerHTML = fixedTable(S.info.macro_board);
-  p.querySelectorAll(".name").forEach((n) => n.remove());
+  labelRows(p);
   bindRows(p);
 }
 
@@ -788,6 +878,7 @@ function renderSettings(el: HTMLElement) {
       <label><button class="tool" id="pause1">Pause alerts 1 hour</button><button class="tool" id="pause0">Resume alerts</button></label>
     </div>
     <div class="box"><h4>Window</h4>
+      <label>Workspace blocks: drag the edges between them to resize; ▁ shrinks one to its title; double-click a title to fill the workspace (Esc to put it back). <button class="tool" id="reset-layout">Reset layout</button></label>
       <label>Ticker tape size <select data-k="tape_size">${["small", "medium", "large", "huge"].map((v) => `<option ${(s.tape_size || "medium") === v ? "selected" : ""}>${v}</option>`).join("")}</select>
         <input type="checkbox" data-k="news_tape" ${s.news_tape !== "0" ? "checked" : ""}> news ticker under it
         speed <select data-k="tape_speed">${["very slow", "slow", "medium", "fast"].map((v) => `<option ${(s.tape_speed || "slow") === v ? "selected" : ""}>${v}</option>`).join("")}</select> <span class="muted">hover the tape to pause it</span></label>
@@ -820,6 +911,7 @@ function renderSettings(el: HTMLElement) {
     setStatus(`Saved ${i.dataset.k}`);
   }));
   $("#pause1").onclick = () => { api.pauseAlerts(60); setStatus("Alerts paused for an hour"); };
+  $("#reset-layout").onclick = () => { resetLayout(); setStatus("Workspace layout reset"); };
   $("#pause0").onclick = () => { api.pauseAlerts(0); setStatus("Alerts on"); };
   $("#openpin").onclick = () => api.openPinned();
   $("#closepin").onclick = () => api.closePinned();

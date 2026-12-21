@@ -21,6 +21,8 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     tauri::async_runtime::spawn(async move { economy_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { congress_loop(a, s).await });
+    let s = st.clone();
+    tauri::async_runtime::spawn(async move { markets_loop(s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { after_loop(a, s).await });
     tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
@@ -39,6 +41,16 @@ async fn economy_loop(app: AppHandle, st: Arc<AppState>) {
             let _ = app.emit("watch-info", ());
         }
         tokio::time::sleep(Duration::from_secs(10 * 60)).await;
+    }
+}
+
+/// The main markets' members and period prices, and private companies: twice a day each, so the
+/// Markets and Sectors pages open at once.
+async fn markets_loop(st: Arc<AppState>) {
+    tokio::time::sleep(Duration::from_secs(45)).await;
+    loop {
+        st.svc.sync_markets().await;
+        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
     }
 }
 

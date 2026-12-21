@@ -299,3 +299,31 @@ export interface AfterView {
   status: { built_at: number; cases: number; missing: number; waiting: number; sec_error: string | null };
 }
 export interface AfterQuery { watched?: boolean; days?: number; family?: string }
+
+// ── Markets taken apart (crates/mm-service/src/markets.rs) ──────────────────
+// Changes, weights and contributions are fractions (0.05 = 5%).
+
+export interface MarketName { symbol: string; label: string }
+export interface SectorSum {
+  sector: string; count: number; weight: number; change: number | null; contribution: number | null;
+  up: number; down: number; value: number; value_change: number;
+  /** Largest gain and fall: positions in the companies list. */
+  best: number | null; worst: number | null;
+}
+export interface MemberRow {
+  symbol: string; name: string; sector: string; industry: string | null; currency: string | null;
+  price: number | null; change: number | null; weight: number; weight_known: boolean; contribution: number | null;
+  value: number | null; elsewhere: boolean; pe: number | null; forward_pe: number | null; dividend_yield: number | null;
+  place52: number | null; vs200: number | null; rating: string | null;
+}
+export interface MarketView {
+  symbol: string; label: string; period: string; currency: string | null; index_change: number | null; index_price: number | null;
+  total: SectorSum; average: number | null; top10: number; sectors: SectorSum[]; members: MemberRow[];
+  notes: string[]; quotes_at: number; error: string | null;
+}
+export interface PrivateRow {
+  symbol: string; name: string; business: string; sector: string; price: number | null; change: number | null;
+  valuation: number | null; raised_total: number | null; round_date: number | null; round_amount: number | null; round_class: string | null;
+}
+export interface PrivateView { companies: PrivateRow[]; sectors: SectorSum[]; total: SectorSum; fetched_at: number; error: string | null }
+export interface GridRow { symbol: string; label: string; change: number | null; sectors: [string, number | null][]; quotes_at: number }

@@ -167,7 +167,7 @@ fn fmt_num_long(x: f64) -> String {
 
 /// A Yahoo session with its cookie and crumb.
 pub struct Session {
-    client: reqwest::Client,
+    pub(crate) client: reqwest::Client,
     crumb: String,
 }
 
@@ -187,7 +187,7 @@ impl Session {
         Ok(Self { client, crumb })
     }
 
-    fn enc(&self) -> String {
+    pub(crate) fn enc(&self) -> String {
         self.crumb.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
     }
 

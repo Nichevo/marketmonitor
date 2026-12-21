@@ -20,6 +20,13 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Chart events and news**: EVENTS marks results, dividends, splits and annual/quarterly
   reports, plus the big releases and rate decisions for the share's own market; NEWS marks
   stories from Newsdesk. Point at a bar to read them; a strip lists what is coming up.
+- **Markets** (`MKT`, or `MKT S&P 500`): the companies in an index. Each one's weight, its move over
+  a day to five years, and the percentage points it added to or took off the index, with value, P/E,
+  yield, 52-week place and analysts' view. Sort, search, or narrow to a sector. Sixteen markets,
+  from the NZX 50 and S&P 500 to the Nikkei and Nifty.
+- **Sectors** (`SECT`): what each sector gained or lost over the period, its best and worst company,
+  the companies in it, private companies in the same line of business, and sectors compared
+  across markets.
 - **Tray and pinned panel**: closing the window keeps it in the tray. Pin charts (F6) to a narrow
   always-on-top panel (F7) docked to the right edge of the screen.
 - **Alerts**: a notification when a watchlist share moves 3% in a day (and 6%, 9%…).
@@ -56,6 +63,12 @@ starts afresh and keeps watchlists, pins and settings.
   holidays), central bank meeting dates built in (RBNZ, RBA, Fed, ECB, BoE, BoJ, through 2027).
 - Company dates: Yahoo (results with expected and reported earnings per share, ex-dividend
   dates, splits, US 10-K/10-Q filings), refreshed daily for watchlist shares.
+- Index members: Yahoo for most; a public list on GitHub for the S&P 500; lists built into the app for
+  the NZX 50 (replaceable in Settings) and Euro Stoxx 50. Yahoo has none for the Nikkei, KOSPI, Taiwan
+  and CSI 300, so those pages use the largest companies on the exchange. The biggest weights
+  come from a fund that tracks the index; the rest are estimated from company size.
+- Private companies: about a hundred that Yahoo estimates a share price for (private share sales and
+  funding rounds). Treat them as rough.
 - News: Newsdesk's local API (`/api/entity/company:SYMBOL/stories`), default
   `http://127.0.0.1:8020` (Settings).
 

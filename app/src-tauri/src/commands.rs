@@ -164,6 +164,31 @@ pub async fn after(st: St<'_>, query: mm_service::after::AfterQuery) -> Res<mm_s
     Ok(st.svc.after_view(&query))
 }
 
+/// The markets that can be taken apart (pages MKT and SECT).
+#[tauri::command]
+pub async fn market_names() -> Res<Vec<mm_service::markets::MarketName>> {
+    Ok(mm_service::markets::market_names())
+}
+
+/// An index's members, weights, moves and contributions over a period, and its sectors.
+#[tauri::command]
+pub async fn market_view(st: St<'_>, symbol: String, period: String) -> Res<mm_service::markets::MarketView> {
+    st.svc.market_view(&symbol, &period).await.map_err(e)
+}
+
+/// Private companies with estimated share prices, by sector.
+#[tauri::command]
+pub async fn private_market(st: St<'_>, period: String) -> Res<mm_service::markets::PrivateView> {
+    Ok(st.svc.private_market(&period).await)
+}
+
+/// Sector moves in every market downloaded so far.
+#[tauri::command]
+pub async fn sector_grid(st: St<'_>, period: String) -> Res<Vec<mm_service::markets::GridRow>> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.sector_grid(&period)).await.map_err(e)
+}
+
 /// Calm / normal / stressed readings for the regime markets (workspace box).
 #[tauri::command]
 pub async fn regimes(st: St<'_>) -> Res<Vec<mm_service::models::RegimeRead>> {

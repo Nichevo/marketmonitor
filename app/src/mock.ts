@@ -288,6 +288,10 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "congress": return demoCongress(a.query ?? {});
     case "after": return demoAfter(a.query ?? {});
     case "regimes": return demoRegimes();
+    case "market_names": return MK_NAMES;
+    case "market_view": return demoMarket(a.symbol, a.period);
+    case "private_market": return demoPrivate(a.period);
+    case "sector_grid": return MK_NAMES.map((m) => { const v = demoMarket(m.symbol, a.period); return { symbol: m.symbol, label: m.label, change: v.index_change, sectors: v.sectors.map((s) => [s.sector, s.change]), quotes_at: v.quotes_at }; });
     case "correlations": return demoCorr(a.query);
     case "mix": return demoMix(a.query);
     case "vs_market": return demoVs(a.query);
@@ -755,4 +759,66 @@ function demoAfter(q: import("./types").AfterQuery) {
     breakdown, cases,
     status: { built_at: Math.floor(Date.now() / 1000) - 600, cases: 14000, missing: 37, waiting: 0, sec_error: null },
   };
+}
+
+// ── Demo markets and sectors: made-up companies ──────────────────────────────
+
+const MK_NAMES = [["^NZ50", "NZX 50"], ["^GSPC", "S&P 500"], ["^AXJO", "ASX 200"], ["^FTSE", "FTSE 100"], ["^GDAXI", "DAX"], ["^HSI", "Hang Seng"]].map(([symbol, label]) => ({ symbol, label }));
+const MK_SECTORS = ["Technology", "Financial Services", "Healthcare", "Industrials", "Consumer Cyclical", "Consumer Defensive", "Communication Services", "Energy", "Utilities", "Real Estate", "Basic Materials"];
+const MK_DAYS: Record<string, number> = { "1D": 1, "1W": 5, "1M": 21, "3M": 63, "6M": 126, YTD: 240, "1Y": 252, "3Y": 756, "5Y": 1260 };
+
+/** The same sums as mm-core's `breakdown`, for made-up members. */
+function demoSums(rows: { sector: string; weight: number; change: number | null; value: number | null; contribution: number | null }[]) {
+  const base = rows.reduce((a, m) => a + (m.change == null ? 0 : m.weight / (1 + m.change)), 0);
+  rows.forEach((m) => (m.contribution = m.change == null ? null : (m.weight / (1 + m.change) / base) * m.change));
+  const sum = (sector: string): import("./types").SectorSum => {
+    const at = rows.map((m, i) => ({ m, i })).filter((x) => !sector || x.m.sector === sector);
+    const moved = at.filter((x) => x.m.change != null).sort((a, b) => b.m.change! - a.m.change!);
+    const start = moved.reduce((a, x) => a + x.m.weight / (1 + x.m.change!), 0);
+    const gain = moved.reduce((a, x) => a + x.m.contribution!, 0);
+    return {
+      sector, count: at.length, weight: at.reduce((a, x) => a + x.m.weight, 0), change: start ? (gain * base) / start : null, contribution: start ? gain : null,
+      up: moved.filter((x) => x.m.change! > 0).length, down: moved.filter((x) => x.m.change! < 0).length,
+      value: at.reduce((a, x) => a + (x.m.value ?? 0), 0), value_change: moved.reduce((a, x) => a + (x.m.value ?? 0) * (1 - 1 / (1 + x.m.change!)), 0),
+      best: moved[0]?.i ?? null, worst: moved[moved.length - 1]?.i ?? null,
+    };
+  };
+  const sectors = [...new Set(rows.map((m) => m.sector))].map(sum).sort((a, b) => b.weight - a.weight);
+  return { sectors, total: sum("") };
+}
+
+function demoMarket(symbol: string, period: string): import("./types").MarketView {
+  const n = symbol === "^NZ50" ? 50 : 90;
+  const k = MK_NAMES.findIndex((m) => m.symbol === symbol);
+  const label = MK_NAMES[k]?.label ?? symbol;
+  const r = rng(hash(symbol)), move = rng(hash(symbol + period));
+  const swing = 0.013 * Math.sqrt(MK_DAYS[period] ?? 1);
+  const members: import("./types").MemberRow[] = Array.from({ length: n }, (_, i) => {
+    const value = (6e10 * (0.6 + r() * 0.8)) / Math.pow(i + 1, 0.9);
+    return {
+      symbol: `DEMO${k + 1}${String(i + 1).padStart(2, "0")}`, name: `Demo Company ${String.fromCharCode(65 + (i % 26))}${i + 1}`, sector: MK_SECTORS[Math.floor(r() * MK_SECTORS.length)], industry: "Demo industry", currency: "NZD",
+      price: 2 + r() * 90, change: i === 40 ? null : Math.max(-0.9, (move() + move() + move() - 1.45) * swing), weight: value, weight_known: i < 10, contribution: null, value, elsewhere: i === 12,
+      pe: r() < 0.1 ? null : 8 + r() * 40, forward_pe: 8 + r() * 30, dividend_yield: r() < 0.2 ? null : r() * 0.06, place52: r(), vs200: (r() - 0.45) * 0.4, rating: ["Buy", "Hold", "Strong Buy", "Sell"][Math.floor(r() * 4)],
+    };
+  });
+  const all = members.reduce((a, m) => a + m.weight, 0);
+  members.forEach((m) => (m.weight /= all));
+  const { sectors, total } = demoSums(members);
+  const known = members.filter((m) => m.change != null);
+  return {
+    symbol, label, period, currency: "NZD", index_change: total.change == null ? null : total.change + 0.0004, index_price: START[symbol] ?? 5000, total, average: known.reduce((a, m) => a + m.change!, 0) / known.length,
+    top10: members.slice(0, 10).reduce((a, m) => a + m.weight, 0), sectors, members, notes: ["Made-up companies for the browser demo."], quotes_at: NOW, error: null,
+  };
+}
+
+function demoPrivate(period: string): import("./types").PrivateView {
+  const r = rng(77), move = rng(hash("private" + period));
+  const kinds: [string, string][] = [["Software", "Technology"], ["Data and Analytics", "Technology"], ["Financial Services", "Financial Services"], ["Health Care", "Healthcare"], ["Space", "Industrials"], ["Energy", "Energy"], ["Food and Beverage", "Consumer Defensive"]];
+  const rows = Array.from({ length: 40 }, (_, i) => {
+    const [business, sector] = kinds[Math.floor(r() * kinds.length)];
+    const value = 9e10 / Math.pow(i + 1, 1.2);
+    return { symbol: `DEMO${i + 1}.PVT`, name: `Demo Labs ${i + 1}`, business, sector, price: 3 + r() * 200, change: (move() - 0.35) * 0.05 * Math.sqrt(MK_DAYS[period] ?? 1), valuation: value, value, weight: value, contribution: null, raised_total: value / 8, round_date: NOW - Math.floor(r() * 700) * 86400, round_amount: value / 30, round_class: `Series ${"ABCDEF"[Math.floor(r() * 6)]}` };
+  });
+  const { sectors, total } = demoSums(rows);
+  return { companies: rows, sectors, total, fetched_at: NOW, error: null };
 }

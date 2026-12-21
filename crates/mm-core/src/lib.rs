@@ -11,6 +11,7 @@ pub mod fundamentals;
 pub mod hours;
 pub mod indicators;
 pub mod longview;
+pub mod market;
 pub mod models;
 pub mod report;
 pub mod symbols;

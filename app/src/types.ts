@@ -197,3 +197,12 @@ export interface CompanyPage {
   upcoming: CalEvent[]; results: CalEvent[]; filings: CalEvent[]; dividends: CalEvent[];
   fetched_at: number | null; note: string | null;
 }
+
+export interface ReportRow { id: number; symbol: string; title: string; file: string; added_at: number; pages: number; summary: string | null; model: string | null; read_at: number | null }
+export interface ReportPoint { text: string; page: number | null; checked: boolean | null }
+export interface ReportFigure { measure: string; this: string; last: string; change: string; page: number | null; checked: boolean | null }
+export interface ReportSummary { period: string; headline: string; figures: ReportFigure[]; outlook: ReportPoint[]; dividends: ReportPoint[]; debt: ReportPoint[]; risks: ReportPoint[]; changes: ReportPoint[]; tone: string }
+export interface ReportDetail { row: ReportRow; summary: ReportSummary | null }
+export interface ReportProgress { id: number; step: number; of: number; note: string; done: boolean; error: string | null }
+export interface ReportAnswer { answer: string; pages: number[]; looked_at: number[] }
+export interface ReportModels { models: string[]; pick: string | null; note: string | null }

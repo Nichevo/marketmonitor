@@ -5,6 +5,8 @@ use mm_core::calendar::Event;
 use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
 use mm_service::company::CompanyPage;
+use mm_service::reports::{Answer, Progress, ReportDetail};
+use mm_store::ReportRow;
 use mm_service::economy::{EconHistory, EconomyPage};
 use mm_sources::newsdesk::Story;
 use mm_service::defaults::{Fixed, MACRO, MARKETS};
@@ -137,6 +139,79 @@ pub async fn search(st: St<'_>, query: String) -> Res<Vec<Found>> {
 #[tauri::command]
 pub async fn company(st: St<'_>, symbol: String, refresh: bool) -> Res<CompanyPage> {
     Ok(st.svc.company(&symbol, refresh).await)
+}
+
+// ── Reports (read by the local model) ───────────────────────────────────────
+
+#[tauri::command]
+pub async fn reports(st: St<'_>, symbol: String) -> Res<Vec<ReportRow>> {
+    Ok(st.svc.reports(&symbol))
+}
+
+/// Saves a report PDF picked on this PC for a company.
+#[tauri::command]
+pub async fn add_report(st: St<'_>, symbol: String, path: String) -> Res<ReportRow> {
+    st.svc.add_report(&symbol, &path).await.map_err(e)
+}
+
+#[tauri::command]
+pub async fn report(st: St<'_>, id: i64) -> Res<ReportDetail> {
+    st.svc.report_detail(id).map_err(e)
+}
+
+#[tauri::command]
+pub async fn report_page(st: St<'_>, id: i64, page: usize) -> Res<String> {
+    st.svc.report_page(id, page).map_err(e)
+}
+
+/// Starts reading a report with the local model; progress arrives as "report" events.
+#[tauri::command]
+pub async fn read_report(app: AppHandle, st: St<'_>, id: i64) -> Res<()> {
+    let st = st.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let a = app.clone();
+        let r = st.svc.read_report(id, move |p| {
+            let _ = a.emit("report", p);
+        }).await;
+        if let Err(err) = r {
+            let _ = app.emit("report", Progress { id, step: 0, of: 0, note: String::new(), done: true, error: Some(err.to_string()) });
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn ask_report(st: St<'_>, id: i64, question: String) -> Res<Answer> {
+    st.svc.ask_report(id, &question).await.map_err(e)
+}
+
+#[tauri::command]
+pub async fn delete_report(st: St<'_>, id: i64) -> Res<()> {
+    st.svc.delete_report(id).map_err(e)
+}
+
+/// Opens the saved PDF in the PC's PDF viewer.
+#[tauri::command]
+pub async fn open_report_file(st: St<'_>, id: i64) -> Res<()> {
+    let r = st.svc.report_detail(id).map_err(e)?;
+    let f = std::path::PathBuf::from(&r.row.file);
+    if !f.starts_with(st.svc.home.join("data").join("reports")) || !f.exists() {
+        return Err("the report file is missing".into());
+    }
+    open_in_browser(&r.row.file).map_err(e)
+}
+
+#[derive(Serialize)]
+pub struct ReportModels {
+    models: Vec<String>,
+    pick: Option<String>,
+    note: Option<String>,
+}
+
+#[tauri::command]
+pub async fn report_models(st: St<'_>) -> Res<ReportModels> {
+    let (models, pick, note) = st.svc.report_models().await;
+    Ok(ReportModels { models, pick, note })
 }
 
 /// The Economy page (F12) for one country: NZ, US or AU.
@@ -311,6 +386,9 @@ const SETTINGS: &[(&str, &str)] = &[
     ("calendar_countries", "NZ,AU,US,EU,GB,JP,CN"),
     ("calendar_min_impact", "2"),
     ("econ_series", ""),
+    ("ollama_url", "http://127.0.0.1:11434"),
+    ("report_model", ""),
+    ("report_pause_newsdesk", "1"),
 ];
 
 #[tauri::command]

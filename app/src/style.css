@@ -343,3 +343,27 @@ table.t td.num { text-align: right; }
 .co-fig td.sub { padding-left: 14px; }
 .co-cagr, .co-src { margin-top: 4px; font-size: 11px; }
 .co-ev { padding: 2px 0; border-bottom: 1px solid var(--line2); }
+
+/* ── Reports ─────────────────────────────────────────── */
+.co-box h4 .rp-add, .rp-view h4 button { margin-left: 0; }
+.rp-row { display: grid; grid-template-columns: 1fr auto; gap: 1px 6px; padding: 3px 0; border-bottom: 1px solid var(--line2); }
+.rp-t { grid-column: 1 / 3; }
+.rp-t.link { cursor: pointer; color: var(--accent); }
+.rp-s { min-width: 0; font-size: 11px; }
+.rp-b { display: flex; gap: 3px; }
+.rp-prog { height: 4px; background: var(--line2); margin: 3px 0 1px; }
+.rp-prog i { display: block; height: 100%; background: var(--navy); transition: width 0.4s; }
+.rp-head { margin: 2px 0 4px; display: flex; gap: 8px; align-items: center; }
+.rp-headline { line-height: 1.45; margin-bottom: 6px; }
+.rp-fig { margin-bottom: 6px; }
+.rp-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.rp-view h5, .rp-page h5 { margin: 8px 0 3px; font-size: 11px; color: var(--muted); }
+.rp-view ul { margin: 0; padding-left: 16px; line-height: 1.45; }
+.rp-pg { color: var(--accent); cursor: pointer; white-space: nowrap; }
+.rp-ok { color: var(--up); margin-left: 2px; }
+.rp-warn { color: var(--amber); margin-left: 2px; font-weight: 700; }
+.rp-note { margin-top: 8px; font-size: 11px; }
+.rp-ask { display: flex; gap: 4px; margin-top: 8px; }
+.rp-ask input { flex: 1; border: 1px solid var(--line); padding: 3px 6px; }
+.rp-answer { margin-top: 6px; line-height: 1.45; }
+.rp-page pre { white-space: pre-wrap; max-height: 360px; overflow: auto; background: #fafbf9; border: 1px solid var(--line2); padding: 6px; font: inherit; font-size: 11px; }

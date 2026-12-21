@@ -15,6 +15,7 @@ pub mod company;
 pub mod defaults;
 pub mod economy;
 pub mod paths;
+pub mod reports;
 pub mod scan;
 pub mod sync;
 

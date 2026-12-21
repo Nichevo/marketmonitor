@@ -30,6 +30,28 @@ pub struct Watchlist {
     pub items: Vec<Item>,
 }
 
+/// A saved report (its text stays in the store; see [`Store::report_pages`]).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ReportRow {
+    pub id: i64,
+    pub symbol: String,
+    pub title: String,
+    /// The copy of the PDF in the data folder.
+    pub file: String,
+    pub added_at: i64,
+    pub pages: i64,
+    /// What the local model made of it (JSON), once read.
+    pub summary: Option<String>,
+    pub model: Option<String>,
+    pub read_at: Option<i64>,
+}
+
+impl ReportRow {
+    fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
+        Ok(Self { id: r.get(0)?, symbol: r.get(1)?, title: r.get(2)?, file: r.get(3)?, added_at: r.get(4)?, pages: r.get(5)?, summary: r.get(6)?, model: r.get(7)?, read_at: r.get(8)? })
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Quote {
     pub symbol: String,
@@ -96,6 +118,8 @@ impl Store {
              CREATE INDEX IF NOT EXISTS events_date ON events(date);
              CREATE INDEX IF NOT EXISTS events_symbol ON events(symbol, date);
              CREATE TABLE IF NOT EXISTS fetches(key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS reports(id INTEGER PRIMARY KEY, symbol TEXT NOT NULL, title TEXT NOT NULL, file TEXT NOT NULL,
+                added_at INTEGER NOT NULL, pages TEXT NOT NULL, summary TEXT, model TEXT, read_at INTEGER);
              CREATE TABLE IF NOT EXISTS blobs(key TEXT PRIMARY KEY, at INTEGER NOT NULL, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS econ(series TEXT NOT NULL, date TEXT NOT NULL, value REAL NOT NULL,
                 PRIMARY KEY(series, date)) WITHOUT ROWID;",
@@ -375,6 +399,43 @@ impl Store {
         Ok(())
     }
 
+    // ── Reports ─────────────────────────────────────────────────────────────
+
+    /// Saves a report's text (pages as a JSON list). Returns its id.
+    pub fn add_report(&mut self, symbol: &str, title: &str, file: &str, added_at: i64, pages_json: &str) -> Result<i64> {
+        self.con.execute("INSERT INTO reports(symbol, title, file, added_at, pages) VALUES(?1, ?2, ?3, ?4, ?5)", params![symbol, title, file, added_at, pages_json])?;
+        Ok(self.con.last_insert_rowid())
+    }
+
+    /// A company's reports, newest first, without their text.
+    pub fn reports(&self, symbol: &str) -> Result<Vec<ReportRow>> {
+        let mut st = self.con.prepare("SELECT id, symbol, title, file, added_at, json_array_length(pages), summary, model, read_at FROM reports WHERE symbol = ?1 ORDER BY added_at DESC")?;
+        let rows = st.query_map([symbol], ReportRow::from_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    pub fn report(&self, id: i64) -> Result<Option<ReportRow>> {
+        Ok(self
+            .con
+            .query_row("SELECT id, symbol, title, file, added_at, json_array_length(pages), summary, model, read_at FROM reports WHERE id = ?1", [id], ReportRow::from_row)
+            .optional()?)
+    }
+
+    /// A report's pages (JSON list of strings).
+    pub fn report_pages(&self, id: i64) -> Result<Option<String>> {
+        Ok(self.con.query_row("SELECT pages FROM reports WHERE id = ?1", [id], |r| r.get(0)).optional()?)
+    }
+
+    pub fn set_report_summary(&mut self, id: i64, summary: &str, model: &str, at: i64) -> Result<()> {
+        self.con.execute("UPDATE reports SET summary = ?2, model = ?3, read_at = ?4 WHERE id = ?1", params![id, summary, model, at])?;
+        Ok(())
+    }
+
+    pub fn delete_report(&mut self, id: i64) -> Result<()> {
+        self.con.execute("DELETE FROM reports WHERE id = ?1", [id])?;
+        Ok(())
+    }
+
     // ── Saved answers (company details) ────────────────────────────────────
 
     /// Saves a downloaded answer under a key, with when it was fetched.
@@ -440,6 +501,21 @@ mod tests {
 
     fn bar(t: i64, c: f64) -> Bar {
         Bar::new(t, c, c, c, c, 10.0)
+    }
+
+    #[test]
+    fn reports() {
+        let mut s = Store::open_in_memory().unwrap();
+        let id = s.add_report("ZZZQ", "Annual report 2031", "r/1.pdf", 10, r#"["page one","page two"]"#).unwrap();
+        let r = s.reports("ZZZQ").unwrap();
+        assert_eq!(r.len(), 1);
+        assert_eq!(r[0].pages, 2);
+        assert!(r[0].summary.is_none());
+        s.set_report_summary(id, "{}", "m", 20).unwrap();
+        assert_eq!(s.report(id).unwrap().unwrap().read_at, Some(20));
+        assert_eq!(s.report_pages(id).unwrap().unwrap(), r#"["page one","page two"]"#);
+        s.delete_report(id).unwrap();
+        assert!(s.reports("ZZZQ").unwrap().is_empty());
     }
 
     #[test]

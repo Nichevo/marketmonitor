@@ -34,6 +34,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| windows::show_main(app)))
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
         .manage(state.clone())
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
@@ -48,6 +49,15 @@ pub fn run() {
             commands::calendar_month,
             commands::economy,
             commands::company,
+            commands::reports,
+            commands::add_report,
+            commands::report,
+            commands::report_page,
+            commands::read_report,
+            commands::ask_report,
+            commands::delete_report,
+            commands::open_report_file,
+            commands::report_models,
             commands::econ_history,
             commands::chart_events,
             commands::news,

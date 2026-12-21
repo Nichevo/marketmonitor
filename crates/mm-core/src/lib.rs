@@ -8,6 +8,7 @@ pub mod fundamentals;
 pub mod hours;
 pub mod indicators;
 pub mod longview;
+pub mod report;
 pub mod symbols;
 pub mod trend;
 

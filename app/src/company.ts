@@ -6,6 +6,7 @@ import { api } from "./api";
 import { big, esc, pct, price } from "./fmt";
 import { dayLabel } from "./calendar";
 import type { CalEvent, CompanyPage, CompanyProfile, FigRow, Story } from "./types";
+import { renderReport, reportsBox } from "./reports";
 
 type Ctx = { openSymbol: (s: string) => void; setStatus: (m: string) => void };
 
@@ -124,7 +125,8 @@ function dates(page: CompanyPage): string {
   return `<div class="co-box"><h4>COMING UP</h4>${page.upcoming.length ? page.upcoming.map((e) => evRow(e, e.confirmed ? "" : ` <span class="chip">expected</span>`)).join("") : `<div class="muted">No dates announced yet.</div>`}</div>
     <div class="co-box"><h4>RESULTS <span class="muted">earnings per share, forecast vs actual</span></h4>${page.results.length ? page.results.map((e) => evRow(e)).join("") : `<div class="muted">None saved.</div>`}</div>
     <div class="co-box"><h4>DIVIDENDS</h4>${page.dividends.length ? page.dividends.map((e) => evRow(e)).join("") : `<div class="muted">None paid in the saved history.</div>`}</div>
-    ${page.filings.length ? `<div class="co-box"><h4>REPORTS FILED</h4>${page.filings.map((e) => evRow(e)).join("")}<div class="muted co-src">Report reading with the local model comes in the next version.</div></div>` : ""}`;
+    <div class="co-box co-reports"></div>
+    ${page.filings.length ? `<div class="co-box"><h4>REPORTS FILED <span class="muted">US filings</span></h4>${page.filings.map((e) => evRow(e)).join("")}</div>` : ""}`;
 }
 
 function newsBox(stories: Story[] | null, note: string | null): string {
@@ -159,12 +161,16 @@ export async function renderCompany(el: HTMLElement, symbol: string, ctx: Ctx, r
     ${q?.price != null ? `<div class="co-px">${esc(price(q.price))} <small>${esc(q.currency ?? p.currency ?? "")}</small> <span class="${tone(chg)}">${esc(pct(chg))}</span></div>` : ""}
     <div class="co-quick">${kv("Market value", money(p.market_cap))}${kv("P/E", num(p.pe))}${kv("Yield", pc(p.dividend_yield, 2))}${kv("Revenue growth", `<span class="${tone(p.revenue_growth)}">${pc(p.revenue_growth)}</span>`)}${kv("Net margin", pc(p.profit_margin))}${kv("Next results", page.upcoming.find((e) => e.kind === "results") ? esc(dayLabel(page.upcoming.find((e) => e.kind === "results")!.date)) : "—")}</div></div>
     ${page.note ? `<div class="co-note">${esc(page.note)}</div>` : ""}`;
+  let reportId = 0;
   const draw = () => {
     body.innerHTML = `${head}<div class="co-cols">
       <div class="co-col">${valuation(p, page)}</div>
-      <div class="co-col co-mid">${about(p)}${figures(page, quarters)}</div>
+      <div class="co-col co-mid">${reportId ? "" : about(p) + figures(page, quarters)}</div>
       <div class="co-col">${dates(page)}${newsBox(news?.stories ? [...news.stories].sort((a, b) => b.at - a.at) : [], news?.note ?? null)}</div></div>`;
     body.querySelectorAll<HTMLButtonElement>(".co-q").forEach((b) => (b.onclick = () => { quarters = b.dataset.q === "1"; localStorage.setItem("mm.co.q", quarters ? "1" : "0"); draw(); }));
+    const mid = body.querySelector<HTMLElement>(".co-mid")!;
+    if (reportId) renderReport(mid, reportId, () => { reportId = 0; draw(); }, ctx.setStatus).catch((e) => ctx.setStatus(String(e)));
+    reportsBox(body.querySelector<HTMLElement>(".co-reports")!, page.symbol, (id) => { reportId = id; draw(); }, ctx.setStatus).catch(() => undefined);
     body.querySelectorAll<HTMLElement>("[data-web]").forEach((x) => (x.onclick = () => api.openWeb(x.dataset.web!).catch(() => undefined)));
     body.querySelectorAll<HTMLElement>("[data-url]").forEach((x) => (x.onclick = () => api.openStory(x.dataset.url!).catch(() => ctx.setStatus("Only Newsdesk links open from here"))));
   };

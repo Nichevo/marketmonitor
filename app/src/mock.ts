@@ -281,6 +281,11 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "calendar_month": return calendarMonth(a.year, a.month);
     case "economy": return demoEconomy(a.country);
     case "company": return demoCompany(a.symbol);
+    case "reports": return [DEMO_REPORT];
+    case "report": return { row: DEMO_REPORT, summary: DEMO_SUMMARY };
+    case "report_page": return `Page ${a.page} of the demo report.\nRevenue was 35.5 billion, up from 30.2 billion.\nMade-up text for the browser demo.`;
+    case "ask_report": return { answer: "Made-up answer for the browser demo: costs rose with the new factory, but margins held.", pages: [14, 22], looked_at: [14, 22, 31] };
+    case "report_models": return { models: ["demo-model:8b"], pick: "demo-model:8b", note: null };
     case "open_web": return;
     case "econ_history": return demoHistory(a.key);
     case "chart_events": return chartEvents(a.symbol);
@@ -494,3 +499,22 @@ function demoCompany(symbol: string) {
     fetched_at: Math.floor(Date.now() / 1000), note: null,
   };
 }
+
+const DEMO_REPORT = { id: 1, symbol: "EXW", title: "FY2026 annual report", file: "demo.pdf", added_at: 1797800000, pages: 96, summary: "{}", model: "demo-model:8b", read_at: 1797801000 };
+const DEMO_SUMMARY = {
+  period: "Year to 30 June 2026", headline: "A record year: sales rose 18% on demand for the newest machines, and profit grew faster than sales. The company expects slower growth next year as two big customers pause orders.",
+  figures: [
+    { measure: "Revenue", this: "$35.5b", last: "$30.2b", change: "+18%", page: 14, checked: true },
+    { measure: "Net profit", this: "$7.9b", last: "$6.1b", change: "+30%", page: 14, checked: true },
+    { measure: "Earnings per share", this: "$3.76", last: "$2.90", change: "+30%", page: 15, checked: true },
+    { measure: "Dividend per share", this: "96c", last: "88c", change: "+9%", page: 9, checked: true },
+    { measure: "Gross margin", this: "61.2%", last: "60.8%", change: "+0.4 pts", page: 22, checked: false },
+    { measure: "Net cash", this: "$6.5b", last: "$5.0b", change: "+30%", page: 41, checked: true },
+  ],
+  changes: [{ text: "New factory opened in the second half", page: 6, checked: true }, { text: "Service revenue now reported as its own segment", page: 23, checked: true }],
+  outlook: [{ text: "Growth of 5-8% expected next year", page: 8, checked: true }, { text: "Two large customers pausing orders until mid-2027", page: 8, checked: true }],
+  dividends: [{ text: "Final dividend of 48c, up 4c", page: 9, checked: true }],
+  debt: [{ text: "No new borrowing; $1b of bonds repaid", page: 41, checked: true }],
+  risks: [{ text: "Export rules could limit sales to one region", page: 47, checked: true }, { text: "Customer concentration: top five are 61% of sales", page: 52, checked: false }],
+  tone: "confident, a little cautious",
+};

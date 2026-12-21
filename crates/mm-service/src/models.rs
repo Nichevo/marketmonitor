@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 /// Markets read for regimes unless the setting `regime_symbols` lists others.
-pub const REGIME_DEFAULT: &str = "^GSPC,^NZ50,^AXJO";
+pub const REGIME_DEFAULT: &str = "^GSPC,^IXIC,^NZ50,^AXJO,^FTSE,^GDAXI,^N225,^HSI,^KS11,GC=F,BZ=F,NZDUSD=X,BTC-USD";
 /// Most shares in one correlation or mix.
 pub const MAX_SHARES: usize = 25;
 /// How sure the market's own mix is taken to be (risk aversion), and the Black-Litterman tau.
@@ -73,6 +73,9 @@ pub struct RegimeRead {
     /// Day number of the last close used, and the years of history the model was fitted on.
     pub last_day: i64,
     pub years: f64,
+    /// Set when the market can't be read yet (too little history).
+    #[serde(default)]
+    pub note: Option<String>,
 }
 
 pub fn regime_read(symbol: &str, closes: &[(i64, f64)]) -> Option<RegimeRead> {
@@ -95,6 +98,7 @@ pub fn regime_read(symbol: &str, closes: &[(i64, f64)]) -> Option<RegimeRead> {
         strip: states[states.len().saturating_sub(250)..].iter().map(|s| *s as u8).collect(),
         last_day: closes.last()?.0,
         years: r.len() as f64 / models::DAYS_A_YEAR,
+        note: None,
     })
 }
 
@@ -409,7 +413,8 @@ impl Service {
             .iter()
             .filter_map(|sym| {
                 let closes = self.daily_closes(sym, 11 * 365);
-                let last = closes.last()?.0;
+                let waiting = || RegimeRead { symbol: sym.clone(), name: label(sym), state: 1, probs: vec![], days_in: 0, ret: vec![], vol: vec![], stay: vec![], strip: vec![], last_day: 0, years: 0.0, note: Some("not enough history yet (a year of daily prices needed)".into()) };
+                let Some(last) = closes.last().map(|x| x.0) else { return Some(waiting()) };
                 let key = format!("regime:{sym}");
                 let saved = self.store().blob(&key).ok().flatten();
                 if let Some((at, j)) = saved {
@@ -419,7 +424,7 @@ impl Service {
                         }
                     }
                 }
-                let r = regime_read(sym, &closes)?;
+                let Some(r) = regime_read(sym, &closes) else { return Some(waiting()) };
                 if let Ok(j) = serde_json::to_string(&r) {
                     let _ = self.store().put_blob(&key, last, &j);
                 }

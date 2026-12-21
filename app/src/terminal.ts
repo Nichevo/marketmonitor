@@ -1008,7 +1008,7 @@ function renderSettings(el: HTMLElement) {
     <div class="box"><h4>Research</h4>
       <label><input type="checkbox" data-k="sec" data-on="on" data-off="off" ${s.sec !== "off" ? "checked" : ""}> Read US company announcements (SEC 8-K lists) for What happened next (AFTER)</label>
       <label>SEC contact <input type="text" style="width:260px" data-k="sec_contact" value="${esc(s.sec_contact ?? "")}" placeholder="an email address"> <span class="muted">the SEC asks programs to name a contact and may refuse without one; sent only to sec.gov</span></label>
-      <label>Regime markets <input type="text" style="width:260px" data-k="regime_symbols" value="${esc(s.regime_symbols ?? "^GSPC,^NZ50,^AXJO")}"> <span class="muted">markets read as calm, normal or stressed in the REGIME box</span></label>
+      <label>Regime markets <input type="text" style="width:260px" data-k="regime_symbols" value="${esc(s.regime_symbols ?? "^GSPC,^IXIC,^NZ50,^AXJO,^FTSE,^GDAXI,^N225,^HSI,^KS11,GC=F,BZ=F,NZDUSD=X,BTC-USD")}"> <span class="muted">markets read as calm, normal or stressed in the REGIME box</span></label>
     </div>
     <div class="box"><h4>Coming in later versions</h4><div class="muted">Economy and sector context from worldmodel.</div></div>
     <div class="muted">MarketMonitor ${esc(S.info?.version ?? "")}. Prices from Yahoo Finance (unofficial, can be delayed), Stooq as a fallback for US daily history.</div>

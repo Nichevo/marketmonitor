@@ -571,13 +571,13 @@ const DEMO_SUMMARY = {
 // Made-up company details for the watchlist columns in the browser demo.
 // ── Made-up model readings for the browser demo ───────────────────────────
 function demoRegimes() {
-  const mk: [string, string, number][] = [["^GSPC", "S&P 500", 0], ["^NZ50", "NZX 50", 1], ["^AXJO", "ASX 200", 2]];
+  const mk: [string, string, number][] = [["^GSPC", "S&P 500", 0], ["^IXIC", "Nasdaq", 1], ["^NZ50", "NZX 50", 1], ["^AXJO", "ASX 200", 2], ["^FTSE", "FTSE 100", 0], ["^GDAXI", "DAX", 1], ["^N225", "Nikkei 225", 1], ["^HSI", "Hang Seng", 2], ["^KS11", "KOSPI (Korea)", 0], ["GC=F", "Gold", 1], ["BZ=F", "Brent oil", 2], ["NZDUSD=X", "NZD/USD", 0], ["BTC-USD", "Bitcoin", 2]];
   return mk.map(([symbol, name, st], k) => {
     const strip: number[] = [];
     let cur = 1;
     for (let i = 0; i < 250; i++) { if ((i * 7 + k * 13) % 41 === 0) cur = (cur + 1 + (i % 2)) % 3; strip.push(i > 230 ? st : cur); }
-    const probs = [0.1, 0.15, 0.1]; probs[st] = 0.8 - k * 0.05;
-    return { symbol, name, state: st, probs, days_in: 19 - k * 4, ret: [0.16, 0.07, -0.21], vol: [0.09, 0.15, 0.34], stay: [0.985, 0.97, 0.93], strip, last_day: Math.floor(Date.now() / 86400000) - 1, years: 10.9 };
+    const probs = [0.1, 0.15, 0.1]; probs[st] = 0.85 - (k % 5) * 0.07;
+    return { symbol, name, state: st, probs, days_in: 19 - (k % 5) * 4, ret: [0.16, 0.07, -0.21], vol: [0.09, 0.15, 0.34], stay: [0.985, 0.97, 0.93], strip, last_day: Math.floor(Date.now() / 86400000) - 1, years: 10.9 };
   });
 }
 const rnd = (seed: number) => () => ((seed = (seed * 16807) % 2147483647) / 2147483647);

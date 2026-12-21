@@ -450,7 +450,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("report_pause_newsdesk", "1"),
     ("sec", "on"),
     ("sec_contact", ""),
-    ("regime_symbols", "^GSPC,^NZ50,^AXJO"),
+    ("regime_symbols", "^GSPC,^IXIC,^NZ50,^AXJO,^FTSE,^GDAXI,^N225,^HSI,^KS11,GC=F,BZ=F,NZDUSD=X,BTC-USD"),
     ("vs_market", "sp500"),
 ];
 

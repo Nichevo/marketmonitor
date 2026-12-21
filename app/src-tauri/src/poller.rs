@@ -19,6 +19,8 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     tauri::async_runtime::spawn(async move { history_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { economy_loop(a, s).await });
+    let (a, s) = (app.clone(), st.clone());
+    tauri::async_runtime::spawn(async move { congress_loop(a, s).await });
     tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
 }
 
@@ -35,6 +37,19 @@ async fn economy_loop(app: AppHandle, st: Arc<AppState>) {
             let _ = app.emit("watch-info", ());
         }
         tokio::time::sleep(Duration::from_secs(10 * 60)).await;
+    }
+}
+
+/// US Congress members' trade reports: a pass every minute while there is a backlog (the first
+/// download reads a few thousand reports), then hourly.
+async fn congress_loop(app: AppHandle, st: Arc<AppState>) {
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    loop {
+        if st.svc.sync_congress().await > 0 {
+            let _ = app.emit("congress", ());
+        }
+        let wait = if st.svc.congress_waiting() > 0 { 60 } else { 3600 };
+        tokio::time::sleep(Duration::from_secs(wait)).await;
     }
 }
 

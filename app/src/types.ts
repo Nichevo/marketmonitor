@@ -228,3 +228,33 @@ export interface WatchInfo {
   dividend_yield: number | null; beta: number | null; revenue_growth: number | null; profit_margin: number | null;
   to_target: number | null; recommendation: string | null; place52: number | null;
 }
+
+/** A US Congress member's share trade, from their Periodic Transaction Report. */
+export interface CongressTrade {
+  chamber: "House" | "Senate";
+  member: string;
+  state: string;
+  party: string;
+  ticker: string;
+  symbol: string;
+  asset: string;
+  side: "buy" | "sell" | "exchange";
+  partial: boolean;
+  owner: string;
+  traded: string;
+  filed: string;
+  low: number;
+  high: number;
+  doc: string;
+}
+export interface CongressMonth { month: string; bought: number; sold: number; buys: number; sells: number }
+export interface CongressTally { name: string; detail: string; trades: number; bought: number; sold: number; last: string; top: string[] }
+export interface CongressQuery { days?: number; symbol?: string; member?: string; chamber?: string; side?: string; watched?: boolean; limit?: number }
+export interface CongressView {
+  trades: CongressTrade[];
+  matched: number;
+  months: CongressMonth[];
+  members: CongressTally[];
+  symbols: CongressTally[];
+  status: { trades: number; reports_read: number; waiting: number; paper: number; checked_at: number | null; error: string | null };
+}

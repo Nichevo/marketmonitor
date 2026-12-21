@@ -122,7 +122,11 @@ impl Store {
                 added_at INTEGER NOT NULL, pages TEXT NOT NULL, summary TEXT, model TEXT, read_at INTEGER);
              CREATE TABLE IF NOT EXISTS blobs(key TEXT PRIMARY KEY, at INTEGER NOT NULL, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS econ(series TEXT NOT NULL, date TEXT NOT NULL, value REAL NOT NULL,
-                PRIMARY KEY(series, date)) WITHOUT ROWID;",
+                PRIMARY KEY(series, date)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS congress(key TEXT PRIMARY KEY, symbol TEXT NOT NULL, member TEXT NOT NULL,
+                traded TEXT NOT NULL, json TEXT NOT NULL);
+             CREATE INDEX IF NOT EXISTS congress_symbol ON congress(symbol, traded);
+             CREATE INDEX IF NOT EXISTS congress_traded ON congress(traded);",
         )?;
         con.pragma_update(None, "foreign_keys", "ON")?;
         con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema', ?1)", [SCHEMA_VERSION.to_string()])?;
@@ -403,6 +407,48 @@ impl Store {
     pub fn mark_fetch(&mut self, key: &str, at: i64) -> Result<()> {
         self.con.execute("INSERT OR REPLACE INTO fetches(key, at) VALUES(?1, ?2)", params![key, at])?;
         Ok(())
+    }
+
+    // ── Congress trades ─────────────────────────────────────────────────────
+
+    /// Saves trades (the same trade twice is kept once).
+    pub fn put_congress(&mut self, trades: &[mm_core::congress::Trade]) -> Result<()> {
+        let tx = self.con.transaction()?;
+        for t in trades {
+            tx.execute(
+                "INSERT OR REPLACE INTO congress(key, symbol, member, traded, json) VALUES(?1, ?2, ?3, ?4, ?5)",
+                params![t.key(), t.symbol, t.member, t.traded, serde_json::to_string(t)?],
+            )?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Trades on or after `since` (YYYY-MM-DD), newest first; for one share when `symbol` is given.
+    pub fn congress(&self, since: &str, symbol: Option<&str>) -> Result<Vec<mm_core::congress::Trade>> {
+        let mut out = Vec::new();
+        let rows: Vec<String> = match symbol {
+            Some(s) => {
+                let mut st = self.con.prepare("SELECT json FROM congress WHERE symbol = ?1 AND traded >= ?2 ORDER BY traded DESC")?;
+                let r = st.query_map(params![s, since], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
+                r
+            }
+            None => {
+                let mut st = self.con.prepare("SELECT json FROM congress WHERE traded >= ?1 ORDER BY traded DESC")?;
+                let r = st.query_map(params![since], |r| r.get(0))?.collect::<std::result::Result<_, _>>()?;
+                r
+            }
+        };
+        for j in rows {
+            if let Ok(t) = serde_json::from_str(&j) {
+                out.push(t);
+            }
+        }
+        Ok(out)
+    }
+
+    pub fn congress_count(&self) -> Result<usize> {
+        Ok(self.con.query_row("SELECT COUNT(*) FROM congress", [], |r| r.get::<_, i64>(0))? as usize)
     }
 
     // ── Reports ─────────────────────────────────────────────────────────────

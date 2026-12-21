@@ -128,3 +128,16 @@ export function clock(tz: string, open: [number, number][]): { time: string; ope
   const isOpen = !["Sat", "Sun"].includes(wd) && open.some(([a, b]) => mins >= a && mins < b);
   return { time: `${String(hh).padStart(2, "0")}:${String(mm).padStart(2, "0")}`, open: isOpen };
 }
+
+/** A dollar amount in short form: 15000 → "$15K", 1000001 → "$1M". */
+export function usdShort(x: number): string {
+  const a = Math.abs(x);
+  const s = a >= 1e9 ? `${+(a / 1e9).toFixed(1)}B` : a >= 1e6 ? `${+(a / 1e6).toFixed(1)}M` : a >= 1e3 ? `${Math.round(a / 1e3)}K` : `${Math.round(a)}`;
+  return `${x < 0 ? "-" : ""}$${s}`;
+}
+
+/** A disclosed amount range: "$1K–15K", "over $50M". */
+export function amountRange(low: number, high: number): string {
+  if (high <= low) return `over ${usdShort(low)}`;
+  return `${usdShort(low)}–${usdShort(high).slice(1)}`;
+}

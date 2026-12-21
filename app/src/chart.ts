@@ -6,8 +6,8 @@ import {
   createChart, createSeriesMarkers,
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type MouseEventParams, type SeriesType, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { Analysis, CalEvent, ChartData, Story } from "./types";
-import { esc, pct, price } from "./fmt";
+import type { Analysis, CalEvent, ChartData, CongressTrade, Story } from "./types";
+import { amountRange, esc, pct, price } from "./fmt";
 
 const C = {
   up: "#0a7a3d", down: "#c2410c", text: "#14171a", muted: "#5b6470", grid: "#eceee9", line: "#d0d4cc",
@@ -15,8 +15,8 @@ const C = {
 };
 
 export type Style = "candles" | "line" | "area";
-export interface Overlays { sma20: boolean; sma50: boolean; sma200: boolean; bb: boolean; vol: boolean; sr: boolean; trend: boolean; sig: boolean; rsi: boolean; macd: boolean; log: boolean; ev: boolean; news: boolean }
-export const DEFAULT_OVERLAYS: Overlays = { sma20: true, sma50: true, sma200: false, bb: false, vol: true, sr: true, trend: true, sig: true, rsi: true, macd: false, log: false, ev: true, news: true };
+export interface Overlays { sma20: boolean; sma50: boolean; sma200: boolean; bb: boolean; vol: boolean; sr: boolean; trend: boolean; sig: boolean; rsi: boolean; macd: boolean; log: boolean; ev: boolean; news: boolean; cong: boolean }
+export const DEFAULT_OVERLAYS: Overlays = { sma20: true, sma50: true, sma200: false, bb: false, vol: true, sr: true, trend: true, sig: true, rsi: true, macd: false, log: false, ev: true, news: true, cong: true };
 
 /** Short marker text for an event. */
 function evCode(e: CalEvent): string {
@@ -57,7 +57,8 @@ export class Studio {
   /** Bar index → what happened on that bar, for the legend. */
   /** Height of each indicator pane (RSI, MACD) as a share of the price pane's. */
   private indRatio = Number(localStorage.getItem("mm.indRatio")) || 0.2;
-  private onBar = new Map<number, { ev: CalEvent[]; news: Story[] }>();
+  private onBar = new Map<number, { ev: CalEvent[]; news: Story[]; cg: CongressTrade[] }>();
+  private cong: CongressTrade[] = [];
   private drawMode: "line" | "hline" | null = null;
   private pending: { t: number; p: number } | null = null;
   style: Style = "candles";
@@ -136,6 +137,12 @@ export class Studio {
     this.render(true);
   }
 
+  /** US Congress members' trades in this share, marked ▲C (bought) and ▼C (sold). */
+  setCongress(trades: CongressTrade[]) {
+    this.cong = trades;
+    this.render(true);
+  }
+
   /** The bar an event or story belongs to: the bar of that day, or the next trading bar
    *  (results after the close move the price the day after). Null when outside the chart. */
   private barFor(t: number, isDate: boolean): number | null {
@@ -169,7 +176,7 @@ export class Studio {
     const long = this.data ? ["5Y", "10Y", "20Y", "MAX"].includes(this.data.range) : false;
     const slot = (i: number) => {
       let s = this.onBar.get(i);
-      if (!s) { s = { ev: [], news: [] }; this.onBar.set(i, s); }
+      if (!s) { s = { ev: [], news: [], cg: [] }; this.onBar.set(i, s); }
       return s;
     };
     if (this.ov.ev) {
@@ -186,8 +193,18 @@ export class Studio {
         slot(i).news.push(n);
       }
     }
+    if (this.ov.cong && !this.intraday()) {
+      for (const c of this.cong) {
+        const i = this.barFor(dateTime(c.traded), true);
+        if (i == null) continue;
+        slot(i).cg.push(c);
+      }
+    }
     for (const [i, s] of this.onBar) {
       const time = T(bars[i].t);
+      const buys = s.cg.filter((c) => c.side === "buy"), sells = s.cg.filter((c) => c.side === "sell");
+      if (buys.length) out.push({ time, position: "belowBar", color: C.up, shape: "arrowUp", text: long ? "" : `C${buys.length > 1 ? buys.length : ""}`, size: 0.8 });
+      if (sells.length) out.push({ time, position: "aboveBar", color: C.down, shape: "arrowDown", text: long ? "" : `C${sells.length > 1 ? sells.length : ""}`, size: 0.8 });
       // Economy first, then company; one marker per kind of thing per bar keeps it readable.
       const codes = [...new Set(s.ev.map(evCode))];
       const company = s.ev.filter((e) => e.symbol);
@@ -421,6 +438,8 @@ export class Studio {
           ...what.ev.map((e) => `<div class="evl">${esc(e.symbol ? "" : e.country + " ")}${esc(e.title)}${e.actual ? ` <b>${esc(e.actual)}</b>` : ""}${e.forecast ? ` <span class="muted">f ${esc(e.forecast)}</span>` : ""}</div>`),
           ...what.news.slice(0, 4).map((n) => `<div class="nwl">▪ ${esc(n.title)} <span class="muted">${n.outlets} outlet${n.outlets === 1 ? "" : "s"}</span></div>`),
           what.news.length > 4 ? `<div class="nwl muted">+${what.news.length - 4} more stories</div>` : "",
+          ...what.cg.slice(0, 5).map((c) => `<div class="cgl"><span class="${c.side === "buy" ? "up" : c.side === "sell" ? "down" : ""}">${c.side === "buy" ? "▲ bought" : c.side === "sell" ? "▼ sold" : "◆ exchanged"}</span> ${esc(c.member)}${c.party ? ` (${esc(c.party)})` : ""} ${esc(amountRange(c.low, c.high))}${c.owner && c.owner !== "Self" ? ` <span class="muted">${esc(c.owner.toLowerCase())}</span>` : ""}</div>`),
+          what.cg.length > 5 ? `<div class="cgl muted">+${what.cg.length - 5} more Congress trades</div>` : "",
         ].join("")
       : "";
     this.legend.innerHTML = `<div>${parts.join("")}</div>${extra}`;

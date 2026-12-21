@@ -51,6 +51,7 @@ pub fn run() {
             commands::company,
             commands::forecast,
             commands::watch_info,
+            commands::congress,
             commands::reports,
             commands::add_report,
             commands::report,

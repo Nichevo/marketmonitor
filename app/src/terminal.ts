@@ -16,7 +16,7 @@ import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, d
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
 import type { WatchInfo } from "./types";
-import { resetLayout, setupLayout } from "./layout";
+import { blocks, resetLayout, setupLayout, showBlock } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, sortValue, sorted } from "./watchcols";
 
 type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk";
@@ -336,7 +336,7 @@ function renderWork(el: HTMLElement) {
     <div class="col mid" style="grid-area:g">
     <section class="pane grow" id="p-studio">
       <header><span class="code">G1</span><span class="title">CHART STUDIO</span><span class="sp"></span>
-        <button id="st-g2" class="${g2State().on ? "on" : ""}" title="A second chart under this one (G2)">G2</button><button id="st-co" title="Company details: what it does, value, figures by year, dates (DES)">CO</button><button id="st-pin" title="Pin this chart to the side panel (F6)">PIN</button><button id="st-reload" title="Download this history again">RELOAD</button></header>
+        <button id="st-blocks" title="Turn workspace blocks on and off (BLOCKS)">BLOCKS</button><button id="st-g2" class="${g2State().on ? "on" : ""}" title="A second chart under this one (G2)">G2</button><button id="st-co" title="Company details: what it does, value, figures by year, dates (DES)">CO</button><button id="st-pin" title="Pin this chart to the side panel (F6)">PIN</button><button id="st-reload" title="Download this history again">RELOAD</button></header>
       <div class="studio-head"></div>
       <div class="ev-strip"></div>
       <div class="toolbar">
@@ -391,6 +391,7 @@ function renderWork(el: HTMLElement) {
   };
   $("#st-pin").onclick = () => pinCurrent();
   $("#st-g2").onclick = () => toggleG2();
+  $("#st-blocks").onclick = (ev) => blocksMenu(ev as MouseEvent);
   $("#st-co").onclick = () => openCompany(S.symbol);
   $("#st-reload").onclick = async () => { setStatus(`Downloading ${S.symbol} again…`); await api.redownload(S.symbol); loadSymbol(S.symbol, true); };
 
@@ -593,6 +594,30 @@ function renderWatchlist() {
 }
 
 /** The COLS menu: tick columns for the current list, or pick a ready-made set. */
+/** Tick boxes to turn workspace blocks on and off. */
+function blocksMenu(ev: MouseEvent) {
+  ev.stopPropagation();
+  document.querySelector(".blocks-menu")?.remove();
+  const m = document.createElement("div");
+  m.className = "ctx cols-menu blocks-menu";
+  const draw = () => {
+    m.innerHTML = `<div class="muted">Blocks on the workspace</div>
+      ${blocks().map((b) => `<label><input type="checkbox" data-b="${b.id}"${b.on ? " checked" : ""}> <b>${esc(b.code)}</b> ${esc(b.title)}</label>`).join("")}
+      <label><input type="checkbox" data-g2${g2State().on ? " checked" : ""}> <b>G2</b> CHART 2</label>
+      <div class="muted">Blocks you turn off give their room to the others. <button data-all>ALL ON</button></div>`;
+    m.querySelectorAll<HTMLInputElement>("input[data-b]").forEach((i) => (i.onchange = () => showBlock(i.dataset.b!, i.checked)));
+    m.querySelector<HTMLInputElement>("input[data-g2]")!.onchange = () => { m.remove(); toggleG2(); };
+    m.querySelector<HTMLButtonElement>("button[data-all]")!.onclick = () => { blocks().forEach((b) => showBlock(b.id, true)); draw(); };
+  };
+  draw();
+  const r = (ev.target as HTMLElement).getBoundingClientRect();
+  m.style.left = `${Math.max(4, r.right - 300)}px`;
+  m.style.top = `${r.bottom + 2}px`;
+  document.body.appendChild(m);
+  m.onclick = (e) => e.stopPropagation();
+  setTimeout(() => document.addEventListener("click", () => m.remove(), { once: true }), 0);
+}
+
 function colsMenu(ev: MouseEvent) {
   ev.stopPropagation();
   const w = current();
@@ -1027,6 +1052,7 @@ function renderHelp(el: HTMLElement) {
     ["VS", "Every share in the list against the S&P 500 (or its home market) over 1W to 5Y: bars, lines and a table"],
     ["CORR", "How the shares in a list move together, and how that has changed (DCC-GARCH correlations)"],
     ["MIX", "Suggested mixes of the shares in a list: equal, by market value, least risk, Black-Litterman with your views"],
+    ["BLOCKS", "Turn workspace blocks on and off (also the BLOCKS button on the chart studio)"],
     ["G2", "A second chart under the chart studio; G2 NVDA opens NVDA in it"],
     ["KALMAN, VSM", "Chart lines: Kalman trend; the S&P 500 drawn from the share's price at the left edge"],
     ["DES / DES FPH.NZ", "Company details for the chart on screen or a symbol (also CO on the chart, or right-click)"],
@@ -1124,6 +1150,12 @@ async function run(raw: string) {
       case "G2": {
         if (arg.trim()) { if (S.view !== "work") show("work"); if (g2State().on) return g2Open(resolveSymbol(arg.trim(), [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])])); return toggleG2(true, resolveSymbol(arg.trim(), [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])])); }
         return toggleG2();
+      }
+      case "BLOCKS": case "LAYOUT": {
+        if (S.view !== "work") show("work");
+        const b = document.querySelector<HTMLElement>("#st-blocks");
+        if (b) b.click();
+        return;
       }
       case "REGIME": case "REGIMES": if (S.view !== "work") show("work"); return loadRegimes();
       case "DES": case "CO": case "COMPANY": return openCompany(U.trim() || S.symbol);

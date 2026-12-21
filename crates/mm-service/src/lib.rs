@@ -8,6 +8,7 @@
 //! - [`alerts`]: which moves are worth a notification (pure, tested).
 //! - [`sync`]: fetches quotes and history and saves them (network).
 
+pub mod after;
 pub mod alerts;
 pub mod calendar;
 pub mod charts;

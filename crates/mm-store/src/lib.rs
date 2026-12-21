@@ -126,7 +126,9 @@ impl Store {
              CREATE TABLE IF NOT EXISTS congress(key TEXT PRIMARY KEY, symbol TEXT NOT NULL, member TEXT NOT NULL,
                 traded TEXT NOT NULL, json TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS congress_symbol ON congress(symbol, traded);
-             CREATE INDEX IF NOT EXISTS congress_traded ON congress(traded);",
+             CREATE INDEX IF NOT EXISTS congress_traded ON congress(traded);
+             CREATE TABLE IF NOT EXISTS stories(symbol TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, json TEXT NOT NULL,
+                PRIMARY KEY(symbol, id)) WITHOUT ROWID;",
         )?;
         con.pragma_update(None, "foreign_keys", "ON")?;
         con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema', ?1)", [SCHEMA_VERSION.to_string()])?;
@@ -445,6 +447,35 @@ impl Store {
             }
         }
         Ok(out)
+    }
+
+    /// Every company results event saved (any symbol).
+    pub fn results_events(&self) -> Result<Vec<Event>> {
+        self.read_events("SELECT json FROM events WHERE symbol != '' AND json LIKE '%\"kind\":\"results\"%' ORDER BY date", [])
+    }
+
+    /// Symbols with stored bars of an interval, with how many.
+    pub fn history_symbols(&self, interval: &str) -> Result<Vec<(String, usize)>> {
+        let mut st = self.con.prepare("SELECT symbol, COUNT(*) FROM bars WHERE interval = ?1 GROUP BY symbol")?;
+        let r = st.query_map([interval], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))?.collect::<std::result::Result<_, _>>()?;
+        Ok(r)
+    }
+
+    /// Saves news stories seen for a symbol (JSON), keyed by story id.
+    pub fn put_stories(&mut self, symbol: &str, stories: &[(String, i64, String)]) -> Result<()> {
+        let tx = self.con.transaction()?;
+        for (id, at, json) in stories {
+            tx.execute("INSERT OR REPLACE INTO stories(symbol, id, at, json) VALUES(?1, ?2, ?3, ?4)", params![symbol, id, at, json])?;
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// Every saved story: (symbol, json).
+    pub fn all_stories(&self) -> Result<Vec<(String, String)>> {
+        let mut st = self.con.prepare("SELECT symbol, json FROM stories ORDER BY at")?;
+        let r = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<std::result::Result<_, _>>()?;
+        Ok(r)
     }
 
     pub fn congress_count(&self) -> Result<usize> {

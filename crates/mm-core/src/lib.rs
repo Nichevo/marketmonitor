@@ -1,6 +1,7 @@
 //! MarketMonitor's calculations. Everything here is a pure function of its inputs, so the
 //! same numbers come out every time and every function has tests.
 
+pub mod after;
 pub mod bars;
 pub mod calendar;
 pub mod congress;

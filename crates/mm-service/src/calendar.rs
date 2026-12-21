@@ -273,7 +273,7 @@ impl Service {
         Ok(calendar::merge(all))
     }
 
-    fn newsdesk_base(&self) -> std::result::Result<String, String> {
+    pub(crate) fn newsdesk_base(&self) -> std::result::Result<String, String> {
         let base = self.store().setting("newsdesk_url").ok().flatten().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| newsdesk::DEFAULT_URL.to_string());
         if !newsdesk::base_ok(&base) {
             return Err("Newsdesk address must be on this PC or the home network".into());
@@ -355,10 +355,15 @@ impl Service {
     /// News stories about a symbol from Newsdesk, over the last `days` days.
     pub async fn news(&self, symbol: &str, days: i64) -> std::result::Result<Vec<Story>, String> {
         let base = self.newsdesk_base()?;
-        self.symbol_news(&base, symbol, days.clamp(1, 3650)).await.map_err(|e| match e {
+        let r = self.symbol_news(&base, symbol, days.clamp(1, 3650)).await.map_err(|e| match e {
             mm_sources::SourceError::Network(_) => "Newsdesk not running".to_string(),
             other => other.to_string(),
-        })
+        });
+        // Kept for the "what happened next" page (Newsdesk keeps only recent stories).
+        if let Ok(st) = &r {
+            self.save_stories(symbol, st);
+        }
+        r
     }
 
     /// Stories for one symbol. Companies are Newsdesk entities `company:SYMBOL`. Indices,

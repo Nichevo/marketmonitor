@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 pub const DEFAULT_URL: &str = "http://127.0.0.1:8020";
 
 /// One story: a group of articles about the same thing.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Story {
     /// Watchlist symbols the story is about (filled in by the caller).
     #[serde(default)]
@@ -23,6 +23,9 @@ pub struct Story {
     pub market_moving: bool,
     pub outlet_names: Vec<String>,
     pub link: String,
+    /// Newsdesk's themes (markets, economy, ...).
+    #[serde(default)]
+    pub themes: Vec<String>,
 }
 
 /// Only local addresses: the news app runs on this PC or the home network.
@@ -88,6 +91,9 @@ struct RawStory {
     outlet_names: Vec<String>,
     #[serde(default)]
     link: Option<String>,
+    /// A list, or a comma list.
+    #[serde(default)]
+    themes: Option<serde_json::Value>,
 }
 
 /// Reads a stories answer. `base` makes the story link when the answer has none.
@@ -122,6 +128,11 @@ pub fn parse_stories(text: &str) -> Result<Vec<Story>> {
                 market_moving: matches!(r.market_moving, Some(serde_json::Value::Bool(true))) || r.market_moving.as_ref().and_then(|v| v.as_i64()).is_some_and(|n| n != 0),
                 outlet_names: r.outlet_names,
                 link: r.link.unwrap_or_default(),
+                themes: match r.themes {
+                    Some(serde_json::Value::Array(a)) => a.iter().filter_map(|x| x.as_str()).map(String::from).collect(),
+                    Some(serde_json::Value::String(s)) => s.split(',').map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect(),
+                    _ => vec![],
+                },
             })
         })
         .collect();
@@ -198,6 +209,7 @@ pub fn parse_search(text: &str, base: &str) -> Result<Vec<Story>> {
             score: None,
             market_moving: false,
             outlet_names: vec![],
+            themes: vec![],
         });
     }
     out.sort_by_key(|s| s.at);

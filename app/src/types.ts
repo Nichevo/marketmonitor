@@ -258,3 +258,20 @@ export interface CongressView {
   symbols: CongressTally[];
   status: { trades: number; reports_read: number; waiting: number; paper: number; checked_at: number | null; error: string | null };
 }
+
+/** "What happened next": what shares did after kinds of events, against their market. */
+export interface AfterStat { n: number; median: number; mean: number; beat: number; rose: number; t: number; verdict: string }
+export interface AfterFamily { id: string; group: string; name: string; about: string }
+export interface AfterRow { family: AfterFamily; n: number; stats: AfterStat[] }
+export interface AfterPath { days: number[]; mean: number[]; median: number[]; q25: number[]; q75: number[]; n: number[] }
+export interface AfterGroupRow { value: string; n: number; stats: AfterStat[] }
+export interface AfterCase { symbol: string; date: string; detail: string; ex: (number | null)[] }
+export interface AfterView {
+  horizons: string[];
+  rows: AfterRow[];
+  path: AfterPath | null;
+  breakdown: [string, AfterGroupRow[]][];
+  cases: AfterCase[];
+  status: { built_at: number; cases: number; missing: number; waiting: number; sec_error: string | null };
+}
+export interface AfterQuery { watched?: boolean; days?: number; family?: string }

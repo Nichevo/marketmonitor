@@ -35,6 +35,8 @@ pub struct Service {
     pub(crate) session: Mutex<Option<std::sync::Arc<mm_sources::company::Session>>>,
     /// Calendar feeds that failed on their last try.
     pub(crate) problems: Mutex<std::collections::BTreeMap<String, String>>,
+    /// Measured cases for the "what happened next" page, rebuilt in the background.
+    pub(crate) after: Mutex<Option<std::sync::Arc<crate::after::Cache>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -124,7 +126,7 @@ impl Service {
     }
 
     pub fn with_store(store: Store, home: PathBuf) -> Self {
-        Self { store: Mutex::new(store), client: mm_sources::client(), home, alerts: Mutex::new(Alerts::default()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()) }
+        Self { store: Mutex::new(store), client: mm_sources::client(), home, alerts: Mutex::new(Alerts::default()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()), after: Mutex::new(None) }
     }
 
     /// The store, for the window's simple reads and writes. Never hold it across an await.
@@ -220,16 +222,26 @@ impl Service {
 
     /// Downloads whatever history is missing for one symbol. Returns true when anything new came.
     pub async fn ensure_history(&self, symbol: &str) -> Result<bool> {
+        self.ensure_intervals(symbol, false).await
+    }
+
+    /// Only the daily history (for shares the "what happened next" page measures), topped up
+    /// daily.
+    pub async fn ensure_daily(&self, symbol: &str) -> Result<bool> {
+        self.ensure_intervals(symbol, true).await
+    }
+
+    async fn ensure_intervals(&self, symbol: &str, daily_only: bool) -> Result<bool> {
         let now = Utc::now().timestamp();
         // (interval, first download, refresh after seconds, overlap when topping up)
         let plan: [(Interval, &str, i64, i64); 4] = [
-            (Interval::D1, "max", 6 * 3600, 10 * 86400),
+            (Interval::D1, "max", if daily_only { 86400 } else { 6 * 3600 }, 10 * 86400),
             (Interval::Mo1, "max", 86400, 62 * 86400),
             (Interval::H1, "730d", 3600, 2 * 86400),
             (Interval::M5, "60d", 1800, 86400),
         ];
         let mut changed = false;
-        for (iv, full, stale, overlap) in plan {
+        for (iv, full, stale, overlap) in plan.into_iter().take(if daily_only { 1 } else { 4 }) {
             let code = iv.code();
             let (fetched, last) = {
                 let s = self.store();

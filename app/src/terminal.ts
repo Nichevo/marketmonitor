@@ -9,6 +9,8 @@ import { destroyEconomy, renderEconomy } from "./economy";
 import { renderCompany } from "./company";
 import { renderCongress, renderCongressBox } from "./congress";
 import { renderAfter } from "./after";
+import { destroyG2, g2Open, g2Pane, g2State, g2Style, mountG2, setG2 } from "./chart2";
+import { renderRegimeBox, renderRisk } from "./models";
 import { getFeed, renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
@@ -17,7 +19,7 @@ import type { WatchInfo } from "./types";
 import { resetLayout, setupLayout } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, sortValue, sorted } from "./watchcols";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after";
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk";
 
 const S = {
   info: null as AppInfo | null,
@@ -289,6 +291,9 @@ function openCompany(sym: string) {
 /** What CONG was typed with (a ticker or a member's name), for the next Congress page. */
 let congArg = "";
 
+/** The RISK page tab asked for (CORR, MIX or VS). */
+let riskTab: "corr" | "mix" | "vs" | undefined;
+
 /** The country asked for with ECON US, for the next Economy page. */
 let ecoCountry = "";
 
@@ -298,6 +303,7 @@ function show(v: View) {
   const el = $("#view");
   studio?.destroy();
   studio = null;
+  destroyG2();
   destroyEconomy();
   if (v === "work") renderWork(el);
   else if (v === "wall") { el.innerHTML = `<div class="wall"></div>`; renderWall(); }
@@ -308,6 +314,7 @@ function show(v: View) {
   else if (v === "co") renderCompany(el, coSymbol || S.symbol, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
   else if (v === "cong") { renderCongress(el, { openSymbol, setStatus }, congArg).catch((e) => setStatus(String(e))); congArg = ""; }
   else if (v === "after") renderAfter(el, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
+  else if (v === "risk") { renderRisk(el, { openSymbol, setStatus }, riskLists(), S.list, riskTab).catch((e) => setStatus(String(e))); riskTab = undefined; }
   else if (v === "eco") { renderEconomy(el, ecoCountry || undefined).catch((e) => setStatus(String(e))); ecoCountry = ""; }
   else renderHelp(el);
   renderTape();
@@ -326,9 +333,10 @@ function renderWork(el: HTMLElement) {
       ${pane("MV", "MOVERS", "p-movers", `<button id="mv-pin" class="tool" title="Show movers on the pinned side panel">PIN</button><button id="mv-set" class="tool">LIST</button>`)}
       ${pane("CG", "CONGRESS", "p-cong", `<span class="cg-tabs"></span><button id="cg-full" title="All US Congress trades (CONG)">FULL</button>`)}
     </div>
-    <section class="pane" style="grid-area:g" id="p-studio">
+    <div class="col mid" style="grid-area:g">
+    <section class="pane grow" id="p-studio">
       <header><span class="code">G1</span><span class="title">CHART STUDIO</span><span class="sp"></span>
-        <button id="st-co" title="Company details: what it does, value, figures by year, dates (DES)">CO</button><button id="st-pin" title="Pin this chart to the side panel (F6)">PIN</button><button id="st-reload" title="Download this history again">RELOAD</button></header>
+        <button id="st-g2" class="${g2State().on ? "on" : ""}" title="A second chart under this one (G2)">G2</button><button id="st-co" title="Company details: what it does, value, figures by year, dates (DES)">CO</button><button id="st-pin" title="Pin this chart to the side panel (F6)">PIN</button><button id="st-reload" title="Download this history again">RELOAD</button></header>
       <div class="studio-head"></div>
       <div class="ev-strip"></div>
       <div class="toolbar">
@@ -336,12 +344,14 @@ function renderWork(el: HTMLElement) {
         <span class="sep"></span>
         <button class="tool sty" data-s="candles">CANDLE</button><button class="tool sty" data-s="line">LINE</button><button class="tool sty" data-s="area">AREA</button>
         <span class="sep"></span>
-        ${(["sma20", "sma50", "sma200", "bb", "vol", "rsi", "macd", "sr", "trend", "sig", "log", "ev", "news", "cong"] as (keyof Overlays)[]).map((k) => `<button class="tool ov" data-o="${k}" ${k === "ev" ? `title="Results, dividends, splits, annual reports, and the big releases and rate decisions for this market"` : k === "news" ? `title="News stories from Newsdesk"` : k === "cong" ? `title="US Congress members' trades in this share (▲C bought, ▼C sold; daily and longer charts)"` : ""}>${{ sma20: "MA20", sma50: "MA50", sma200: "MA200", bb: "BOLL", vol: "VOL", rsi: "RSI", macd: "MACD", sr: "S/R", trend: "TREND", sig: "SIGNALS", log: "LOG", ev: "EVENTS", news: "NEWS DOTS", cong: "CONGRESS" }[k]}</button>`).join("")}
+        ${(["sma20", "sma50", "sma200", "kal", "mkt", "bb", "vol", "rsi", "macd", "sr", "trend", "sig", "log", "ev", "news", "cong"] as (keyof Overlays)[]).map((k) => `<button class="tool ov" data-o="${k}" ${k === "ev" ? `title="Results, dividends, splits, annual reports, and the big releases and rate decisions for this market"` : k === "news" ? `title="News stories from Newsdesk"` : k === "cong" ? `title="US Congress members' trades in this share (▲C bought, ▼C sold; daily and longer charts)"` : k === "mkt" ? `title="The S&amp;P 500 (or the home market: Settings) drawn from the share's price at the left edge: share above the line = ahead of the market since then. Daily and longer charts"` : k === "kal" ? `title="Kalman trend: a smooth trend line that follows the price with less lag than a moving average"` : ""}>${{ sma20: "MA20", sma50: "MA50", sma200: "MA200", kal: "KALMAN", mkt: "VS MKT", bb: "BOLL", vol: "VOL", rsi: "RSI", macd: "MACD", sr: "S/R", trend: "TREND", sig: "SIGNALS", log: "LOG", ev: "EVENTS", news: "NEWS DOTS", cong: "CONGRESS" }[k]}</button>`).join("")}
         <span class="sep"></span>
         <button class="tool" id="dr-line" title="Draw a trend line: click start then end">╱ LINE</button><button class="tool" id="dr-h" title="Draw a level">― LEVEL</button><button class="tool" id="dr-clear">CLEAR</button>
       </div>
       <div class="chart-wrap"><div class="chart-el"></div><div class="legend"></div><div class="drawing-hint" style="display:none"></div></div>
     </section>
+    ${g2State().on ? g2Pane() : ""}
+    </div>
     <div class="bottom" style="grid-area:b">
     <section class="pane" id="p-read">
       <header><span class="code">TR</span><span class="title">TREND READ</span><span class="sp"></span><span class="code">LV</span><span class="title">LONG VIEW</span></header>
@@ -355,6 +365,7 @@ function renderWork(el: HTMLElement) {
     <div class="col" style="grid-area:r">
       ${pane("M1", "WORLD MARKETS", "p-markets", "", "grow")}
       ${pane("X1", "MACRO BOARD", "p-macro", "", "grow")}
+      ${pane("RG", "REGIME", "p-regime", `<span class="muted" title="Calm, normal or stressed, from a hidden Markov model fitted on each market's daily moves">MARKET MOOD</span>`)}
     </div>
   </div>`;
 
@@ -379,6 +390,7 @@ function renderWork(el: HTMLElement) {
     toast(on ? "Movers added to the pinned panel (F7 opens it)" : "Movers taken off the pinned panel");
   };
   $("#st-pin").onclick = () => pinCurrent();
+  $("#st-g2").onclick = () => toggleG2();
   $("#st-co").onclick = () => openCompany(S.symbol);
   $("#st-reload").onclick = async () => { setStatus(`Downloading ${S.symbol} again…`); await api.redownload(S.symbol); loadSymbol(S.symbol, true); };
 
@@ -396,7 +408,9 @@ function renderWork(el: HTMLElement) {
   document.querySelectorAll<HTMLButtonElement>(".sty").forEach((b) => (b.onclick = () => {
     studio!.style = b.dataset.s as Style;
     api.setSetting("chart_style", studio!.style);
+    S.settings.chart_style = studio!.style;
     studio!.render(true);
+    g2Style(studio!.style);
     syncTools();
   }));
   document.querySelectorAll<HTMLButtonElement>(".ov").forEach((b) => (b.onclick = () => {
@@ -418,7 +432,17 @@ function renderWork(el: HTMLElement) {
   renderMacro();
   renderMovers();
   loadSymbol(S.symbol, true);
+  mountG2({ g1Symbol: () => S.symbol, setStatus, close: () => toggleG2(false), style: () => (S.settings.chart_style as Style) || "candles" });
+  loadRegimes();
 }
+
+function loadRegimes() {
+  const box = document.querySelector<HTMLElement>("#p-regime");
+  if (box) renderRegimeBox(box, { openSymbol, setStatus });
+}
+
+/** The watchlists for the RISK pages. */
+const riskLists = () => S.lists.map((l) => ({ id: l.id, name: l.name, symbols: l.items.map((i) => i.symbol).filter(Boolean) }));
 
 function quoteRow(sym: string, name: string, opts: { spark?: boolean; itemId?: number } = {}) {
   const q = S.quotes.get(sym);
@@ -659,6 +683,13 @@ function openSymbol(sym: string) {
   if (!sym) return;
   if (S.view !== "work") show("work");
   loadSymbol(sym, true);
+}
+
+/** Shows or hides G2 under the chart studio. A new G2 starts on G1's share over a longer range. */
+function toggleG2(on = !g2State().on, symbol?: string) {
+  const was = g2State();
+  setG2({ on, ...(symbol ? { symbol } : on && !was.on ? { symbol: S.symbol, range: S.range === "5Y" || S.range === "10Y" ? "MAX" : "5Y" } : {}) });
+  if (S.view === "work") show("work");
 }
 
 function setRange(r: string) {
@@ -949,12 +980,17 @@ function renderSettings(el: HTMLElement) {
       <label>FRED API key <input type="password" style="width:320px" data-k="fred_api_key" value="${esc(s.fred_api_key ?? "")}" placeholder="32 letters and digits"> <span class="muted">free from <a href="#" data-web="https://fredaccount.stlouisfed.org/apikeys">fredaccount.stlouisfed.org</a>; FRED turns away direct downloads, so tiles Worldmodel doesn't cover need it. Kept only on this PC.</span></label>
       <label>Economy series <input type="text" style="width:320px" data-k="econ_series" value="${esc(s.econ_series ?? "")}" placeholder="nz_cpi=CPALTT01NZQ659N; us_10y=GS10"> <span class="muted">swap the FRED series behind an Economy (F12) tile; the tile's tooltip shows its key and series</span></label>
     </div>
+    <div class="box"><h4>Research</h4>
+      <label><input type="checkbox" data-k="sec" data-on="on" data-off="off" ${s.sec !== "off" ? "checked" : ""}> Read US company announcements (SEC 8-K lists) for What happened next (AFTER)</label>
+      <label>SEC contact <input type="text" style="width:260px" data-k="sec_contact" value="${esc(s.sec_contact ?? "")}" placeholder="an email address"> <span class="muted">the SEC asks programs to name a contact and may refuse without one; sent only to sec.gov</span></label>
+      <label>Regime markets <input type="text" style="width:260px" data-k="regime_symbols" value="${esc(s.regime_symbols ?? "^GSPC,^NZ50,^AXJO")}"> <span class="muted">markets read as calm, normal or stressed in the REGIME box</span></label>
+    </div>
     <div class="box"><h4>Coming in later versions</h4><div class="muted">Economy and sector context from worldmodel.</div></div>
     <div class="muted">MarketMonitor ${esc(S.info?.version ?? "")}. Prices from Yahoo Finance (unofficial, can be delayed), Stooq as a fallback for US daily history.</div>
   </div></section></div>`;
   el.querySelectorAll<HTMLElement>("[data-web]").forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); api.openWeb(a.dataset.web!).catch(() => undefined); }));
   el.querySelectorAll<HTMLInputElement>("input[data-k], select[data-k]").forEach((i) => (i.onchange = async () => {
-    const v = i.type === "checkbox" ? (i.checked ? "1" : "0") : i.value;
+    const v = i.type === "checkbox" ? (i.checked ? i.dataset.on ?? "1" : i.dataset.off ?? "0") : i.value;
     await api.setSetting(i.dataset.k!, v);
     S.settings[i.dataset.k!] = v;
     applyTape();
@@ -988,6 +1024,11 @@ function renderHelp(el: HTMLElement) {
     ["ECON / ECON US / ECON UK", "Economy page for a country (F12): NZ US AU EU UK JP CN CA"],
     ["CONG / CONG NVDA / CONG smith", "US Congress members' share trades: all, one share, or one member"],
     ["AFTER", "What happened next: what shares did after each kind of event, against their market"],
+    ["VS", "Every share in the list against the S&P 500 (or its home market) over 1W to 5Y: bars, lines and a table"],
+    ["CORR", "How the shares in a list move together, and how that has changed (DCC-GARCH correlations)"],
+    ["MIX", "Suggested mixes of the shares in a list: equal, by market value, least risk, Black-Litterman with your views"],
+    ["G2", "A second chart under the chart studio; G2 NVDA opens NVDA in it"],
+    ["KALMAN, VSM", "Chart lines: Kalman trend; the S&P 500 drawn from the share's price at the left edge"],
     ["DES / DES FPH.NZ", "Company details for the chart on screen or a symbol (also CO on the chart, or right-click)"],
     ["NEWS", "News page (F11): your watchlist companies, markets and finance, the share on screen"],
     ["EVENTS / MARKS", "Show or hide company dates and big releases (EVENTS) or news dots (MARKS) on the chart"],
@@ -1000,6 +1041,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>Calendar (F10).</b> A month at a glance: central bank decisions (highlighted), data releases with forecast, previous and actual figures, public holidays (hatched), and results and dividend dates for the companies in your watchlists. Times and dates are New Zealand time, so US releases show on the NZ morning they land. Filter by economy and impact; click a day for the details, double-click a company to chart it.</p>
     <p><b>Company (DES).</b> Press CO on the chart, right-click a share, or type <code>DES NVDA</code>. What the company does, its staff and leaders; size and value (market value, P/E, yield, price to book, beta, 52-week range); analysts' view and target; who owns it; figures by year or quarter (revenue, margins, profit, free cash flow, cash, debt, equity, shares) with growth; next results and ex-dividend dates, recent results against forecast, dividends, reports filed, and its Newsdesk stories. Details come from Yahoo Finance, saved for a day (REFRESH downloads again).</p>
     <p><b>Congress trades (CONG).</b> Share trades by US House and Senate members, from the Periodic Transaction Reports they must file within 45 days under the STOCK Act. Bought and sold by month, the members and shares with the most trading, and every trade; click a member or share to filter, double-click a trade for its chart. The CG box on the workspace shows the latest trades in your watchlist shares, the share on screen, or everyone; CONGRESS on the chart marks them (▲C bought, ▼C sold). Amounts are only disclosed as ranges, so totals use the middle of each range. Reports come from the House Clerk and Senate eFD sites (paper filings are scans and can't be read); the first download takes a few hours, then new reports are checked every few hours. Set <code>congress</code> to <code>off</code> in Settings to stop it.</p>
+    <p><b>Market models.</b> All worked out on this PC from saved daily prices. The REGIME box reads each market as calm, normal or stressed with a hidden Markov model fitted on about ten years of daily moves (markets set in Settings), with the last year as a coloured strip. Watchlist columns VOL (how jumpy a share is now, EWMA) and STRETCH (how far the price sits from its own six-month mean in usual spreads, Ornstein-Uhlenbeck; * when it has been trending rather than pulled back), and VS MKT 1M / 1Y (lead over the market in percentage points); COLS has Risk and Vs market presets. The chart's KALMAN line is a smooth trend with less lag than a moving average; VS MKT draws the S&amp;P 500 (or the home market) starting at the share's price at the left edge, so above the line means ahead of the market since then. VS lists every share against the market; CORR shows correlations now, a year ago and usually; MIX suggests mixes. Suggestions from past prices, not advice; prices only, no dividends.</p>
     <p><b>What happened next (AFTER).</b> Pick a kind of event and see what the share typically did over the next week, month, 3 months, 6 months and year, against its market (S&amp;P 500 for US shares, NZX 50 for NZ, ASX 200 for Australia). Events: US Congress members' buys and sells (from the day they were reported, and from the member's own trade date, broken down by member, party, chamber, size); company results that beat or missed; US company announcements by type (SEC 8-K: results, bosses changing, takeovers, major agreements, restatements...); chart signals (RSI, moving-average crosses, 52-week highs and lows); and news stories by kind. Every figure shows how many cases it rests on; under 30, or when the result could easily be chance, it is faded and says so. Prices for every share involved download in the background (daily only). US announcements come from the SEC; set <code>sec_contact</code> in Settings to an email the SEC can reach if it refuses (it asks programs to name a contact), or <code>sec</code> to <code>off</code>. Past patterns, not predictions.</p>
     <p><b>Economy (F12).</b> Headline figures for New Zealand, the US, Australia, the euro area, the UK, Japan, China and Canada: rates, inflation, house prices, jobs and growth. Each tile shows the latest figure, its change, a five-year graph, where it sits in its ten-year range, and notes such as "Highest since 2008" or "Up 4 in a row". Click a tile for its whole history (2Y to MAX); right-click another, or use COMPARE, to draw a second line (for example the 10-year rate against inflation, or NZ against US unemployment). Below: the country's recent releases against forecast with how its currency and share index moved that day, and what's coming up. Figures come from FRED (St. Louis Fed), saved in the data folder and checked twice a day; they come from Worldmodel when it is running (Settings, <code>Worldmodel address</code>), and from FRED for the rest, which needs a free API key (Settings, <code>FRED API key</code>). To use a different FRED series for a tile, set <code>econ_series</code> in Settings, e.g. <code>nz_cpi=CPALTT01NZQ659N</code>.</p>
     <p><b>Events and news on charts.</b> EVENTS marks results (R, square), dividends (D), splits (S), annual and quarterly reports (AR, Q) above the bars, and the big releases and rate decisions for the share's own market (OCR, FED, CPI, GDP, JOBS) below them. NEWS marks Newsdesk stories (N; bigger for market-moving news). Point at a bar to read what happened. The strip under the price lists what is coming up.</p>
@@ -1059,7 +1101,7 @@ function setupCommandLine() {
   });
 }
 
-const OVERLAY_WORDS: Record<string, keyof Overlays> = { MA20: "sma20", MA50: "sma50", MA200: "sma200", BOLL: "bb", BB: "bb", RSI: "rsi", MACD: "macd", VOL: "vol", LOG: "log", SR: "sr", "S/R": "sr", TREND: "trend", SIGNALS: "sig", EVENTS: "ev", EV: "ev", MARKS: "news" };
+const OVERLAY_WORDS: Record<string, keyof Overlays> = { MA20: "sma20", MA50: "sma50", MA200: "sma200", KALMAN: "kal", KAL: "kal", VSM: "mkt", BOLL: "bb", BB: "bb", RSI: "rsi", MACD: "macd", VOL: "vol", LOG: "log", SR: "sr", "S/R": "sr", TREND: "trend", SIGNALS: "sig", EVENTS: "ev", EV: "ev", MARKS: "news" };
 
 async function run(raw: string) {
   const [w0, ...rest] = raw.trim().split(/\s+/);
@@ -1076,6 +1118,14 @@ async function run(raw: string) {
       case "NEWS": case "N": return show("news");
       case "CONG": case "CONGRESS": case "POL": congArg = arg.trim(); return show("cong");
       case "AFTER": case "NEXT": case "STATS": return show("after");
+      case "CORR": case "RISK": riskTab = "corr"; return show("risk");
+      case "MIX": case "MIXES": case "BL": riskTab = "mix"; return show("risk");
+      case "VS": case "VSMKT": case "RELATIVE": riskTab = "vs"; return show("risk");
+      case "G2": {
+        if (arg.trim()) { if (S.view !== "work") show("work"); if (g2State().on) return g2Open(resolveSymbol(arg.trim(), [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])])); return toggleG2(true, resolveSymbol(arg.trim(), [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])])); }
+        return toggleG2();
+      }
+      case "REGIME": case "REGIMES": if (S.view !== "work") show("work"); return loadRegimes();
       case "DES": case "CO": case "COMPANY": return openCompany(U.trim() || S.symbol);
       case "ECON": case "ECONOMY": case "ECO": {
         const c = U.split(/\s+/)[0] ?? "";

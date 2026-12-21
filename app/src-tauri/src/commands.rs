@@ -164,6 +164,34 @@ pub async fn after(st: St<'_>, query: mm_service::after::AfterQuery) -> Res<mm_s
     Ok(st.svc.after_view(&query))
 }
 
+/// Calm / normal / stressed readings for the regime markets (workspace box).
+#[tauri::command]
+pub async fn regimes(st: St<'_>) -> Res<Vec<mm_service::models::RegimeRead>> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.regime_view()).await.map_err(e)
+}
+
+/// Changing correlations between shares (DCC-GARCH on daily or weekly returns).
+#[tauri::command]
+pub async fn correlations(st: St<'_>, query: mm_service::models::CorrQuery) -> Res<mm_service::models::CorrView> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.correlations(&query)).await.map_err(e)
+}
+
+/// Suggested mixes of the shares in a list (Markowitz, Black-Litterman).
+#[tauri::command]
+pub async fn mix(st: St<'_>, query: mm_service::models::MixQuery) -> Res<mm_service::models::MixView> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.mix(&query)).await.map_err(e)
+}
+
+/// Every share in a list against the S&P 500 (or each one's home market).
+#[tauri::command]
+pub async fn vs_market(st: St<'_>, query: mm_service::models::VsQuery) -> Res<mm_service::models::VsView> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.vs_market_view(&query)).await.map_err(e)
+}
+
 /// Low, middle and high price scenarios for the sliders' values (no network).
 #[tauri::command]
 pub fn forecast(inputs: mm_core::forecast::Inputs) -> mm_core::forecast::Forecast {
@@ -420,6 +448,10 @@ const SETTINGS: &[(&str, &str)] = &[
     ("ollama_url", "http://127.0.0.1:11434"),
     ("report_model", ""),
     ("report_pause_newsdesk", "1"),
+    ("sec", "on"),
+    ("sec_contact", ""),
+    ("regime_symbols", "^GSPC,^NZ50,^AXJO"),
+    ("vs_market", "sp500"),
 ];
 
 #[tauri::command]

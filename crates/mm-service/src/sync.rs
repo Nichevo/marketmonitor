@@ -37,6 +37,8 @@ pub struct Service {
     pub(crate) problems: Mutex<std::collections::BTreeMap<String, String>>,
     /// Measured cases for the "what happened next" page, rebuilt in the background.
     pub(crate) after: Mutex<Option<std::sync::Arc<crate::after::Cache>>>,
+    /// The last correlation fit, reused while the shares and closes stay the same.
+    pub(crate) corr: Mutex<Option<std::sync::Arc<crate::models::CorrCache>>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -89,6 +91,50 @@ pub fn with_today(symbol: &str, mut daily: Vec<Bar>, m5: &[Bar]) -> Vec<Bar> {
     daily
 }
 
+/// Daily bars made from hourly ones, by the exchange's own trading date, for days the daily
+/// history doesn't have. Yahoo serves some indices (the CSI 300) with only today's daily bar but
+/// years of hourly bars; real daily bars are kept wherever they exist.
+pub fn fill_daily(symbol: &str, daily: Vec<Bar>, hourly: &[Bar]) -> Vec<Bar> {
+    if hourly.is_empty() {
+        return daily;
+    }
+    let ex = exchange_of(symbol);
+    let date = |t: i64| DateTime::<Utc>::from_timestamp(t, 0).unwrap_or_default().with_timezone(&ex.tz).date_naive();
+    let have: std::collections::HashSet<_> = daily.iter().map(|b| date(b.t)).collect();
+    let mut made: Vec<Bar> = Vec::new();
+    let mut cur: Option<(chrono::NaiveDate, Bar)> = None;
+    for h in hourly {
+        let d = date(h.t);
+        match cur.as_mut() {
+            Some((cd, b)) if *cd == d => {
+                b.h = b.h.max(h.h);
+                b.l = b.l.min(h.l);
+                b.c = h.c;
+                b.v += h.v;
+            }
+            _ => {
+                if let Some((cd, b)) = cur.take() {
+                    if !have.contains(&cd) {
+                        made.push(b);
+                    }
+                }
+                cur = Some((d, *h));
+            }
+        }
+    }
+    if let Some((cd, b)) = cur {
+        if !have.contains(&cd) {
+            made.push(b);
+        }
+    }
+    if made.is_empty() {
+        return daily;
+    }
+    made.extend(daily);
+    made.sort_by_key(|b| b.t);
+    made
+}
+
 fn quote_from(meta: &yahoo::Meta, now: i64) -> Quote {
     Quote {
         symbol: meta.symbol.clone(),
@@ -126,7 +172,7 @@ impl Service {
     }
 
     pub fn with_store(store: Store, home: PathBuf) -> Self {
-        Self { store: Mutex::new(store), client: mm_sources::client(), home, alerts: Mutex::new(Alerts::default()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()), after: Mutex::new(None) }
+        Self { store: Mutex::new(store), client: mm_sources::client(), home, alerts: Mutex::new(Alerts::default()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None) }
     }
 
     /// The store, for the window's simple reads and writes. Never hold it across an await.
@@ -285,7 +331,11 @@ impl Service {
     }
 
     fn daily_now(&self, s: &Store, symbol: &str) -> Result<Vec<Bar>> {
-        let daily = s.bars(symbol, "1d", None)?;
+        let mut daily = s.bars(symbol, "1d", None)?;
+        // Short daily history (some indices): fill from the hourly bars.
+        if daily.len() < 60 {
+            daily = fill_daily(symbol, daily, &s.bars(symbol, "60m", None)?);
+        }
         let since = Utc::now().timestamp() - 4 * 86400;
         Ok(with_today(symbol, daily, &s.bars(symbol, "5m", Some(since))?))
     }
@@ -295,10 +345,26 @@ impl Service {
         let (stored, extra) = match range {
             Range::M1 => (s.bars(symbol, "60m", Some(now.timestamp() - 120 * 86400))?, s.bars(symbol, "5m", Some(now.timestamp() - 31 * 86400))?),
             Range::D1 | Range::D5 => (s.bars(symbol, "5m", Some(now.timestamp() - 14 * 86400))?, vec![]),
-            Range::Max => (s.bars(symbol, "1mo", None)?, vec![]),
+            Range::Max => {
+                let m = s.bars(symbol, "1mo", None)?;
+                // Too few monthly bars (see fill_daily): weekly bars from the daily ones.
+                if m.len() < 24 { (charts::weekly(&self.daily_now(&s, symbol)?), vec![]) } else { (m, vec![]) }
+            }
             _ => (self.daily_now(&s, symbol)?, vec![]),
         };
-        Ok(charts::build(symbol, range, &stored, &extra, now))
+        let mut c = charts::build(symbol, range, &stored, &extra, now);
+        // The market line (button VS MKT): daily and longer charts only.
+        let home = s.setting("vs_market").ok().flatten().is_some_and(|v| v == "home");
+        let mk = if home { benchmark_for(symbol) } else { "^GSPC" };
+        if !range.is_intraday() && mk != symbol {
+            let m = if range == Range::Max { s.bars(mk, "1mo", None)? } else { self.daily_now(&s, mk)? };
+            if !m.is_empty() {
+                c.market = charts::align_closes(&c.bars, &m);
+                c.market_symbol = Some(mk.to_string());
+                c.market_name = Some(defaults::label_for(mk).unwrap_or(mk).to_string());
+            }
+        }
+        Ok(c)
     }
 
     pub fn analysis(&self, symbol: &str) -> Result<Analysis> {
@@ -371,6 +437,24 @@ impl Service {
         let mine: Vec<Quote> = quotes.iter().filter(|q| watched.contains(&q.symbol)).cloned().collect();
         let names: HashMap<String, String> = mine.iter().map(|q| (q.symbol.clone(), q.name.clone().unwrap_or_else(|| q.symbol.clone()))).collect();
         self.alerts.lock().unwrap_or_else(|e| e.into_inner()).check(&mine, step, |s| names.get(s).cloned().unwrap_or_else(|| s.to_string()))
+    }
+}
+
+#[cfg(test)]
+mod fill_tests {
+    use super::*;
+
+    #[test]
+    fn daily_bars_from_hourly_where_missing() {
+        // Shanghai: 01:30 and 03:30 UTC are the same trading date (09:30, 11:30 local).
+        let h = |t: i64, c: f64| Bar { t, o: c, h: c + 1.0, l: c - 1.0, c, v: 10.0 };
+        let day = 86_400;
+        let hourly = vec![h(5400, 100.0), h(12600, 102.0), h(day + 5400, 103.0), h(day + 12600, 101.0)];
+        let real = vec![Bar { t: day + 5400, o: 1.0, h: 1.0, l: 1.0, c: 1.0, v: 1.0 }];
+        let got = fill_daily("000300.SS", real, &hourly);
+        assert_eq!(got.len(), 2);
+        assert_eq!((got[0].o, got[0].h, got[0].l, got[0].c, got[0].v), (100.0, 103.0, 99.0, 102.0, 20.0));
+        assert_eq!(got[1].c, 1.0, "the real daily bar is kept");
     }
 }
 

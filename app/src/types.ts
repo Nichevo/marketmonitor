@@ -43,6 +43,10 @@ export interface ChartData {
   sma20: (number | null)[];
   sma50: (number | null)[];
   sma200: (number | null)[];
+  /** Kalman trend: smoothed price and its daily change in percent. */
+  kalman: ([number, number] | null)[];
+  /** The market to compare with and its close as of each bar (daily and longer charts). */
+  market_symbol?: string | null; market_name?: string | null; market?: (number | null)[];
   bands: (Band | null)[];
   rsi: (number | null)[];
   macd: (Macd | null)[];
@@ -227,7 +231,27 @@ export interface WatchInfo {
   market_cap: number | null; market_cap_usd: number | null; currency: string | null; pe: number | null; forward_pe: number | null;
   dividend_yield: number | null; beta: number | null; revenue_growth: number | null; profit_margin: number | null;
   to_target: number | null; recommendation: string | null; place52: number | null;
+  vol: number | null; vol_place: number | null; stretch: number | null; half_life: number | null; mean_price: number | null;
+  vs_1m: number | null; vs_1y: number | null;
 }
+
+export interface VsRow { symbol: string; market: string; excess: (number | null)[]; ret: (number | null)[]; beta: number | null; corr: number | null; path: number[]; lead: number[] }
+export interface VsView { periods: string[]; period: number; market: string; own_market: boolean; market_ret: (number | null)[]; days: number[]; market_path: number[]; rows: VsRow[]; skipped: string[]; status: string }
+
+/** Calm (0) / normal (1) / stressed (2) reading for a market (hidden Markov model). */
+export interface RegimeRead {
+  symbol: string; name: string; state: number; probs: number[]; days_in: number;
+  ret: number[]; vol: number[]; stay: number[]; strip: number[]; last_day: number; years: number;
+}
+export interface CorrQuery { symbols: string[]; days?: number; weekly?: boolean; pair?: [number, number] | null }
+export interface CorrView {
+  symbols: string[]; missing: string[]; returns: number; weekly: boolean; a: number; b: number;
+  now: number[][]; year_ago: number[][]; usual: number[][]; days: number[]; average: number[]; pair: number[] | null; status: string;
+}
+export interface MixQuery { symbols: string[]; cap?: number; views?: { symbol: string; ret: number; confidence: number }[]; use_targets?: boolean; days?: number }
+export interface MixRow { symbol: string; past: number; vol: number; implied: number; blended: number; market_w: number; view: number | null }
+export interface Mix { key: string; name: string; note: string; weights: number[]; ret: number; vol: number; past: number }
+export interface MixView { symbols: string[]; missing: string[]; skipped: string[]; rows: MixRow[]; mixes: Mix[]; avg_corr: number; years: number; cap: number; status: string }
 
 /** A US Congress member's share trade, from their Periodic Transaction Report. */
 export interface CongressTrade {

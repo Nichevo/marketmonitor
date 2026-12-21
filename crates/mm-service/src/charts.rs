@@ -107,6 +107,13 @@ pub struct ChartData {
     pub sma20: Vec<Option<f64>>,
     pub sma50: Vec<Option<f64>>,
     pub sma200: Vec<Option<f64>>,
+    /// Kalman-filter trend: the smoothed price and its daily change in percent.
+    pub kalman: Vec<Option<(f64, f64)>>,
+    /// The market to compare with (S&P 500, or the home market) and its close as of each bar
+    /// (empty on intraday charts and on the market's own chart).
+    pub market_symbol: Option<String>,
+    pub market_name: Option<String>,
+    pub market: Vec<Option<f64>>,
     pub bands: Vec<Option<Band>>,
     pub rsi: Vec<Option<f64>>,
     pub macd: Vec<Option<Macd>>,
@@ -192,6 +199,8 @@ pub fn build(symbol: &str, range: Range, stored: &[Bar], extra: &[Bar], now: Dat
     let sma20 = cut(sma(&c, 20));
     let sma50 = cut(sma(&c, 50));
     let sma200 = cut(sma(&c, 200));
+    let kalman = mm_core::models::kalman_trend(&c).into_iter().enumerate().map(|(i, (l, sl))| (i >= 10).then_some((l, sl * 100.0))).collect::<Vec<_>>();
+    let kalman = if kalman.len() == c.len() { kalman[start..].to_vec() } else { vec![None; c.len() - start] };
     let bands = bollinger(&c, 20, 2.0)[start..].to_vec();
     let rsi = cut(rsi(&c, 14));
     let macd = macd(&c, 12, 26, 9)[start..].to_vec();
@@ -205,11 +214,37 @@ pub fn build(symbol: &str, range: Range, stored: &[Bar], extra: &[Bar], now: Dat
     };
     let high = bars.iter().map(|b| b.h).reduce(f64::max);
     let low = bars.iter().map(|b| b.l).reduce(f64::min);
-    ChartData { symbol: symbol.to_string(), range, bar_label: range.bar_label(), bars, sma20, sma50, sma200, bands, rsi, macd, change_pct, high, low }
+    ChartData { symbol: symbol.to_string(), range, bar_label: range.bar_label(), bars, sma20, sma50, sma200, kalman, market_symbol: None, market_name: None, market: vec![], bands, rsi, macd, change_pct, high, low }
+}
+
+/// A market's close as of each bar: the last market close before the next bar starts (so a
+/// weekly or monthly bar gets the market's close at the end of that week or month), carried
+/// over days the market was shut.
+pub fn align_closes(bars: &[Bar], market: &[Bar]) -> Vec<Option<f64>> {
+    let day = |t: i64| (t + 43_200).div_euclid(86_400);
+    bars.iter()
+        .enumerate()
+        .map(|(i, b)| {
+            let until = bars.get(i + 1).map(|n| day(n.t) - 1).unwrap_or(i64::MAX).max(day(b.t));
+            let k = market.partition_point(|m| day(m.t) <= until);
+            (k > 0).then(|| market[k - 1].c)
+        })
+        .collect()
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn market_closes_line_up_by_date() {
+        let b = |d: i64, c: f64| Bar { t: d * 86_400, o: c, h: c, l: c, c, v: 0.0 };
+        let share = vec![b(1, 10.0), b(2, 11.0), b(3, 12.0), b(10, 13.0)];
+        let market = vec![b(0, 99.0), b(1, 100.0), b(3, 103.0), b(7, 107.0), b(9, 109.0)];
+        let got = align_closes(&share, &market);
+        // Day 2 the market was shut: day 1's close carried. Day 3's bar takes the market's last
+        // close before day 10 (day 9), as a weekly bar would.
+        assert_eq!(got, vec![Some(100.0), Some(100.0), Some(109.0), Some(109.0)]);
+    }
+
     use super::*;
 
     fn daily(n: usize, from: i64) -> Vec<Bar> {

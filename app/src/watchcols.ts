@@ -31,6 +31,10 @@ export const COLS: Col[] = [
   { key: "target", head: "TO TARGET", help: "Upside to the analysts' average target", show: (i) => sp(i.to_target, 0), value: (i) => i.to_target ?? null, tone: (i) => i.to_target ?? null },
   { key: "rec", head: "ANALYSTS", help: "The analysts' average view", show: (i) => esc(REC[i.recommendation ?? ""] ?? "—"), value: (i) => i.recommendation ?? null },
   { key: "r52", head: "52W", help: "Where the price sits between its 52-week low (0%) and high (100%)", show: (i) => pc(i.place52, 0), value: (i) => i.place52 ?? null },
+  { key: "vol", head: "VOL", help: "How jumpy the share is now: yearly volatility from daily moves, recent days counting most (EWMA). Hover for where it sits in its last-year range", show: (i) => (i.vol == null ? "—" : `<span title="${i.vol_place == null ? "" : `${(i.vol_place * 100).toFixed(0)}% of the way from its calmest to its jumpiest in the last year`}">${(i.vol * 100).toFixed(0)}%${i.vol_place != null && i.vol_place > 0.8 ? "▲" : i.vol_place != null && i.vol_place < 0.2 ? "▽" : ""}</span>`), value: (i) => i.vol ?? null },
+  { key: "stretch", head: "STRETCH", help: "How far the price sits above (+) or below (−) its own six-month mean, in its usual spreads (Ornstein-Uhlenbeck). Past ±2 is unusual. Hover for the mean and how fast gaps have closed", show: (i) => (i.stretch == null ? "—" : `<span title="mean ${i.mean_price?.toFixed(2) ?? "—"}${i.half_life ? ` · gaps have halved in about ${Math.round(i.half_life)} trading days` : " · not pulled back to a mean lately (trending)"}">${i.stretch > 0 ? "+" : ""}${i.stretch.toFixed(1)}${i.half_life ? "" : "*"}</span>`), value: (i) => i.stretch ?? null },
+  { key: "vs1m", head: "VS MKT 1M", help: "Lead over the market (S&P 500, or each share's home market: Settings) over the last month, in percentage points; price only, no dividends", show: (i) => sp(i.vs_1m, 1), value: (i) => i.vs_1m ?? null, tone: (i) => i.vs_1m ?? null },
+  { key: "vs1y", head: "VS MKT 1Y", help: "Lead over the market (S&P 500, or each share's home market: Settings) over the last year, in percentage points; price only, no dividends", show: (i) => sp(i.vs_1y, 0), value: (i) => i.vs_1y ?? null, tone: (i) => i.vs_1y ?? null },
   { key: "beta", head: "BETA", help: "How much it moves with its market: 1 = the same", show: (i) => (i.beta == null ? "—" : i.beta.toFixed(2)), value: (i) => i.beta ?? null },
   { key: "sector", head: "SECTOR", help: "Yahoo's sector", show: (i) => esc(i.sector ?? "—"), value: (i) => i.sector ?? null },
   { key: "industry", head: "INDUSTRY", help: "Yahoo's industry", show: (i) => esc(i.industry ?? "—"), value: (i) => i.industry ?? null },
@@ -44,6 +48,8 @@ export const PRESETS: [string, string[]][] = [
   ["Value", ["cap", "pe", "fpe", "yield", "r52"]],
   ["Growth", ["cap", "growth", "margin", "fpe", "target"]],
   ["Business", ["sector", "industry", "country", "cap"]],
+  ["Risk", ["vol", "stretch", "beta", "r52"]],
+  ["Vs market", ["vs1m", "vs1y", "beta", "cap"]],
 ];
 
 export function listCols(listId: number): string[] {

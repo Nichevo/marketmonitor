@@ -81,6 +81,17 @@ pub struct WatchInfo {
     pub recommendation: Option<String>,
     /// Where the price sits in its 52-week range (0 low, 1 high).
     pub place52: Option<f64>,
+    /// Yearly volatility now (EWMA), and where it sits in its range over the last year (0..1).
+    pub vol: Option<f64>,
+    pub vol_place: Option<f64>,
+    /// Usual spreads above (+) or below (−) its own mean over about six months, the days for half
+    /// such a gap to close, and that mean price.
+    pub stretch: Option<f64>,
+    pub half_life: Option<f64>,
+    pub mean_price: Option<f64>,
+    /// Lead over the market (S&P 500, or the home market) over the last month and year.
+    pub vs_1m: Option<f64>,
+    pub vs_1y: Option<f64>,
 }
 
 /// One row from saved facts and today's price.
@@ -114,6 +125,7 @@ pub fn info_row(symbol: &str, f: &Facts, price: Option<f64>) -> WatchInfo {
         },
         recommendation: f.recommendation.clone(),
         place52,
+        ..Default::default()
     }
 }
 
@@ -152,6 +164,8 @@ impl Service {
 
     /// Market, sector, size and valuation for each symbol.
     pub fn watch_info(&self, symbols: &[String]) -> Vec<WatchInfo> {
+        let home = self.store().setting("vs_market").ok().flatten().is_some_and(|v| v == "home");
+        let mut markets: std::collections::HashMap<&'static str, Vec<(i64, f64)>> = Default::default();
         symbols
             .iter()
             .map(|s| {
@@ -160,6 +174,28 @@ impl Service {
                     (Some(m), Some(c)) => self.usd_per(c).map(|k| m * k),
                     _ => None,
                 };
+                let (v, st) = self.sym_models(s);
+                r.vol = v.as_ref().map(|v| v.now);
+                r.vol_place = v.map(|v| v.place);
+                r.stretch = st.as_ref().map(|s| s.z);
+                r.half_life = st.as_ref().and_then(|s| s.half_life);
+                r.mean_price = st.map(|s| s.mean_price);
+                if fixed_sector(s).is_none() {
+                    let mk = if home { crate::defaults::benchmark_for(s) } else { "^GSPC" };
+                    let m = markets.entry(mk).or_insert_with(|| self.daily_closes(mk, 400));
+                    let c = self.daily_closes(s, 400);
+                    if let Some(last) = m.last().map(|x| x.0) {
+                        let lead = |days: i64| {
+                            let from = |v: &[(i64, f64)]| -> Option<Vec<(i64, f64)>> {
+                                let i = v.partition_point(|x| x.0 <= last - days);
+                                (i > 0).then(|| v[i - 1..].to_vec())
+                            };
+                            mm_core::models::vs_market(&from(&c)?, &from(m)?).map(|v| v.excess)
+                        };
+                        r.vs_1m = lead(30);
+                        r.vs_1y = lead(365);
+                    }
+                }
                 r
             })
             .collect()

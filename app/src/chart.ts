@@ -11,12 +11,12 @@ import { amountRange, esc, pct, price } from "./fmt";
 
 const C = {
   up: "#0a7a3d", down: "#c2410c", text: "#14171a", muted: "#5b6470", grid: "#eceee9", line: "#d0d4cc",
-  navy: "#1e3a8a", blue: "#1d4ed8", amber: "#a16207", purple: "#7c3aed", band: "rgba(29,78,216,0.35)",
+  navy: "#1e3a8a", blue: "#1d4ed8", amber: "#a16207", teal: "#0f766e", mkt: "#db2777", purple: "#7c3aed", band: "rgba(29,78,216,0.35)",
 };
 
 export type Style = "candles" | "line" | "area";
-export interface Overlays { sma20: boolean; sma50: boolean; sma200: boolean; bb: boolean; vol: boolean; sr: boolean; trend: boolean; sig: boolean; rsi: boolean; macd: boolean; log: boolean; ev: boolean; news: boolean; cong: boolean }
-export const DEFAULT_OVERLAYS: Overlays = { sma20: true, sma50: true, sma200: false, bb: false, vol: true, sr: true, trend: true, sig: true, rsi: true, macd: false, log: false, ev: true, news: true, cong: true };
+export interface Overlays { sma20: boolean; sma50: boolean; sma200: boolean; bb: boolean; vol: boolean; sr: boolean; trend: boolean; sig: boolean; rsi: boolean; macd: boolean; log: boolean; ev: boolean; news: boolean; cong: boolean; kal: boolean; mkt: boolean }
+export const DEFAULT_OVERLAYS: Overlays = { sma20: true, sma50: true, sma200: false, bb: false, vol: true, sr: true, trend: true, sig: true, rsi: true, macd: false, log: false, ev: true, news: true, cong: true, kal: false, mkt: false };
 
 /** Short marker text for an event. */
 function evCode(e: CalEvent): string {
@@ -74,6 +74,11 @@ export class Studio {
       crosshair: { mode: CrosshairMode.Normal },
     });
     this.chart.subscribeCrosshairMove((p) => this.showLegend(p));
+    this.chart.timeScale().subscribeVisibleLogicalRangeChange(() => {
+      if (!this.mktSeries) return;
+      clearTimeout(this.rebaseTimer);
+      this.rebaseTimer = window.setTimeout(() => this.rebaseMarket(), 120);
+    });
     this.chart.subscribeClick((p) => this.click(p));
     // Dragging the chart past its first bar asks for a longer range to fill the empty space.
     this.chart.timeScale().subscribeVisibleLogicalRangeChange((r) => {
@@ -88,6 +93,25 @@ export class Studio {
         this.onNeedMore?.();
       }, 350);
     });
+  }
+
+  private mktSeries: ISeriesApi<SeriesType> | null = null;
+  private mktBase = 0;
+  private rebaseTimer = 0;
+
+  /** Restarts the market line at the share's close on the first visible bar. */
+  private rebaseMarket() {
+    const d = this.data, s = this.mktSeries;
+    if (!d || !s || !d.market) return;
+    const r = this.chart.timeScale().getVisibleLogicalRange();
+    let i0 = Math.max(0, Math.min(d.bars.length - 1, Math.ceil(r?.from ?? 0)));
+    while (i0 < d.bars.length - 1 && d.market[i0] == null) i0++;
+    const m0 = d.market[i0];
+    if (m0 == null || !d.bars[i0]) return;
+    this.mktBase = i0;
+    const k = d.bars[i0].c / m0;
+    const intra = this.intraday();
+    s.setData(d.bars.flatMap((b, i) => (d.market![i] == null ? [] : [{ time: toTime(b.t, intra), value: d.market![i]! * k }])));
   }
 
   /** Called once per data load when the chart is dragged past its first bar. */
@@ -282,6 +306,14 @@ export class Studio {
     if (this.ov.sma20) line(d.sma20, C.blue, 1);
     if (this.ov.sma50) line(d.sma50, C.amber, 1);
     if (this.ov.sma200) line(d.sma200, C.purple, 2);
+    // The market line starts at the share's price at the left edge of what is shown.
+    this.mktSeries = null;
+    if (this.ov.mkt && d.market?.length && d.market_symbol && d.market_symbol !== d.symbol) {
+      this.mktSeries = this.chart.addSeries(LineSeries, { color: C.mkt, lineWidth: 1, priceLineVisible: false, lastValueVisible: true, crosshairMarkerVisible: false, title: d.market_name ?? "Market", autoscaleInfoProvider: () => null });
+      this.extra.push(this.mktSeries);
+      this.rebaseMarket();
+    }
+    if (this.ov.kal && d.kalman) line(d.kalman.map((k) => k?.[0] ?? null), C.teal, 2, LineStyle.Solid, 0, "KAL");
 
     if (this.ov.vol) {
       const v = this.chart.addSeries(HistogramSeries, { priceScaleId: "vol", priceFormat: { type: "volume" }, priceLineVisible: false, lastValueVisible: false });
@@ -430,6 +462,15 @@ export class Studio {
     if (this.ov.sma20) parts.push(`<span style="color:${C.blue}">MA20 ${v(d.sma20)}</span>`);
     if (this.ov.sma50) parts.push(`<span style="color:${C.amber}">MA50 ${v(d.sma50)}</span>`);
     if (this.ov.sma200) parts.push(`<span style="color:${C.purple}">MA200 ${v(d.sma200)}</span>`);
+    if (this.mktSeries && d.market) {
+      const b0 = d.bars[this.mktBase], m0 = d.market[this.mktBase], mi = d.market[i];
+      if (b0 && m0 != null && mi != null && i >= this.mktBase) {
+        const sh = (b.c / b0.c - 1) * 100, mk = (mi / m0 - 1) * 100;
+        parts.push(`<span style="color:${C.mkt}" title="Since the left edge of the chart">share ${pct(sh)} · ${esc(d.market_name ?? "market")} ${pct(mk)} · <b>${sh >= mk ? "ahead" : "behind"} ${Math.abs(sh - mk).toFixed(1)} pts</b></span>`);
+      }
+    }
+    const k = this.ov.kal ? d.kalman?.[i] : null;
+    if (k) parts.push(`<span style="color:${C.teal}" title="Kalman trend: the smoothed price, and how fast the trend is rising or falling">KAL ${price(k[0])} <span class="${k[1] >= 0 ? "up" : "down"}">${k[1] >= 0 ? "+" : ""}${k[1].toFixed(2)}%/day</span></span>`);
     if (this.ov.rsi) parts.push(`<span style="color:${C.navy}">RSI ${d.rsi[i] == null ? "—" : d.rsi[i]!.toFixed(0)}</span>`);
     // What happened on this bar: company dates, releases, news (only while pointing at a bar).
     const what = p?.time != null ? this.onBar.get(i) : undefined;

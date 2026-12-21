@@ -36,6 +36,8 @@ export function setupLayout(work: HTMLElement) {
   let l = load();
   const left = work.querySelector<HTMLElement>('[style*="grid-area:w"]')!;
   const right = work.querySelector<HTMLElement>('[style*="grid-area:r"]')!;
+  // The middle: the chart studio, and G2 under it when shown.
+  const mid = work.querySelector<HTMLElement>('[style*="grid-area:g"]')!;
   const bottom = work.querySelector<HTMLElement>(".bottom")!;
   const news = bottom.querySelector<HTMLElement>("#p-news")!;
 
@@ -56,7 +58,7 @@ export function setupLayout(work: HTMLElement) {
       const r = work.getBoundingClientRect();
       Object.assign(max.style, { top: `${r.top + 4}px`, left: `${r.left + 4}px`, width: `${r.width - 8}px`, height: `${r.height - 8}px` });
     }
-    for (const col of [left, right]) {
+    for (const col of [left, right, mid]) {
       // Every block but the last keeps the height it was dragged to; the last takes the rest.
       const ps = [...col.querySelectorAll<HTMLElement>(":scope > .pane")];
       ps.forEach((p, i) => {
@@ -125,7 +127,7 @@ export function setupLayout(work: HTMLElement) {
   handle("rz-v rz-left-of", right, (dx, _, s) => (l.right = s.right! - dx));
   handle("rz-h rz-top-of", bottom, (_, dy, s) => (l.bottom = s.bottom! - dy));
   handle("rz-v rz-left-of", news, (dx, _, s) => (l.news = s.news! - dx));
-  for (const a of [left, right].flatMap((col) => [...col.querySelectorAll<HTMLElement>(":scope > .pane")].slice(0, -1))) {
+  for (const a of [left, right, mid].flatMap((col) => [...col.querySelectorAll<HTMLElement>(":scope > .pane")].slice(0, -1))) {
     handle("rz-h rz-bottom-of", a, (_, dy) => {
       const h0 = a.dataset.h0 ? Number(a.dataset.h0) : a.offsetHeight;
       a.dataset.h0 = String(h0);

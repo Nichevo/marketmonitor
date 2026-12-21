@@ -83,6 +83,10 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            if window.label() == "pinned" && matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+                windows::remember_pinned_place(window);
+                return;
+            }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
                 let st = app.state::<Arc<AppState>>();

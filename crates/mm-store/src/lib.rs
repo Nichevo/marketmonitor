@@ -291,6 +291,18 @@ impl Store {
         Ok(self.con.last_insert_rowid())
     }
 
+    /// Changes a pin's symbol (a typed name fixed to the real symbol). If that symbol is already
+    /// pinned, this pin goes.
+    pub fn repoint_pin(&mut self, id: i64, symbol: &str) -> Result<()> {
+        let taken: Option<i64> = self.con.query_row("SELECT id FROM pins WHERE symbol = ?1 AND id <> ?2", params![symbol, id], |r| r.get(0)).optional()?;
+        if taken.is_some() {
+            self.con.execute("DELETE FROM pins WHERE id = ?1", [id])?;
+        } else {
+            self.con.execute("UPDATE pins SET symbol = ?1 WHERE id = ?2", params![symbol, id])?;
+        }
+        Ok(())
+    }
+
     pub fn remove_pin(&mut self, id: i64) -> Result<()> {
         self.con.execute("DELETE FROM pins WHERE id = ?1", [id])?;
         Ok(())

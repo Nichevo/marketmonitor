@@ -2,6 +2,7 @@
 //! when due) and builds the month page and a chart's event markers.
 
 use crate::sync::Service;
+use crate::defaults;
 use anyhow::Result;
 use chrono::{Datelike, Duration, NaiveDate, Utc};
 use mm_core::calendar::{self, country_of_symbol, nz_date, Day, Event, Kind};
@@ -313,9 +314,10 @@ impl Service {
         let mut watchlist: Vec<Story> = by_id.into_values().collect();
         watchlist.sort_by_key(|s| std::cmp::Reverse(s.at));
         let mut this: Vec<Story> = watchlist.iter().filter(|s| s.symbols.iter().any(|x| x == symbol)).cloned().collect();
-        if this.is_empty() && has_company_dates(symbol) && !watched.iter().any(|w| w == symbol) {
-            if let Ok(mut l) = newsdesk::fetch_stories(client, &base, symbol, &since).await {
+        if this.is_empty() && !symbol.is_empty() && (!has_company_dates(symbol) || !watched.iter().any(|w| w == symbol)) {
+            if let Ok(mut l) = self.symbol_news(&base, symbol, days.clamp(1, 60)).await {
                 l.sort_by_key(|s| std::cmp::Reverse(s.at));
+                l.truncate(60);
                 this = l;
             }
         }
@@ -338,14 +340,33 @@ impl Service {
         NewsFeed { symbol: symbol.to_string(), this, watchlist, market, note, base }
     }
 
-    /// News stories about a company from Newsdesk, over the last `days` days.
+    /// News stories about a symbol from Newsdesk, over the last `days` days.
     pub async fn news(&self, symbol: &str, days: i64) -> std::result::Result<Vec<Story>, String> {
         let base = self.newsdesk_base()?;
-        let since = format!("{}d", days.clamp(1, 3650));
-        newsdesk::fetch_stories(&self.client, &base, symbol, &since).await.map_err(|e| match e {
+        self.symbol_news(&base, symbol, days.clamp(1, 3650)).await.map_err(|e| match e {
             mm_sources::SourceError::Network(_) => "Newsdesk not running".to_string(),
             other => other.to_string(),
         })
+    }
+
+    /// Stories for one symbol. Companies are Newsdesk entities `company:SYMBOL`. Indices,
+    /// currencies, rates, commodities and crypto are looked up as `company:SYMBOL` (how a
+    /// Newsdesk names file can add them today), then as `kind:SYMBOL`, and while Newsdesk
+    /// follows neither, through an article search for their names.
+    async fn symbol_news(&self, base: &str, symbol: &str, days: i64) -> mm_sources::Result<Vec<Story>> {
+        let since = format!("{days}d");
+        let first = newsdesk::fetch_stories(&self.client, base, symbol, &since).await?;
+        let Some(kind) = defaults::news_kind(symbol) else { return Ok(first) };
+        if !first.is_empty() {
+            return Ok(first);
+        }
+        let tagged = newsdesk::fetch_entity(&self.client, base, kind, symbol, &since).await.unwrap_or_default();
+        if !tagged.is_empty() {
+            return Ok(tagged);
+        }
+        let Some(words) = defaults::news_search(symbol) else { return Ok(vec![]) };
+        let from = (chrono::Utc::now() - chrono::Duration::days(days)).format("%Y-%m-%d").to_string();
+        newsdesk::fetch_search(&self.client, base, words, &from, 100).await
     }
 }
 

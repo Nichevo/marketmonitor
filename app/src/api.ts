@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, EconHistory, EconomyPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist } from "./types";
+import type { Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -33,6 +33,16 @@ export const api = {
   chart: (symbol: string, range: string) => call<ChartData>("chart", { symbol, range }),
   calendarMonth: (year: number, month: number) => call<CalMonth>("calendar_month", { year, month }),
   company: (symbol: string, refresh = false) => call<CompanyPage>("company", { symbol, refresh }),
+  forecast: (inputs: ForecastInputs) => call<Forecast>("forecast", { inputs }),
+  reports: (symbol: string) => call<ReportRow[]>("reports", { symbol }),
+  addReport: (symbol: string, path: string) => call<ReportRow>("add_report", { symbol, path }),
+  report: (id: number) => call<ReportDetail>("report", { id }),
+  reportPage: (id: number, page: number) => call<string>("report_page", { id, page }),
+  readReport: (id: number) => call<void>("read_report", { id }),
+  askReport: (id: number, question: string) => call<ReportAnswer>("ask_report", { id, question }),
+  deleteReport: (id: number) => call<void>("delete_report", { id }),
+  openReportFile: (id: number) => call<void>("open_report_file", { id }),
+  reportModels: () => call<ReportModels>("report_models"),
   economy: (country: string) => call<EconomyPage>("economy", { country }),
   econHistory: (key: string) => call<EconHistory>("econ_history", { key }),
   chartEvents: (symbol: string, years: number) => call<CalEvent[]>("chart_events", { symbol, years }),

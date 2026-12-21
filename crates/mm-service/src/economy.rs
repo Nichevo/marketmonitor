@@ -1,4 +1,4 @@
-//! The Economy page: headline indicators for New Zealand, the US and Australia with their
+//! The Economy page: headline indicators for eight economies with their
 //! whole history (from FRED, saved in the data folder and checked twice a day), recent
 //! releases against forecast with how the currency and share market moved, and what's next.
 
@@ -6,7 +6,7 @@ use crate::sync::Service;
 use chrono::{Duration, NaiveDate, Utc};
 use mm_core::calendar::{Event, Kind};
 use mm_core::econ::{self, Make, Point, Summary};
-use mm_sources::fred;
+use mm_sources::{fred, imf};
 use serde::Serialize;
 
 /// One indicator on the page.
@@ -28,7 +28,16 @@ const fn i(key: &'static str, country: &'static str, group: &'static str, label:
     Indicator { key, country, group, label, series, make, unit, why }
 }
 
-pub const COUNTRIES: &[(&str, &str)] = &[("NZ", "New Zealand"), ("US", "United States"), ("AU", "Australia")];
+pub const COUNTRIES: &[(&str, &str)] = &[
+    ("NZ", "New Zealand"),
+    ("US", "United States"),
+    ("AU", "Australia"),
+    ("EU", "Euro area"),
+    ("GB", "United Kingdom"),
+    ("JP", "Japan"),
+    ("CN", "China"),
+    ("CA", "Canada"),
+];
 
 pub const INDICATORS: &[Indicator] = &[
     i("nz_3m", "NZ", "Rates", "3-month rate", "IR3TIB01NZM156N", Make::Level, "%", "What banks lend to each other at for 3 months. Follows the RBNZ's cash rate and where markets think it is going; floating and short fixed mortgages follow it."),
@@ -53,6 +62,30 @@ pub const INDICATORS: &[Indicator] = &[
     i("au_house", "AU", "Prices", "House prices (year)", "QAUN628BIS", Make::Yoy, "%", "Change in house prices over a year (BIS index)."),
     i("au_unemp", "AU", "Jobs and growth", "Unemployment", "LRUNTTTTAUM156S", Make::Level, "%", "Australia's jobless rate, out monthly."),
     i("au_gdp", "AU", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01AUQ657S", Make::Level, "%", "Growth in the economy over the quarter."),
+    i("eu_ecb", "EU", "Rates", "ECB deposit rate", "ECBDFR", Make::Level, "%", "The European Central Bank's main policy rate. Moves the euro."),
+    i("eu_3m", "EU", "Rates", "3-month rate", "IR3TIB01EZM156N", Make::Level, "%", "Euro area interbank rate: where markets think the ECB is heading."),
+    i("eu_10y", "EU", "Rates", "German 10-year bond", "IRLTLT01DEM156N", Make::Level, "%", "Europe's benchmark long-term rate."),
+    i("eu_cpi", "EU", "Prices", "Inflation (year)", "CP0000EZ19M086NEST", Make::Yoy, "%", "Euro area consumer prices (HICP) against a year earlier. The ECB aims for 2%."),
+    i("eu_unemp", "EU", "Jobs and growth", "Unemployment", "LRHUTTTTEZM156S", Make::Level, "%", "Euro area jobless rate."),
+    i("eu_gdp", "EU", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01EZQ657S", Make::Level, "%", "Growth in the euro area economy over the quarter."),
+    i("gb_3m", "GB", "Rates", "3-month rate", "IR3TIB01GBM156N", Make::Level, "%", "Follows the Bank of England's Bank Rate and where markets think it is going."),
+    i("gb_10y", "GB", "Rates", "10-year gilt", "IRLTLT01GBM156N", Make::Level, "%", "The UK's long-term borrowing cost."),
+    i("gb_cpi", "GB", "Prices", "Inflation (year)", "GBRCPIALLMINMEI", Make::Yoy, "%", "UK consumer prices against a year earlier. The Bank of England aims for 2%."),
+    i("gb_unemp", "GB", "Jobs and growth", "Unemployment", "LRHUTTTTGBM156S", Make::Level, "%", "The UK jobless rate."),
+    i("gb_gdp", "GB", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01GBQ657S", Make::Level, "%", "Growth in the UK economy over the quarter."),
+    i("jp_3m", "JP", "Rates", "3-month rate", "IR3TIB01JPM156N", Make::Level, "%", "Follows the Bank of Japan's policy rate."),
+    i("jp_10y", "JP", "Rates", "10-year JGB", "IRLTLT01JPM156N", Make::Level, "%", "Japan's long-term rate; when it rises the yen often firms."),
+    i("jp_cpi", "JP", "Prices", "Inflation (year)", "JPNCPIALLMINMEI", Make::Yoy, "%", "Japanese consumer prices against a year earlier. The BOJ aims for 2%."),
+    i("jp_unemp", "JP", "Jobs and growth", "Unemployment", "LRUNTTTTJPM156S", Make::Level, "%", "Japan's jobless rate."),
+    i("jp_gdp", "JP", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01JPQ657S", Make::Level, "%", "Growth in Japan's economy over the quarter."),
+    i("cn_3m", "CN", "Rates", "3-month rate", "IR3TIB01CNM156N", Make::Level, "%", "China's interbank rate; falls when the central bank eases."),
+    i("cn_cpi", "CN", "Prices", "Inflation (year)", "CHNCPIALLMINMEI", Make::Yoy, "%", "Chinese consumer prices against a year earlier; near zero means weak demand."),
+    i("cn_exports", "CN", "Jobs and growth", "Exports (year)", "XTEXVA01CNM667S", Make::Yoy, "%", "Change in China's exports over a year: a read on world demand."),
+    i("ca_3m", "CA", "Rates", "3-month rate", "IR3TIB01CAM156N", Make::Level, "%", "Follows the Bank of Canada's policy rate."),
+    i("ca_10y", "CA", "Rates", "10-year bond", "IRLTLT01CAM156N", Make::Level, "%", "Canada's long-term borrowing cost."),
+    i("ca_cpi", "CA", "Prices", "Inflation (year)", "CPALCY01CAM661N", Make::Yoy, "%", "Canadian consumer prices against a year earlier. The Bank of Canada aims for 2%."),
+    i("ca_unemp", "CA", "Jobs and growth", "Unemployment", "LRUNTTTTCAM156S", Make::Level, "%", "Canada's jobless rate."),
+    i("ca_gdp", "CA", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01CAQ657S", Make::Level, "%", "Growth in Canada's economy over the quarter."),
 ];
 
 /// The currency and share index that show how markets took a country's news.
@@ -60,6 +93,11 @@ fn market_pair(country: &str) -> (&'static str, &'static str, &'static str, &'st
     match country {
         "NZ" => ("NZDUSD=X", "NZD", "^NZ50", "NZX 50"),
         "AU" => ("AUDUSD=X", "AUD", "^AXJO", "ASX 200"),
+        "EU" => ("EURUSD=X", "EUR", "^STOXX50E", "Euro Stoxx 50"),
+        "GB" => ("GBPUSD=X", "GBP", "^FTSE", "FTSE 100"),
+        "JP" => ("JPY=X", "USD/JPY", "^N225", "Nikkei"),
+        "CN" => ("CNY=X", "USD/CNY", "000001.SS", "Shanghai"),
+        "CA" => ("CAD=X", "USD/CAD", "^GSPTSE", "TSX"),
         _ => ("DX-Y.NYB", "USD", "^GSPC", "S&P 500"),
     }
 }
@@ -122,8 +160,60 @@ pub struct EconomyPage {
     pub upcoming: Vec<Release>,
     pub fx_label: String,
     pub index_label: String,
+    /// IMF outlook: yearly figures, the latest years and five ahead.
+    pub outlook: Vec<OutlookRow>,
+    pub outlook_years: Vec<i32>,
+    /// From this year on the IMF figures are forecasts.
+    pub outlook_from: i32,
     /// Shown when downloads are failing.
     pub note: Option<String>,
+}
+
+/// One IMF measure for a country, by year.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct OutlookRow {
+    pub label: String,
+    pub unit: String,
+    pub values: Vec<Option<f64>>,
+}
+
+/// The IMF World Economic Outlook measures shown (DataMapper codes).
+pub const IMF_MEASURES: &[(&str, &str, &str)] = &[
+    ("NGDP_RPCH", "GDP growth", "%"),
+    ("PCPIPCH", "Inflation (year average)", "%"),
+    ("LUR", "Unemployment", "%"),
+    ("GGXWDG_NGDP", "Government debt", "% of GDP"),
+    ("BCA_NGDPD", "Current account", "% of GDP"),
+];
+
+/// The IMF's code for each country on the page.
+pub fn imf_code(country: &str) -> Option<&'static str> {
+    Some(match country {
+        "NZ" => "NZL",
+        "US" => "USA",
+        "AU" => "AUS",
+        "EU" => "EURO",
+        "GB" => "GBR",
+        "JP" => "JPN",
+        "CN" => "CHN",
+        "CA" => "CAN",
+        _ => return None,
+    })
+}
+
+/// One measure's label, unit and yearly figures (if downloaded).
+pub type Measure<'a> = (&'a str, &'a str, Option<&'a Vec<(i32, f64)>>);
+
+/// Rows for the years `from..=to` (missing years empty); measures with no figures are left out.
+pub fn outlook_rows(measures: &[Measure], from: i32, to: i32) -> Vec<OutlookRow> {
+    measures
+        .iter()
+        .filter_map(|(label, unit, ys)| {
+            let ys = (*ys)?;
+            let values: Vec<Option<f64>> = (from..=to).map(|y| ys.iter().find(|x| x.0 == y).map(|x| x.1)).collect();
+            values.iter().any(Option::is_some).then(|| OutlookRow { label: (*label).into(), unit: (*unit).into(), values })
+        })
+        .collect()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -205,6 +295,44 @@ impl Service {
         n
     }
 
+    /// Downloads the IMF outlook for every country once a week (it changes in April and October).
+    pub async fn sync_outlook(&self) -> usize {
+        let now = Utc::now().timestamp();
+        let codes: Vec<&str> = COUNTRIES.iter().filter_map(|c| imf_code(c.0)).collect();
+        let mut n = 0;
+        for (m, _, _) in IMF_MEASURES {
+            let key = format!("imf:{m}");
+            if self.store().blob(&key).ok().flatten().is_some_and(|(at, _)| now - at < 7 * 86_400) {
+                continue;
+            }
+            match imf::fetch(&self.client, m, &codes).await {
+                Ok(y) => {
+                    if let Ok(j) = serde_json::to_string(&y) {
+                        let _ = self.store().put_blob(&key, now, &j);
+                        n += 1;
+                    }
+                    self.problems.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                }
+                Err(e) => {
+                    self.problems.lock().unwrap_or_else(|e| e.into_inner()).insert(key, e.to_string());
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        }
+        n
+    }
+
+    fn outlook(&self, country: &str, from: i32, to: i32) -> Vec<OutlookRow> {
+        let Some(code) = imf_code(country) else { return vec![] };
+        let saved: Vec<Option<imf::Yearly>> = IMF_MEASURES
+            .iter()
+            .map(|(m, _, _)| self.store().blob(&format!("imf:{m}")).ok().flatten().and_then(|(_, j)| serde_json::from_str(&j).ok()))
+            .collect();
+        let measures: Vec<Measure> =
+            IMF_MEASURES.iter().zip(&saved).map(|((_, l, u), y)| (*l, *u, y.as_ref().and_then(|y| y.get(code)))).collect();
+        outlook_rows(&measures, from, to)
+    }
+
     fn shown_points(&self, ind: &Indicator) -> (String, Vec<Point>) {
         let series = self.series_for(ind);
         let raw = to_points(self.store().series(&series).unwrap_or_default());
@@ -260,7 +388,23 @@ impl Service {
         upcoming.sort_by(|a, b| a.date.cmp(&b.date).then(a.at.cmp(&b.at)));
         upcoming.dedup_by(|a, b| a.date == b.date && a.title == b.title);
         upcoming.truncate(20);
-        EconomyPage { country: country.into(), name, tiles, releases, upcoming, fx_label: fx_label.into(), index_label: index_label.into(), note }
+        use chrono::Datelike;
+        let this_year = today.year();
+        let (from, to) = (this_year - 4, this_year + 5);
+        let outlook = self.outlook(country, from, to);
+        EconomyPage {
+            country: country.into(),
+            name,
+            tiles,
+            releases,
+            upcoming,
+            fx_label: fx_label.into(),
+            index_label: index_label.into(),
+            outlook_years: if outlook.is_empty() { vec![] } else { (from..=to).collect() },
+            outlook,
+            outlook_from: this_year,
+            note,
+        }
     }
 
     /// One indicator's whole history, as shown.
@@ -305,6 +449,15 @@ fn release(e: &Event, fx: &[mm_core::Bar], ix: &[mm_core::Bar]) -> Release {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn outlook_table() {
+        let g = vec![(2029, 1.5), (2031, 2.0)];
+        let rows = outlook_rows(&[("GDP growth", "%", Some(&g)), ("Debt", "%", None), ("Empty", "%", Some(&vec![(2000, 1.0)]))], 2029, 2031);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].values, vec![Some(1.5), None, Some(2.0)]);
+        assert!(COUNTRIES.iter().all(|c| imf_code(c.0).is_some()));
+    }
 
     #[test]
     fn indicators_are_sound() {

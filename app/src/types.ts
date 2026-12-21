@@ -167,6 +167,7 @@ export interface EconRelease {
 export interface EconomyPage {
   country: string; name: string; tiles: EconTile[]; releases: EconRelease[]; upcoming: EconRelease[];
   fx_label: string; index_label: string; note: string | null;
+  outlook?: { label: string; unit: string; values: (number | null)[] }[]; outlook_years?: number[]; outlook_from?: number;
 }
 export interface EconHistory {
   key: string; label: string; unit: string; why: string; series: string; country: string;
@@ -184,7 +185,20 @@ export interface CompanyProfile {
   return_on_equity: number | null; cash: number | null; debt: number | null; free_cash_flow: number | null; shares: number | null;
   insiders: number | null; institutions: number | null; short_ratio: number | null;
   target_low: number | null; target_mean: number | null; target_high: number | null; recommendation: string | null; analysts: number | null;
+  estimates?: Estimate[];
 }
+export interface Estimate {
+  period: string; end: string | null; eps: number | null; eps_low: number | null; eps_high: number | null; eps_year_ago: number | null;
+  eps_analysts: number | null; revenue: number | null; revenue_low: number | null; revenue_high: number | null; revenue_year_ago: number | null;
+  revenue_analysts: number | null; revenue_growth: number | null; eps_growth: number | null; eps_30d_ago: number | null; eps_90d_ago: number | null;
+  up_30d: number | null; down_30d: number | null; currency: string | null;
+}
+export interface ForecastInputs {
+  price: number; revenue: number; value_now: number; margin_now: number | null; pe_now: number | null;
+  growth: number; margin: number; pe: number; years: number; dilution: number;
+}
+export interface ForecastCase { name: string; growth: number; margin: number; pe: number; path: number[]; revenue: number; profit: number; price: number; yearly: number }
+export interface Forecast { cases: ForecastCase[]; growth_for_10: number | null; growth_for_0: number | null }
 export interface FigRow {
   end: string; currency: string | null; revenue: number | null; revenue_growth: number | null; gross_margin: number | null;
   operating_margin: number | null; net_margin: number | null; net_income: number | null; income_growth: number | null;
@@ -195,5 +209,15 @@ export interface CompanyPage {
   symbol: string; profile: CompanyProfile | null; quote: Quote | null; place52: number | null; to_target: number | null;
   years: FigRow[]; quarters: FigRow[]; revenue_cagr: number | null; income_cagr: number | null;
   upcoming: CalEvent[]; results: CalEvent[]; filings: CalEvent[]; dividends: CalEvent[];
+  forecast: { inputs: ForecastInputs; basis: string[] } | null;
   fetched_at: number | null; note: string | null;
 }
+
+export interface ReportRow { id: number; symbol: string; title: string; file: string; added_at: number; pages: number; summary: string | null; model: string | null; read_at: number | null }
+export interface ReportPoint { text: string; page: number | null; checked: boolean | null }
+export interface ReportFigure { measure: string; this: string; last: string; change: string; page: number | null; checked: boolean | null }
+export interface ReportSummary { period: string; headline: string; figures: ReportFigure[]; outlook: ReportPoint[]; dividends: ReportPoint[]; debt: ReportPoint[]; risks: ReportPoint[]; changes: ReportPoint[]; tone: string }
+export interface ReportDetail { row: ReportRow; summary: ReportSummary | null }
+export interface ReportProgress { id: number; step: number; of: number; note: string; done: boolean; error: string | null }
+export interface ReportAnswer { answer: string; pages: number[]; looked_at: number[] }
+export interface ReportModels { models: string[]; pick: string | null; note: string | null }

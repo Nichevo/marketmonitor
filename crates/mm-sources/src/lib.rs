@@ -4,7 +4,9 @@
 pub mod company;
 pub mod econ;
 pub mod fred;
+pub mod imf;
 pub mod newsdesk;
+pub mod ollama;
 pub mod profile;
 pub mod stooq;
 pub mod yahoo;

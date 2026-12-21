@@ -281,6 +281,12 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "calendar_month": return calendarMonth(a.year, a.month);
     case "economy": return demoEconomy(a.country);
     case "company": return demoCompany(a.symbol);
+    case "forecast": return demoForecast(a.inputs);
+    case "reports": return [DEMO_REPORT];
+    case "report": return { row: DEMO_REPORT, summary: DEMO_SUMMARY };
+    case "report_page": return `Page ${a.page} of the demo report.\nRevenue was 35.5 billion, up from 30.2 billion.\nMade-up text for the browser demo.`;
+    case "ask_report": return { answer: "Made-up answer for the browser demo: costs rose with the new factory, but margins held.", pages: [14, 22], looked_at: [14, 22, 31] };
+    case "report_models": return { models: ["demo-model:8b"], pick: "demo-model:8b", note: null };
     case "open_web": return;
     case "econ_history": return demoHistory(a.key);
     case "chart_events": return chartEvents(a.symbol);
@@ -446,6 +452,14 @@ function demoEconomy(country: string) {
   const fx = { NZ: ["NZD", "NZX 50"], US: ["USD", "S&P 500"], AU: ["AUD", "ASX 200"] }[country] ?? ["USD", "S&P 500"];
   return {
     country, name: names[country] ?? country, tiles, fx_label: fx[0], index_label: fx[1], note: null,
+    outlook_years: [2022, 2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031], outlook_from: 2026,
+    outlook: [
+      { label: "GDP growth", unit: "%", values: [2.4, 0.7, 0.3, 1.1, 1.6, 2.2, 2.4, 2.3, 2.2, 2.1] },
+      { label: "Inflation (year average)", unit: "%", values: [7.2, 5.7, 2.9, 2.6, 2.4, 2.1, 2.0, 2.0, 2.0, 2.0] },
+      { label: "Unemployment", unit: "%", values: [3.3, 3.8, 4.8, 5.2, 5.0, 4.7, 4.5, 4.4, 4.3, 4.3] },
+      { label: "Government debt", unit: "% of GDP", values: [49.8, 45.9, 48.2, 51.0, 52.4, 52.9, 52.6, 51.8, 50.7, 49.5] },
+      { label: "Current account", unit: "% of GDP", values: [-8.8, -6.9, -6.2, -5.1, -4.6, -4.2, -4.0, -3.8, -3.7, -3.6] },
+    ],
     releases: [
       rel("2026-12-18", "GDP q/q", 3, "data", "0.4%", "0.3%", "0.2%", 0.1, 0.42, -0.18),
       rel("2026-12-10", "Card spending m/m", 1 + 1, "data", "-0.3%", "0.2%", "0.5%", -0.5, -0.21, 0.05),
@@ -483,6 +497,12 @@ function demoCompany(symbol: string) {
       beta: 1.35, low52: 61.2, high52: 98.4, revenue: 36.1e9, revenue_growth: 0.17, earnings_growth: 0.22, gross_margin: 0.61, operating_margin: 0.30, profit_margin: 0.22,
       return_on_equity: 0.18, cash: 12.5e9, debt: 6e9, free_cash_flow: 7.1e9, shares: 2.1e9, insiders: 0.004, institutions: 0.81, short_ratio: 1.9,
       target_low: 70, target_mean: 96, target_high: 125, recommendation: "buy", analysts: 31,
+      estimates: [
+        { period: "0q", end: "2026-12-31", eps: 1.02, eps_low: 0.95, eps_high: 1.09, eps_year_ago: 0.86, eps_analysts: 28, revenue: 9.6e9, revenue_low: 9.3e9, revenue_high: 9.9e9, revenue_year_ago: 8.4e9, revenue_analysts: 26, revenue_growth: 0.14, eps_growth: 0.19, eps_30d_ago: 1.01, eps_90d_ago: 0.97, up_30d: 4, down_30d: 1, currency: "USD" },
+        { period: "+1q", end: "2027-03-31", eps: 1.05, eps_low: 0.96, eps_high: 1.15, eps_year_ago: 0.79, eps_analysts: 27, revenue: 9.9e9, revenue_low: 9.4e9, revenue_high: 10.3e9, revenue_year_ago: 8.6e9, revenue_analysts: 25, revenue_growth: 0.15, eps_growth: 0.33, eps_30d_ago: 1.05, eps_90d_ago: 1.03, up_30d: 2, down_30d: 2, currency: "USD" },
+        { period: "0y", end: "2027-06-30", eps: 4.21, eps_low: 3.98, eps_high: 4.5, eps_year_ago: 3.76, eps_analysts: 31, revenue: 39.8e9, revenue_low: 38.5e9, revenue_high: 41.0e9, revenue_year_ago: 35.5e9, revenue_analysts: 30, revenue_growth: 0.12, eps_growth: 0.12, eps_30d_ago: 4.19, eps_90d_ago: 4.08, up_30d: 5, down_30d: 1, currency: "USD" },
+        { period: "+1y", end: "2028-06-30", eps: 4.74, eps_low: 4.2, eps_high: 5.3, eps_year_ago: 4.21, eps_analysts: 29, revenue: 43.9e9, revenue_low: 41.2e9, revenue_high: 46.8e9, revenue_year_ago: 39.8e9, revenue_analysts: 28, revenue_growth: 0.10, eps_growth: 0.13, eps_30d_ago: 4.75, eps_90d_ago: 4.79, up_30d: 1, down_30d: 3, currency: "USD" },
+      ],
     },
     quote: { symbol, name: "Example Widgets", currency: "USD", exchange: "NMS", price: 86.75, prev_close: 85.1, day_high: 87.2, day_low: 84.9, volume: 5.2e6, market_time: null, updated_at: 0, error: null },
     place52: (86.75 - 61.2) / (98.4 - 61.2), to_target: 96 / 86.75 - 1,
@@ -491,6 +511,50 @@ function demoCompany(symbol: string) {
     results: [ev("2026-10-29", "Results Q3 2026", "results", "EPS 0.94", "EPS 1.01 (+7.4%)"), ev("2026-07-30", "Results Q2 2026", "results", "EPS 0.88", "EPS 0.90 (+2.3%)"), ev("2026-04-29", "Results Q1 2026", "results", "EPS 0.81", "EPS 0.79 (-2.5%)")],
     dividends: [ev("2026-11-12", "Ex-dividend", "dividend", null, "0.24 USD"), ev("2026-08-13", "Ex-dividend", "dividend", null, "0.24 USD")],
     filings: [ev("2026-10-30", "Quarterly report filed (10-Q)", "company", null, null), ev("2026-08-20", "Annual report filed (10-K)", "company", null, null)],
+    forecast: { inputs: { price: 86.75, revenue: 35.5e9, value_now: 7.9e9 * 23.1, margin_now: 7.9 / 35.5, pe_now: 23.1, growth: 0.10, margin: 7.9 / 35.5, pe: 19.4, years: 5, dilution: 0 },
+      basis: ["Growth: analysts' revenue estimate for next year", "Margin: profit margin in the year to 2026-06-30", "P/E: forward P/E today"] },
     fetched_at: Math.floor(Date.now() / 1000), note: null,
   };
 }
+
+// The same sums as mm-core's forecast.rs, for the browser demo only.
+function demoForecast(i: { price: number; revenue: number; value_now: number; margin_now: number | null; pe_now: number | null; growth: number; margin: number; pe: number; years: number; dilution: number }) {
+  const run = (name: string, g: number, m: number, pe: number) => {
+    const n = Math.max(1, Math.min(15, i.years)), path: number[] = [];
+    let revenue = i.revenue, profit = 0;
+    for (let y = 1; y <= n; y++) {
+      const t = y / n, mm = i.margin_now == null ? m : i.margin_now + (m - i.margin_now) * t, pp = i.pe_now && i.pe_now > 0 ? i.pe_now + (pe - i.pe_now) * t : pe;
+      revenue = i.revenue * (1 + g) ** y; profit = revenue * mm;
+      path.push((i.price * Math.max(0, profit * pp)) / i.value_now / (1 + i.dilution) ** y);
+    }
+    const price = path[path.length - 1];
+    return { name, growth: g, margin: m, pe, path, revenue, profit, price, yearly: price > 0 ? (price / i.price) ** (1 / n) - 1 : -1 };
+  };
+  const solve = (target: number) => {
+    let lo = -0.5, hi = 1;
+    const f = (g: number) => run("mid", g, i.margin, i.pe).yearly - target;
+    if (f(lo) > 0 || f(hi) < 0) return null;
+    for (let k = 0; k < 60; k++) { const mid = (lo + hi) / 2; if (f(mid) < 0) lo = mid; else hi = mid; }
+    return (lo + hi) / 2;
+  };
+  return { cases: [run("low", i.growth - 0.05, i.margin * 0.85, i.pe * 0.75), run("mid", i.growth, i.margin, i.pe), run("high", i.growth + 0.05, i.margin * 1.15, i.pe * 1.25)], growth_for_10: solve(0.1), growth_for_0: solve(0) };
+}
+
+const DEMO_REPORT = { id: 1, symbol: "EXW", title: "FY2026 annual report", file: "demo.pdf", added_at: 1797800000, pages: 96, summary: "{}", model: "demo-model:8b", read_at: 1797801000 };
+const DEMO_SUMMARY = {
+  period: "Year to 30 June 2026", headline: "A record year: sales rose 18% on demand for the newest machines, and profit grew faster than sales. The company expects slower growth next year as two big customers pause orders.",
+  figures: [
+    { measure: "Revenue", this: "$35.5b", last: "$30.2b", change: "+18%", page: 14, checked: true },
+    { measure: "Net profit", this: "$7.9b", last: "$6.1b", change: "+30%", page: 14, checked: true },
+    { measure: "Earnings per share", this: "$3.76", last: "$2.90", change: "+30%", page: 15, checked: true },
+    { measure: "Dividend per share", this: "96c", last: "88c", change: "+9%", page: 9, checked: true },
+    { measure: "Gross margin", this: "61.2%", last: "60.8%", change: "+0.4 pts", page: 22, checked: false },
+    { measure: "Net cash", this: "$6.5b", last: "$5.0b", change: "+30%", page: 41, checked: true },
+  ],
+  changes: [{ text: "New factory opened in the second half", page: 6, checked: true }, { text: "Service revenue now reported as its own segment", page: 23, checked: true }],
+  outlook: [{ text: "Growth of 5-8% expected next year", page: 8, checked: true }, { text: "Two large customers pausing orders until mid-2027", page: 8, checked: true }],
+  dividends: [{ text: "Final dividend of 48c, up 4c", page: 9, checked: true }],
+  debt: [{ text: "No new borrowing; $1b of bonds repaid", page: 41, checked: true }],
+  risks: [{ text: "Export rules could limit sales to one region", page: 47, checked: true }, { text: "Customer concentration: top five are 61% of sales", page: 52, checked: false }],
+  tone: "confident, a little cautious",
+};

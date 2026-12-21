@@ -101,6 +101,18 @@ impl Service {
                 Err(e) => self.note_problem("ForexFactory", e),
             }
         }
+        // The feed has no actual figures: take each from the next release's "previous".
+        {
+            let from = nz_date(now) - Duration::days(200);
+            let to = nz_date(now) + Duration::days(21);
+            let mut st = self.store();
+            if let Ok(saved) = st.events_between(&from.to_string(), &to.to_string()) {
+                let filled = calendar::actuals_from_previous(&saved);
+                if !filled.is_empty() {
+                    let _ = st.put_events(&filled);
+                }
+            }
+        }
         // interest.co.nz: this week and last every 6 hours, older weeks once.
         let today = nz_date(now);
         for back in 0..=IC_BACK_WEEKS {

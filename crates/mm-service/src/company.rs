@@ -6,6 +6,7 @@ use crate::calendar::has_company_dates;
 use crate::sync::Service;
 use chrono::Utc;
 use mm_core::calendar::{Event, Kind};
+use mm_core::forecast::{defaults, Inputs};
 use mm_core::fundamentals::{cagr, growth, net_cash, place, ratio};
 use mm_sources::profile::{Period, Profile};
 use mm_store::Quote;
@@ -34,6 +35,51 @@ pub struct Row {
     pub equity: Option<f64>,
     pub return_on_equity: Option<f64>,
     pub shares: Option<f64>,
+}
+
+/// The scenario's starting point and where each first value came from.
+#[derive(Debug, Clone, Serialize)]
+pub struct ForecastStart {
+    pub inputs: Inputs,
+    /// Plain words: where growth, margin and P/E came from.
+    pub basis: Vec<String>,
+}
+
+/// Starting inputs for the price scenarios from the latest year's figures, the analysts'
+/// estimates and today's valuation.
+pub fn forecast_start(profile: &Profile, years: &[Row], price: Option<f64>) -> Option<ForecastStart> {
+    let price = price.filter(|p| *p > 0.0)?;
+    let last = years.iter().rev().find(|r| r.revenue.is_some_and(|v| v > 0.0))?;
+    let revenue = last.revenue?;
+    let margin_now = last.net_margin.or(profile.profit_margin);
+    let same_ccy = profile.financial_currency.is_none() || profile.financial_currency == profile.currency;
+    let mut basis = Vec::new();
+    // Today's value in the accounts' currency: profit x P/E works across currencies.
+    let value_now = match (last.net_income, profile.pe) {
+        (Some(ni), Some(pe)) if ni > 0.0 && pe > 0.0 => ni * pe,
+        _ if same_ccy => profile.market_cap?,
+        _ => return None,
+    };
+    let est = |p: &str| profile.estimates.iter().find(|e| e.period == p).and_then(|e| e.revenue_growth);
+    let analyst = est("+1y").map(|g| (g, "next year")).or(est("0y").map(|g| (g, "this year")));
+    let past = years.iter().rev().take(4).filter_map(|r| r.revenue_growth).collect::<Vec<_>>();
+    let past_avg = (!past.is_empty()).then(|| past.iter().sum::<f64>() / past.len() as f64);
+    let (g, m, pe) = defaults(analyst.map(|a| a.0), past_avg, margin_now, profile.forward_pe, profile.pe);
+    basis.push(match analyst {
+        Some((_, when)) => format!("Growth: analysts' revenue estimate for {when}"),
+        None if past_avg.is_some() => format!("Growth: average of the last {} years", past.len()),
+        None => "Growth: a guess (no estimates or history)".into(),
+    });
+    basis.push(if margin_now.is_some() { format!("Margin: profit margin in the year to {}", last.end) } else { "Margin: a guess (no profit figures)".into() });
+    basis.push(if profile.forward_pe.is_some_and(|p| p > 0.0) { "P/E: forward P/E today".into() } else if profile.pe.is_some_and(|p| p > 0.0) { "P/E: P/E today".into() } else { "P/E: a guess of 15".into() });
+    // New shares a year from the share count over the years shown.
+    let shares: Vec<f64> = years.iter().filter_map(|r| r.shares).filter(|s| *s > 0.0).collect();
+    let dilution = match (shares.first(), shares.last()) {
+        (Some(a), Some(b)) if shares.len() > 1 => ((b / a).powf(1.0 / (shares.len() - 1) as f64) - 1.0).clamp(-0.05, 0.10),
+        _ => 0.0,
+    };
+    let inputs = Inputs { price, revenue, value_now, margin_now, pe_now: profile.pe.filter(|p| *p > 0.0), growth: g, margin: m, pe, years: 5, dilution };
+    Some(ForecastStart { inputs, basis })
 }
 
 /// Rows with margins and growth on the period before (for quarters, the same quarter a year
@@ -86,6 +132,8 @@ pub struct CompanyPage {
     pub results: Vec<Event>,
     pub filings: Vec<Event>,
     pub dividends: Vec<Event>,
+    /// Where the price scenarios start (the sliders' first values); None without the figures.
+    pub forecast: Option<ForecastStart>,
     /// When the details were downloaded (Unix seconds).
     pub fetched_at: Option<i64>,
     pub note: Option<String>,
@@ -137,7 +185,7 @@ impl Service {
         let s2 = session.clone();
         let sym = symbol.clone();
         let (profile, at, e1) = self
-            .saved_or_fetch::<Profile, _, _>(&format!("profile:{symbol}"), refresh, || async move {
+            .saved_or_fetch::<Profile, _, _>(&format!("profile2:{symbol}"), refresh, || async move {
                 let s = s2?;
                 Some(s.profile(&sym).await.map_err(|e| e.to_string()))
             })
@@ -191,6 +239,7 @@ impl Service {
         };
         page.revenue_cagr = cagr(years.first().and_then(|r| r.revenue), years.last().and_then(|r| r.revenue), yrs);
         page.income_cagr = cagr(years.first().and_then(|r| r.net_income), years.last().and_then(|r| r.net_income), yrs);
+        page.forecast = profile.as_ref().and_then(|p| forecast_start(p, &years, price));
         page.place52 = profile.as_ref().and_then(|p| place(price, p.low52, p.high52));
         page.to_target = profile.as_ref().and_then(|p| ratio(p.target_mean, price).map(|r| r - 1.0));
         page.note = e1.or(e2);
@@ -225,5 +274,25 @@ mod tests {
         let q = rows(&[p("2030-03-31", 100.0, 10.0), p("2030-06-30", 100.0, 10.0)], 4);
         assert_eq!(q[1].revenue_growth, None);
         assert_eq!(q[1].return_on_equity, None);
+    }
+
+    #[test]
+    fn forecast_from_figures() {
+        let p = |end: &str, rev: f64, ni: f64, sh: f64| Period { end: end.into(), revenue: Some(rev), net_income: Some(ni), shares: Some(sh), ..Default::default() };
+        let years = rows(&[p("2030-03-31", 100.0, 10.0, 100.0), p("2031-03-31", 110.0, 11.0, 100.0)], 1);
+        let mut prof = Profile { pe: Some(20.0), currency: Some("USD".into()), financial_currency: Some("TWD".into()), ..Default::default() };
+        let f = forecast_start(&prof, &years, Some(50.0)).unwrap();
+        assert_eq!(f.inputs.value_now, 220.0);
+        assert!((f.inputs.growth - 0.10).abs() < 1e-9);
+        assert_eq!(f.inputs.pe, 20.0);
+        assert_eq!(f.inputs.dilution, 0.0);
+        assert!(f.basis[0].contains("last 1 years"));
+        // A loss in another currency: no fair starting value.
+        let loss = rows(&[p("2031-03-31", 110.0, -5.0, 100.0)], 1);
+        assert!(forecast_start(&prof, &loss, Some(50.0)).is_none());
+        prof.financial_currency = None;
+        prof.market_cap = Some(1000.0);
+        assert_eq!(forecast_start(&prof, &loss, Some(50.0)).unwrap().inputs.value_now, 1000.0);
+        assert!(forecast_start(&prof, &years, None).is_none());
     }
 }

@@ -229,7 +229,8 @@ impl Service {
     }
 
     pub fn delete_report(&self, id: i64) -> Result<()> {
-        if let Some(r) = self.store().report(id)? {
+        let found = self.store().report(id)?;
+        if let Some(r) = found {
             let f = PathBuf::from(&r.file);
             if f.starts_with(self.home.join("data").join("reports")) {
                 let _ = std::fs::remove_file(f);

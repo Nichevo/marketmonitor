@@ -95,7 +95,10 @@ impl Store {
              CREATE TABLE IF NOT EXISTS events(key TEXT PRIMARY KEY, date TEXT NOT NULL, symbol TEXT NOT NULL, source TEXT NOT NULL, json TEXT NOT NULL);
              CREATE INDEX IF NOT EXISTS events_date ON events(date);
              CREATE INDEX IF NOT EXISTS events_symbol ON events(symbol, date);
-             CREATE TABLE IF NOT EXISTS fetches(key TEXT PRIMARY KEY, at INTEGER NOT NULL);",
+             CREATE TABLE IF NOT EXISTS fetches(key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS blobs(key TEXT PRIMARY KEY, at INTEGER NOT NULL, json TEXT NOT NULL);
+             CREATE TABLE IF NOT EXISTS econ(series TEXT NOT NULL, date TEXT NOT NULL, value REAL NOT NULL,
+                PRIMARY KEY(series, date)) WITHOUT ROWID;",
         )?;
         con.pragma_update(None, "foreign_keys", "ON")?;
         con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema', ?1)", [SCHEMA_VERSION.to_string()])?;
@@ -372,6 +375,42 @@ impl Store {
         Ok(())
     }
 
+    // ── Saved answers (company details) ────────────────────────────────────
+
+    /// Saves a downloaded answer under a key, with when it was fetched.
+    pub fn put_blob(&mut self, key: &str, at: i64, json: &str) -> Result<()> {
+        self.con.execute("INSERT OR REPLACE INTO blobs(key, at, json) VALUES(?1, ?2, ?3)", params![key, at, json])?;
+        Ok(())
+    }
+
+    /// A saved answer and when it was fetched.
+    pub fn blob(&self, key: &str) -> Result<Option<(i64, String)>> {
+        Ok(self.con.query_row("SELECT at, json FROM blobs WHERE key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
+    // ── Economic series ─────────────────────────────────────────────────────
+
+    /// Replaces a saved economic series (figures get revised, so the whole series is kept fresh).
+    pub fn save_series(&mut self, series: &str, points: &[(String, f64)]) -> Result<()> {
+        let tx = self.con.transaction()?;
+        tx.execute("DELETE FROM econ WHERE series = ?1", [series])?;
+        {
+            let mut st = tx.prepare("INSERT OR REPLACE INTO econ(series, date, value) VALUES(?1, ?2, ?3)")?;
+            for (d, v) in points {
+                st.execute(params![series, d, v])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// A saved economic series, oldest first (dates YYYY-MM-DD).
+    pub fn series(&self, series: &str) -> Result<Vec<(String, f64)>> {
+        let mut st = self.con.prepare("SELECT date, value FROM econ WHERE series = ?1 ORDER BY date")?;
+        let rows = st.query_map([series], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     // ── Settings ────────────────────────────────────────────────────────────
 
     pub fn setting(&self, key: &str) -> Result<Option<String>> {
@@ -401,6 +440,24 @@ mod tests {
 
     fn bar(t: i64, c: f64) -> Bar {
         Bar::new(t, c, c, c, c, 10.0)
+    }
+
+    #[test]
+    fn blobs() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.put_blob("profile:ZZZQ", 5, "{}").unwrap();
+        s.put_blob("profile:ZZZQ", 7, "[1]").unwrap();
+        assert_eq!(s.blob("profile:ZZZQ").unwrap(), Some((7, "[1]".to_string())));
+        assert_eq!(s.blob("nope").unwrap(), None);
+    }
+
+    #[test]
+    fn economic_series() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.save_series("ZZZQ", &[("2031-01-01".into(), 1.0), ("2031-02-01".into(), 2.0)]).unwrap();
+        s.save_series("ZZZQ", &[("2031-01-01".into(), 1.5)]).unwrap();
+        assert_eq!(s.series("ZZZQ").unwrap(), vec![("2031-01-01".to_string(), 1.5)]);
+        assert!(s.series("OTHER").unwrap().is_empty());
     }
 
     #[test]

@@ -146,7 +146,7 @@ impl Service {
         n
     }
 
-    async fn yahoo_session(&self) -> Option<Arc<Session>> {
+    pub(crate) async fn yahoo_session(&self) -> Option<Arc<Session>> {
         if let Some(s) = self.session.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             return Some(s);
         }
@@ -219,7 +219,7 @@ impl Service {
         n
     }
 
-    fn economy_between(&self, from: NaiveDate, to: NaiveDate) -> Vec<Event> {
+    pub(crate) fn economy_between(&self, from: NaiveDate, to: NaiveDate) -> Vec<Event> {
         let mut all = calendar::built_in(from, to);
         all.extend(self.store().events_between(&from.to_string(), &to.to_string()).unwrap_or_default().into_iter().filter(|e| e.symbol.is_none()));
         all

@@ -279,6 +279,10 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "settings": return { ...settings };
     case "set_setting": settings[a.key] = a.value; return;
     case "calendar_month": return calendarMonth(a.year, a.month);
+    case "economy": return demoEconomy(a.country);
+    case "company": return demoCompany(a.symbol);
+    case "open_web": return;
+    case "econ_history": return demoHistory(a.key);
     case "chart_events": return chartEvents(a.symbol);
     case "news": return { stories: demoNews(a.symbol, a.days), note: null };
     case "news_feed": return demoFeed(a.symbol, a.days);
@@ -384,4 +388,109 @@ function demoFeed(sym: string, days: number) {
   const r = rng(hash("market" + days));
   const market = Array.from({ length: 25 }, (_, i) => ({ symbols: [], id: "m" + i, title: `Demo markets story ${i + 1}: shares, rates and currencies`, at: NOW - Math.floor(r() * days * 86400), articles: 3 + Math.floor(r() * 30), outlets: 2 + Math.floor(r() * 20), score: 90 - i * 3, market_moving: i < 4, outlet_names: ["Demo Paper"], link: "" }));
   return { symbol: sym, this: demoNews(sym, days).reverse(), watchlist: all, market, note: null, base: "" };
+}
+
+// ── Economy (made-up figures) ──────────────────────────────────────────────
+
+const ECO: [string, string, string, string, string, number, number][] = [
+  // key, country, group, label, unit, level, wiggle
+  ["nz_3m", "NZ", "Rates", "3-month rate", "%", 3.1, 1.6], ["nz_10y", "NZ", "Rates", "10-year government bond", "%", 4.4, 1.1],
+  ["nz_cpi", "NZ", "Prices", "Inflation (year)", "%", 2.4, 1.8], ["nz_house", "NZ", "Prices", "House prices (year)", "%", 1.5, 7],
+  ["nz_unemp", "NZ", "Jobs and growth", "Unemployment", "%", 5.1, 1.0], ["nz_gdp", "NZ", "Jobs and growth", "GDP growth (quarter)", "%", 0.4, 0.8],
+  ["us_fed", "US", "Rates", "Fed rate (top of range)", "%", 3.75, 2], ["us_2y", "US", "Rates", "2-year Treasury", "%", 3.6, 1.5], ["us_10y", "US", "Rates", "10-year Treasury", "%", 4.2, 1.1],
+  ["us_cpi", "US", "Prices", "Inflation (year)", "%", 2.8, 1.6], ["us_core", "US", "Prices", "Core inflation (year)", "%", 3.0, 1.2], ["us_house", "US", "Prices", "House prices (year)", "%", 2.1, 5],
+  ["us_unemp", "US", "Jobs and growth", "Unemployment", "%", 4.2, 0.9], ["us_jobs", "US", "Jobs and growth", "Jobs added (month)", "k", 120, 140], ["us_gdp", "US", "Jobs and growth", "GDP growth (annualised)", "%", 2.0, 2.2], ["us_mood", "US", "Jobs and growth", "Consumer sentiment", "", 64, 12],
+  ["au_3m", "AU", "Rates", "3-month rate", "%", 3.7, 1.3], ["au_10y", "AU", "Rates", "10-year government bond", "%", 4.3, 1], ["au_cpi", "AU", "Prices", "Inflation (year)", "%", 3.1, 1.5], ["au_house", "AU", "Prices", "House prices (year)", "%", 4, 6], ["au_unemp", "AU", "Jobs and growth", "Unemployment", "%", 4.3, 0.8], ["au_gdp", "AU", "Jobs and growth", "GDP growth (quarter)", "%", 0.5, 0.6],
+];
+
+function ecoPoints(key: string): [string, number][] {
+  const row = ECO.find((r) => r[0] === key)!;
+  const quarterly = /gdp|cpi|house|nz_unemp/.test(key) && !key.startsWith("us_");
+  const n = quarterly ? 100 : 300;
+  let seed = [...key].reduce((a, c) => a + c.charCodeAt(0), 0);
+  const phase = seed % 7;
+  const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+  const out: [string, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const months = quarterly ? (n - 1 - i) * 3 : n - 1 - i;
+    const d = new Date(Date.UTC(2026, 10 - months, 1)).toISOString().slice(0, 10);
+    const v = row[5] + row[6] * Math.sin(i / (quarterly ? 9 : 27) + phase) * 0.8 + row[6] * 0.3 * Math.sin(i / 70) + (rnd() - 0.5) * row[6] * 0.06;
+    out.push([d, Math.round(v * 100) / 100]);
+  }
+  return out;
+}
+
+function ecoSummary(pts: [string, number][]) {
+  const vals = pts.map((p) => p[1]);
+  const last = vals[vals.length - 1], prev = vals[vals.length - 2];
+  const ten = vals.slice(-Math.min(vals.length, pts[1] && Date.parse(pts[1][0]) - Date.parse(pts[0][0]) > 40 * 86400000 ? 40 : 120));
+  const lo = Math.min(...ten), hi = Math.max(...ten);
+  const notes = last >= hi ? ["Highest since Mar 2019"] : last <= lo ? ["Lowest since Aug 2020"] : [];
+  return { value: last, date: pts[pts.length - 1][0], prev, change: last - prev, year_ago: vals[vals.length - 13] ?? null, low10: lo, high10: hi, rank10: hi > lo ? (last - lo) / (hi - lo) : 0.5, streak: 0, stale: false, notes };
+}
+
+function demoHistory(key: string) {
+  const r = ECO.find((x) => x[0] === key)!;
+  const points = ecoPoints(key);
+  return { key, label: r[3], unit: r[4], why: "Made-up figures for the browser demo.", series: "DEMO", country: r[1], points, summary: ecoSummary(points) };
+}
+
+function demoEconomy(country: string) {
+  const names: Record<string, string> = { NZ: "New Zealand", US: "United States", AU: "Australia" };
+  const tiles = ECO.filter((r) => r[1] === country).map((r) => {
+    const pts = ecoPoints(r[0]);
+    return { key: r[0], country: r[1], group: r[2], label: r[3], unit: r[4], why: "Made-up figures for the browser demo.", series: "DEMO", summary: ecoSummary(pts), spark: pts.slice(-60), problem: null };
+  });
+  const rel = (date: string, title: string, impact: number, kind: string, actual: string | null, forecast: string | null, previous: string | null, surprise: number | null, fx: number | null, ix: number | null) =>
+    ({ date, at: null, title, impact, kind, actual, forecast, previous, surprise, fx_move: fx, index_move: ix });
+  const fx = { NZ: ["NZD", "NZX 50"], US: ["USD", "S&P 500"], AU: ["AUD", "ASX 200"] }[country] ?? ["USD", "S&P 500"];
+  return {
+    country, name: names[country] ?? country, tiles, fx_label: fx[0], index_label: fx[1], note: null,
+    releases: [
+      rel("2026-12-18", "GDP q/q", 3, "data", "0.4%", "0.3%", "0.2%", 0.1, 0.42, -0.18),
+      rel("2026-12-10", "Card spending m/m", 1 + 1, "data", "-0.3%", "0.2%", "0.5%", -0.5, -0.21, 0.05),
+      rel("2026-11-26", "Rate decision", 3, "rates", "2.25%", "2.25%", "2.50%", 0, -0.35, 0.61),
+      rel("2026-11-05", "Unemployment rate", 3, "data", "5.2%", "5.3%", "5.3%", -0.1, 0.11, 0.02),
+    ],
+    upcoming: [
+      rel("2026-12-23", "Trade balance", 2, "data", null, "-450M", "-1.2B", null, null, null),
+      rel("2027-01-21", "CPI q/q", 3, "data", null, "0.5%", "0.6%", null, null, null),
+      rel("2027-02-18", "Rate decision", 3, "rates", null, null, null, null, null, null),
+    ],
+  };
+}
+
+// ── Company (made-up figures) ──────────────────────────────────────────────
+
+function demoCompany(symbol: string) {
+  const yr = (y: number, rev: number, ni: number) => ({
+    end: `${y}-06-30`, currency: "USD", revenue: rev * 1e9, revenue_growth: null as number | null, gross_margin: 0.61, operating_margin: 0.27 + (y - 2023) * 0.01,
+    net_margin: ni / rev, net_income: ni * 1e9, income_growth: null as number | null, free_cash_flow: ni * 0.9e9, research: rev * 0.12e9, dividends_paid: ni * 0.3e9,
+    cash: 8e9 + (y - 2023) * 1.5e9, debt: 6e9, net_cash: 2e9 + (y - 2023) * 1.5e9, equity: 30e9 + (y - 2023) * 4e9, return_on_equity: ni / (30 + (y - 2023) * 4), shares: 2.1e9,
+  });
+  const years = [yr(2023, 24.1, 4.2), yr(2024, 26.8, 5.0), yr(2025, 30.2, 6.1), yr(2026, 35.5, 7.9)];
+  years.forEach((r, i) => { if (i) { r.revenue_growth = r.revenue! / years[i - 1].revenue! - 1; r.income_growth = r.net_income! / years[i - 1].net_income! - 1; } });
+  const ev = (date: string, title: string, kind: string, forecast: string | null, actual: string | null, confirmed = true) =>
+    ({ date, at: null, country: "US", title, kind, impact: 3, actual, forecast, previous: null, symbol, source: "demo", confirmed });
+  return {
+    symbol,
+    profile: {
+      symbol, name: "Example Widgets Inc", exchange: "NasdaqGS", currency: "USD", financial_currency: "USD", sector: "Technology", industry: "Semiconductor Equipment",
+      country: "United States", city: "Springfield", website: "https://example.com", employees: 18400,
+      summary: "Example Widgets makes the machines that other chipmakers use to print circuits, and sells service contracts for them. Made-up company for the browser demo: none of these figures are real.",
+      officers: [["A. Example", "Chief Executive Officer"], ["B. Sample", "Chief Financial Officer"], ["C. Demo", "Chief Operating Officer"]],
+      market_cap: 182e9, enterprise_value: 180e9, pe: 23.1, forward_pe: 19.4, peg: 1.3, price_to_book: 4.2, ev_to_ebitda: 15.8, dividend_yield: 0.011, payout_ratio: 0.26,
+      beta: 1.35, low52: 61.2, high52: 98.4, revenue: 36.1e9, revenue_growth: 0.17, earnings_growth: 0.22, gross_margin: 0.61, operating_margin: 0.30, profit_margin: 0.22,
+      return_on_equity: 0.18, cash: 12.5e9, debt: 6e9, free_cash_flow: 7.1e9, shares: 2.1e9, insiders: 0.004, institutions: 0.81, short_ratio: 1.9,
+      target_low: 70, target_mean: 96, target_high: 125, recommendation: "buy", analysts: 31,
+    },
+    quote: { symbol, name: "Example Widgets", currency: "USD", exchange: "NMS", price: 86.75, prev_close: 85.1, day_high: 87.2, day_low: 84.9, volume: 5.2e6, market_time: null, updated_at: 0, error: null },
+    place52: (86.75 - 61.2) / (98.4 - 61.2), to_target: 96 / 86.75 - 1,
+    years, quarters: [], revenue_cagr: Math.pow(35.5 / 24.1, 1 / 3) - 1, income_cagr: Math.pow(7.9 / 4.2, 1 / 3) - 1,
+    upcoming: [ev("2027-01-28", "Results (expected)", "results", "EPS 1.02", null, false), ev("2027-02-11", "Ex-dividend", "dividend", null, null)],
+    results: [ev("2026-10-29", "Results Q3 2026", "results", "EPS 0.94", "EPS 1.01 (+7.4%)"), ev("2026-07-30", "Results Q2 2026", "results", "EPS 0.88", "EPS 0.90 (+2.3%)"), ev("2026-04-29", "Results Q1 2026", "results", "EPS 0.81", "EPS 0.79 (-2.5%)")],
+    dividends: [ev("2026-11-12", "Ex-dividend", "dividend", null, "0.24 USD"), ev("2026-08-13", "Ex-dividend", "dividend", null, "0.24 USD")],
+    filings: [ev("2026-10-30", "Quarterly report filed (10-Q)", "company", null, null), ev("2026-08-20", "Annual report filed (10-K)", "company", null, null)],
+    fetched_at: Math.floor(Date.now() / 1000), note: null,
+  };
 }

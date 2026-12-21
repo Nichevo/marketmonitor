@@ -1,0 +1,229 @@
+//! The Company page: what a company does, its size and valuation, figures by year with margins
+//! and growth, analysts' view, its dates (next results, ex-dividend, recent results against
+//! forecast, report filings). Details come from Yahoo and are saved for a day.
+
+use crate::calendar::has_company_dates;
+use crate::sync::Service;
+use chrono::Utc;
+use mm_core::calendar::{Event, Kind};
+use mm_core::fundamentals::{cagr, growth, net_cash, place, ratio};
+use mm_sources::profile::{Period, Profile};
+use mm_store::Quote;
+use serde::Serialize;
+
+const DAY: i64 = 86_400;
+
+/// One year (or quarter) of figures with the ratios worked out.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct Row {
+    pub end: String,
+    pub currency: Option<String>,
+    pub revenue: Option<f64>,
+    pub revenue_growth: Option<f64>,
+    pub gross_margin: Option<f64>,
+    pub operating_margin: Option<f64>,
+    pub net_margin: Option<f64>,
+    pub net_income: Option<f64>,
+    pub income_growth: Option<f64>,
+    pub free_cash_flow: Option<f64>,
+    pub research: Option<f64>,
+    pub dividends_paid: Option<f64>,
+    pub cash: Option<f64>,
+    pub debt: Option<f64>,
+    pub net_cash: Option<f64>,
+    pub equity: Option<f64>,
+    pub return_on_equity: Option<f64>,
+    pub shares: Option<f64>,
+}
+
+/// Rows with margins and growth on the period before (for quarters, the same quarter a year
+/// earlier when `step` is 4).
+pub fn rows(periods: &[Period], step: usize) -> Vec<Row> {
+    periods
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let before = i.checked_sub(step).map(|j| &periods[j]);
+            Row {
+                end: p.end.clone(),
+                currency: p.currency.clone(),
+                revenue: p.revenue,
+                revenue_growth: growth(before.and_then(|b| b.revenue), p.revenue),
+                gross_margin: ratio(p.gross_profit, p.revenue),
+                operating_margin: ratio(p.operating_income, p.revenue),
+                net_margin: ratio(p.net_income, p.revenue),
+                net_income: p.net_income,
+                income_growth: growth(before.and_then(|b| b.net_income), p.net_income),
+                free_cash_flow: p.free_cash_flow,
+                research: p.research,
+                dividends_paid: p.dividends_paid,
+                cash: p.cash,
+                debt: p.debt,
+                net_cash: net_cash(p.cash, p.debt),
+                equity: p.equity,
+                return_on_equity: if step == 1 { ratio(p.net_income, p.equity) } else { None },
+                shares: p.shares,
+            }
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct CompanyPage {
+    pub symbol: String,
+    pub profile: Option<Profile>,
+    pub quote: Option<Quote>,
+    /// Where the price sits in its 52-week range (0 low, 1 high).
+    pub place52: Option<f64>,
+    /// Upside to the analysts' average target (fraction).
+    pub to_target: Option<f64>,
+    pub years: Vec<Row>,
+    pub quarters: Vec<Row>,
+    /// Revenue and profit growth a year over the years shown.
+    pub revenue_cagr: Option<f64>,
+    pub income_cagr: Option<f64>,
+    pub upcoming: Vec<Event>,
+    pub results: Vec<Event>,
+    pub filings: Vec<Event>,
+    pub dividends: Vec<Event>,
+    /// When the details were downloaded (Unix seconds).
+    pub fetched_at: Option<i64>,
+    pub note: Option<String>,
+}
+
+impl Service {
+    async fn saved_or_fetch<T, F, Fut>(&self, key: &str, refresh: bool, fetch: F) -> (Option<T>, Option<i64>, Option<String>)
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned,
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = Option<std::result::Result<T, String>>>,
+    {
+        let now = Utc::now().timestamp();
+        let saved = self.store().blob(key).ok().flatten();
+        let fresh = saved.as_ref().is_some_and(|(at, _)| now - at < DAY);
+        if fresh && !refresh {
+            let (at, j) = saved.unwrap();
+            return (serde_json::from_str(&j).ok(), Some(at), None);
+        }
+        match fetch().await {
+            Some(Ok(v)) => {
+                if let Ok(j) = serde_json::to_string(&v) {
+                    let _ = self.store().put_blob(key, now, &j);
+                }
+                (Some(v), Some(now), None)
+            }
+            other => {
+                let err = match other {
+                    Some(Err(e)) => e,
+                    _ => "Yahoo not reachable".into(),
+                };
+                match saved {
+                    Some((at, j)) => (serde_json::from_str(&j).ok(), Some(at), Some(format!("Showing saved details: {err}"))),
+                    None => (None, None, Some(err)),
+                }
+            }
+        }
+    }
+
+    /// The Company page for a symbol. `refresh` downloads again even if less than a day old.
+    pub async fn company(&self, symbol: &str, refresh: bool) -> CompanyPage {
+        let symbol = crate::defaults::resolve(symbol);
+        let mut page = CompanyPage { symbol: symbol.clone(), ..Default::default() };
+        if !has_company_dates(&symbol) {
+            page.note = Some(format!("{symbol} is not a company. Company details are for shares."));
+            return page;
+        }
+        let session = self.yahoo_session().await;
+        let s2 = session.clone();
+        let sym = symbol.clone();
+        let (profile, at, e1) = self
+            .saved_or_fetch::<Profile, _, _>(&format!("profile:{symbol}"), refresh, || async move {
+                let s = s2?;
+                Some(s.profile(&sym).await.map_err(|e| e.to_string()))
+            })
+            .await;
+        let s3 = session.clone();
+        let sym = symbol.clone();
+        let (annual, _, e2) = self
+            .saved_or_fetch::<Vec<Period>, _, _>(&format!("annual:{symbol}"), refresh, || async move {
+                Some(s3?.periods(&sym, "annual", Utc::now().timestamp() - 12 * 365 * DAY).await.map_err(|e| e.to_string()))
+            })
+            .await;
+        let s4 = session.clone();
+        let sym = symbol.clone();
+        let (quarterly, _, _) = self
+            .saved_or_fetch::<Vec<Period>, _, _>(&format!("quarterly:{symbol}"), refresh, || async move {
+                Some(s4?.periods(&sym, "quarterly", Utc::now().timestamp() - 3 * 365 * DAY).await.map_err(|e| e.to_string()))
+            })
+            .await;
+        if e1.is_some() && session.is_some() {
+            // A stale crumb: get a new one next time.
+            *self.session.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
+        // Dates: fetched with the chart's events when more than a day old.
+        self.sync_company(&symbol).await;
+        let events = self.store().events_for(&symbol).unwrap_or_default();
+        let today = Utc::now().date_naive();
+        let mut upcoming: Vec<Event> = events.iter().filter(|e| e.date >= today && matches!(e.kind, Kind::Results | Kind::Dividend)).cloned().collect();
+        upcoming.sort_by_key(|e| e.date);
+        upcoming.dedup_by(|a, b| a.date == b.date && a.kind == b.kind);
+        let mut results: Vec<Event> = events.iter().filter(|e| e.date < today && e.kind == Kind::Results && e.actual.is_some()).cloned().collect();
+        results.sort_by_key(|e| std::cmp::Reverse(e.date));
+        results.dedup_by(|a, b| a.date == b.date);
+        results.truncate(12);
+        let mut filings: Vec<Event> = events.iter().filter(|e| e.kind == Kind::Company && e.title.contains("filed")).cloned().collect();
+        filings.sort_by_key(|e| std::cmp::Reverse(e.date));
+        filings.truncate(10);
+        let mut dividends: Vec<Event> = events.iter().filter(|e| e.kind == Kind::Dividend && e.date < today && e.actual.is_some()).cloned().collect();
+        dividends.sort_by_key(|e| std::cmp::Reverse(e.date));
+        dividends.truncate(12);
+        let quote = self.store().quote(&symbol).ok().flatten();
+        let price = quote.as_ref().and_then(|q| q.price);
+        let years = rows(&annual.unwrap_or_default(), 1);
+        let quarters = rows(&quarterly.unwrap_or_default(), 4);
+        let span = match (years.first(), years.last()) {
+            (Some(a), Some(b)) => (chrono::NaiveDate::parse_from_str(&b.end, "%Y-%m-%d").ok(), chrono::NaiveDate::parse_from_str(&a.end, "%Y-%m-%d").ok()),
+            _ => (None, None),
+        };
+        let yrs = match span {
+            (Some(b), Some(a)) => (b - a).num_days() as f64 / 365.25,
+            _ => 0.0,
+        };
+        page.revenue_cagr = cagr(years.first().and_then(|r| r.revenue), years.last().and_then(|r| r.revenue), yrs);
+        page.income_cagr = cagr(years.first().and_then(|r| r.net_income), years.last().and_then(|r| r.net_income), yrs);
+        page.place52 = profile.as_ref().and_then(|p| place(price, p.low52, p.high52));
+        page.to_target = profile.as_ref().and_then(|p| ratio(p.target_mean, price).map(|r| r - 1.0));
+        page.note = e1.or(e2);
+        page.profile = profile;
+        page.quote = quote;
+        page.years = years;
+        page.quarters = quarters;
+        page.upcoming = upcoming;
+        page.results = results;
+        page.filings = filings;
+        page.dividends = dividends;
+        page.fetched_at = at;
+        page
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn year_rows() {
+        let p = |end: &str, rev: f64, ni: f64| Period { end: end.into(), revenue: Some(rev), net_income: Some(ni), gross_profit: Some(rev / 2.0), equity: Some(100.0), cash: Some(30.0), debt: Some(50.0), ..Default::default() };
+        let r = rows(&[p("2030-03-31", 100.0, 10.0), p("2031-03-31", 125.0, 20.0)], 1);
+        assert_eq!(r[0].revenue_growth, None);
+        assert_eq!(r[1].revenue_growth, Some(0.25));
+        assert_eq!(r[1].income_growth, Some(1.0));
+        assert_eq!(r[1].gross_margin, Some(0.5));
+        assert_eq!(r[1].net_margin, Some(0.16));
+        assert_eq!(r[1].net_cash, Some(-20.0));
+        assert_eq!(r[1].return_on_equity, Some(0.2));
+        let q = rows(&[p("2030-03-31", 100.0, 10.0), p("2030-06-30", 100.0, 10.0)], 4);
+        assert_eq!(q[1].revenue_growth, None);
+        assert_eq!(q[1].return_on_equity, None);
+    }
+}

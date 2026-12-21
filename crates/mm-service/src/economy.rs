@@ -1,0 +1,338 @@
+//! The Economy page: headline indicators for New Zealand, the US and Australia with their
+//! whole history (from FRED, saved in the data folder and checked twice a day), recent
+//! releases against forecast with how the currency and share market moved, and what's next.
+
+use crate::sync::Service;
+use chrono::{Duration, NaiveDate, Utc};
+use mm_core::calendar::{Event, Kind};
+use mm_core::econ::{self, Make, Point, Summary};
+use mm_sources::fred;
+use serde::Serialize;
+
+/// One indicator on the page.
+#[derive(Debug, Clone, Copy)]
+pub struct Indicator {
+    pub key: &'static str,
+    pub country: &'static str,
+    pub group: &'static str,
+    pub label: &'static str,
+    /// The FRED series (the `econ_series` setting can swap it).
+    pub series: &'static str,
+    pub make: Make,
+    pub unit: &'static str,
+    pub why: &'static str,
+}
+
+#[allow(clippy::too_many_arguments)]
+const fn i(key: &'static str, country: &'static str, group: &'static str, label: &'static str, series: &'static str, make: Make, unit: &'static str, why: &'static str) -> Indicator {
+    Indicator { key, country, group, label, series, make, unit, why }
+}
+
+pub const COUNTRIES: &[(&str, &str)] = &[("NZ", "New Zealand"), ("US", "United States"), ("AU", "Australia")];
+
+pub const INDICATORS: &[Indicator] = &[
+    i("nz_3m", "NZ", "Rates", "3-month rate", "IR3TIB01NZM156N", Make::Level, "%", "What banks lend to each other at for 3 months. Follows the RBNZ's cash rate and where markets think it is going; floating and short fixed mortgages follow it."),
+    i("nz_10y", "NZ", "Rates", "10-year government bond", "IRLTLT01NZM156N", Make::Level, "%", "Long-term borrowing cost. Longer fixed mortgages and share valuations follow it."),
+    i("nz_cpi", "NZ", "Prices", "Inflation (year)", "NZLCPALTT01CTGYQ", Make::Level, "%", "Prices against a year earlier. The RBNZ aims for 1-3%; above that, rate cuts are less likely."),
+    i("nz_house", "NZ", "Prices", "House prices (year)", "QNZN628BIS", Make::Yoy, "%", "Change in house prices over a year (BIS index)."),
+    i("nz_unemp", "NZ", "Jobs and growth", "Unemployment", "LRUNTTTTNZQ156S", Make::Level, "%", "Rising unemployment usually means slower spending and earlier rate cuts."),
+    i("nz_gdp", "NZ", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01NZQ657S", Make::Level, "%", "Growth in the economy over the quarter. Two falls in a row is a recession."),
+    i("us_fed", "US", "Rates", "Fed rate (top of range)", "DFEDTARU", Make::Level, "%", "The Federal Reserve's policy rate. Moves the US dollar and every market."),
+    i("us_2y", "US", "Rates", "2-year Treasury", "DGS2", Make::Level, "%", "Where markets think the Fed rate is heading over the next two years."),
+    i("us_10y", "US", "Rates", "10-year Treasury", "DGS10", Make::Level, "%", "The world's benchmark long-term rate. When it rises, growth shares usually fall."),
+    i("us_cpi", "US", "Prices", "Inflation (year)", "CPIAUCSL", Make::Yoy, "%", "US prices against a year earlier; drives what the Fed does."),
+    i("us_core", "US", "Prices", "Core inflation (year)", "CPILFESL", Make::Yoy, "%", "Inflation without food and energy, which the Fed watches most closely."),
+    i("us_house", "US", "Prices", "House prices (year)", "CSUSHPINSA", Make::Yoy, "%", "Case-Shiller national home price index, change over a year."),
+    i("us_unemp", "US", "Jobs and growth", "Unemployment", "UNRATE", Make::Level, "%", "Part of the monthly jobs report."),
+    i("us_jobs", "US", "Jobs and growth", "Jobs added (month)", "PAYEMS", Make::Change, "k", "Jobs added in the month, in thousands: the headline of the US jobs report."),
+    i("us_gdp", "US", "Jobs and growth", "GDP growth (annualised)", "A191RL1Q225SBEA", Make::Level, "%", "Quarterly growth, shown at a yearly pace as the US reports it."),
+    i("us_mood", "US", "Jobs and growth", "Consumer sentiment", "UMCSENT", Make::Level, "", "University of Michigan survey: how households feel about money and the economy."),
+    i("au_3m", "AU", "Rates", "3-month rate", "IR3TIB01AUM156N", Make::Level, "%", "Follows the RBA's cash rate and where markets think it is going."),
+    i("au_10y", "AU", "Rates", "10-year government bond", "IRLTLT01AUM156N", Make::Level, "%", "Australia's long-term borrowing cost."),
+    i("au_cpi", "AU", "Prices", "Inflation (year)", "AUSCPALTT01CTGYQ", Make::Level, "%", "Prices against a year earlier. The RBA aims for 2-3%."),
+    i("au_house", "AU", "Prices", "House prices (year)", "QAUN628BIS", Make::Yoy, "%", "Change in house prices over a year (BIS index)."),
+    i("au_unemp", "AU", "Jobs and growth", "Unemployment", "LRUNTTTTAUM156S", Make::Level, "%", "Australia's jobless rate, out monthly."),
+    i("au_gdp", "AU", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01AUQ657S", Make::Level, "%", "Growth in the economy over the quarter."),
+];
+
+/// The currency and share index that show how markets took a country's news.
+fn market_pair(country: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+    match country {
+        "NZ" => ("NZDUSD=X", "NZD", "^NZ50", "NZX 50"),
+        "AU" => ("AUDUSD=X", "AUD", "^AXJO", "ASX 200"),
+        _ => ("DX-Y.NYB", "USD", "^GSPC", "S&P 500"),
+    }
+}
+
+pub fn indicator(key: &str) -> Option<&'static Indicator> {
+    INDICATORS.iter().find(|x| x.key == key)
+}
+
+/// "nz_cpi=SERIES; us_house=SERIES" in the `econ_series` setting swaps the series behind a figure.
+pub fn series_overrides(setting: &str) -> Vec<(String, String)> {
+    setting
+        .split([';', ',', '\n'])
+        .filter_map(|p| {
+            let (k, v) = p.split_once('=')?;
+            let (k, v) = (k.trim().to_ascii_lowercase(), v.trim().to_ascii_uppercase());
+            (indicator(&k).is_some() && fred::csv_url(&v).is_some()).then_some((k, v))
+        })
+        .collect()
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Tile {
+    pub key: String,
+    pub country: String,
+    pub group: String,
+    pub label: String,
+    pub unit: String,
+    pub why: String,
+    pub series: String,
+    pub summary: Option<Summary>,
+    /// The last five years, thinned, for the small graph.
+    pub spark: Vec<(String, f64)>,
+    /// Why there are no figures (download failed).
+    pub problem: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Release {
+    pub date: String,
+    pub at: Option<i64>,
+    pub title: String,
+    pub impact: u8,
+    pub kind: Kind,
+    pub actual: Option<String>,
+    pub forecast: Option<String>,
+    pub previous: Option<String>,
+    /// Actual minus forecast, when both are numbers.
+    pub surprise: Option<f64>,
+    /// How the currency and the share index moved that day (percent).
+    pub fx_move: Option<f64>,
+    pub index_move: Option<f64>,
+}
+
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct EconomyPage {
+    pub country: String,
+    pub name: String,
+    pub tiles: Vec<Tile>,
+    pub releases: Vec<Release>,
+    pub upcoming: Vec<Release>,
+    pub fx_label: String,
+    pub index_label: String,
+    /// Shown when downloads are failing.
+    pub note: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct EconHistory {
+    pub key: String,
+    pub label: String,
+    pub unit: String,
+    pub why: String,
+    pub series: String,
+    pub country: String,
+    pub points: Vec<(String, f64)>,
+    pub summary: Option<Summary>,
+}
+
+/// "0.8%", "-650M", "1.2K", "<0.1" as numbers (suffixes kept to the same scale on both sides).
+pub fn number(s: &str) -> Option<f64> {
+    let t: String = s.trim().chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
+    if t.is_empty() || t == "-" || t == "." {
+        return None;
+    }
+    t.parse().ok()
+}
+
+fn to_points(raw: Vec<(String, f64)>) -> Vec<Point> {
+    raw.into_iter().filter_map(|(d, v)| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok().map(|d| (d, v))).collect()
+}
+
+fn as_strings(p: &[Point]) -> Vec<(String, f64)> {
+    p.iter().map(|(d, v)| (d.to_string(), *v)).collect()
+}
+
+/// Close-to-close move (percent) of the daily bar for a NZ date's release: the first market
+/// day that closes after the release.
+fn day_move(bars: &[mm_core::Bar], at: i64) -> Option<f64> {
+    let i = bars.iter().position(|b| b.t + 86_400 > at)?;
+    let prev = bars.get(i.checked_sub(1)?)?;
+    (prev.c != 0.0).then(|| (bars[i].c / prev.c - 1.0) * 100.0)
+}
+
+impl Service {
+    fn series_for(&self, ind: &Indicator) -> String {
+        let set = self.store().setting("econ_series").ok().flatten().unwrap_or_default();
+        series_overrides(&set).into_iter().find(|(k, _)| k == ind.key).map(|(_, v)| v).unwrap_or_else(|| ind.series.to_string())
+    }
+
+    /// Downloads every indicator series that is more than 12 hours old, one at a time and
+    /// spaced out (FRED turns away bursts). Returns how many were updated.
+    pub async fn sync_indicators(&self) -> usize {
+        let now = Utc::now().timestamp();
+        let mut n = 0;
+        let mut seen = std::collections::HashSet::new();
+        for ind in INDICATORS {
+            let series = self.series_for(ind);
+            if !seen.insert(series.clone()) {
+                continue;
+            }
+            let key = format!("fred:{series}");
+            if !self.store().fetched_at(&key).ok().flatten().is_none_or(|t| now - t >= 12 * 3600) {
+                continue;
+            }
+            match fred::fetch(&self.client, &series).await {
+                Ok(points) => {
+                    let mut s = self.store();
+                    if s.save_series(&series, &as_strings(&points)).is_ok() {
+                        let _ = s.mark_fetch(&key, now);
+                        n += 1;
+                    }
+                    drop(s);
+                    self.problems.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
+                }
+                Err(e) => {
+                    // Try again in an hour, not at every pass.
+                    let _ = self.store().mark_fetch(&key, now - 11 * 3600);
+                    self.problems.lock().unwrap_or_else(|e| e.into_inner()).insert(key, e.to_string());
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(1500)).await;
+        }
+        n
+    }
+
+    fn shown_points(&self, ind: &Indicator) -> (String, Vec<Point>) {
+        let series = self.series_for(ind);
+        let raw = to_points(self.store().series(&series).unwrap_or_default());
+        (series, econ::transform(&raw, ind.make))
+    }
+
+    /// One country's page.
+    pub fn economy(&self, country: &str) -> EconomyPage {
+        let today = Utc::now().date_naive();
+        let name = COUNTRIES.iter().find(|c| c.0 == country).map(|c| c.1).unwrap_or(country).to_string();
+        let problems = self.problems.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let mut tiles = vec![];
+        for ind in INDICATORS.iter().filter(|x| x.country == country) {
+            let (series, pts) = self.shown_points(ind);
+            let summary = econ::summarize(&pts, today);
+            let from = today - Duration::days(5 * 365 + 120);
+            let recent: Vec<Point> = pts.iter().copied().filter(|p| p.0 >= from).collect();
+            let recent = if econ::gap_days(&recent) < 7 { econ::monthly(&recent) } else { recent };
+            tiles.push(Tile {
+                key: ind.key.into(),
+                country: ind.country.into(),
+                group: ind.group.into(),
+                label: ind.label.into(),
+                unit: ind.unit.into(),
+                why: ind.why.into(),
+                spark: as_strings(&econ::thin(&recent, 60)),
+                problem: if pts.is_empty() { problems.get(&format!("fred:{series}")).cloned().or_else(|| Some("Downloading…".into())) } else { None },
+                series,
+                summary,
+            });
+        }
+        let failing = tiles.iter().filter(|t| t.summary.is_none() && t.problem.as_deref() != Some("Downloading…")).count();
+        let note = (failing > 0).then(|| format!("{failing} indicator(s) could not be downloaded from FRED; trying again within the hour."));
+        let (fx, fx_label, index, index_label) = market_pair(country);
+        let (fx_bars, ix_bars) = {
+            let s = self.store();
+            (s.bars(fx, "1d", None).unwrap_or_default(), s.bars(index, "1d", None).unwrap_or_default())
+        };
+        let events = self.economy_between(today - Duration::days(120), today + Duration::days(35));
+        let mut releases = vec![];
+        let mut upcoming = vec![];
+        for e in events.into_iter().filter(|e| e.country == country && matches!(e.kind, Kind::Data | Kind::Rates) && e.impact >= 2) {
+            let r = release(&e, &fx_bars, &ix_bars);
+            if e.date > today || (e.date == today && e.actual.is_none()) {
+                upcoming.push(r);
+            } else if e.actual.is_some() || e.kind == Kind::Rates {
+                releases.push(r);
+            }
+        }
+        releases.sort_by(|a, b| b.date.cmp(&a.date).then(b.impact.cmp(&a.impact)));
+        releases.dedup_by(|a, b| a.date == b.date && a.title == b.title);
+        releases.truncate(40);
+        upcoming.sort_by(|a, b| a.date.cmp(&b.date).then(a.at.cmp(&b.at)));
+        upcoming.dedup_by(|a, b| a.date == b.date && a.title == b.title);
+        upcoming.truncate(20);
+        EconomyPage { country: country.into(), name, tiles, releases, upcoming, fx_label: fx_label.into(), index_label: index_label.into(), note }
+    }
+
+    /// One indicator's whole history, as shown.
+    pub fn econ_history(&self, key: &str) -> Option<EconHistory> {
+        let ind = indicator(key)?;
+        let (series, pts) = self.shown_points(ind);
+        Some(EconHistory {
+            key: ind.key.into(),
+            label: ind.label.into(),
+            unit: ind.unit.into(),
+            why: ind.why.into(),
+            country: ind.country.into(),
+            summary: econ::summarize(&pts, Utc::now().date_naive()),
+            points: as_strings(&pts),
+            series,
+        })
+    }
+}
+
+fn release(e: &Event, fx: &[mm_core::Bar], ix: &[mm_core::Bar]) -> Release {
+    let surprise = match (e.actual.as_deref().and_then(number), e.forecast.as_deref().and_then(number)) {
+        (Some(a), Some(f)) => Some(((a - f) * 1000.0).round() / 1000.0),
+        _ => None,
+    };
+    let at = e.at.unwrap_or_else(|| e.date.and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp()).unwrap_or(0) - 13 * 3600);
+    let done = e.actual.is_some() || e.date < Utc::now().date_naive();
+    Release {
+        date: e.date.to_string(),
+        at: e.at,
+        title: e.title.clone(),
+        impact: e.impact,
+        kind: e.kind,
+        actual: e.actual.clone(),
+        forecast: e.forecast.clone(),
+        previous: e.previous.clone(),
+        surprise,
+        fx_move: if done { day_move(fx, at) } else { None },
+        index_move: if done { day_move(ix, at) } else { None },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn indicators_are_sound() {
+        for x in INDICATORS {
+            assert!(fred::csv_url(x.series).is_some(), "{}", x.key);
+            assert!(COUNTRIES.iter().any(|c| c.0 == x.country), "{}", x.key);
+            assert_eq!(INDICATORS.iter().filter(|y| y.key == x.key).count(), 1, "{}", x.key);
+        }
+    }
+
+    #[test]
+    fn overrides() {
+        assert_eq!(series_overrides("nz_cpi=zzzq1; bad=X; us_10y = ../x"), vec![("nz_cpi".to_string(), "ZZZQ1".to_string())]);
+    }
+
+    #[test]
+    fn numbers() {
+        assert_eq!(number("0.8%"), Some(0.8));
+        assert_eq!(number("-650M"), Some(-650.0));
+        assert_eq!(number(""), None);
+        assert_eq!(number("-"), None);
+    }
+
+    #[test]
+    fn moves_on_the_day() {
+        let b = |t: i64, c: f64| mm_core::Bar::new(t, c, c, c, c, 0.0);
+        let bars = vec![b(0, 100.0), b(86_400, 101.0), b(2 * 86_400, 99.99)];
+        assert!((day_move(&bars, 86_400 + 3600).unwrap() - 1.0).abs() < 1e-9);
+        assert!(day_move(&bars, -10).is_none());
+    }
+}

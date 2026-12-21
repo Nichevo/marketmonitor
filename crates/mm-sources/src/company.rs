@@ -222,6 +222,33 @@ impl Session {
     }
 }
 
+impl Session {
+    /// What the company does, its size, valuation, margins and analysts' view.
+    pub async fn profile(&self, symbol: &str) -> Result<crate::profile::Profile> {
+        if !is_valid_symbol(symbol) {
+            return Err(SourceError::BadSymbol(symbol.into()));
+        }
+        let r = self.client.get(crate::profile::profile_url(HOSTS[0], symbol, &self.enc())).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Yahoo profile", status: r.status().as_u16() });
+        }
+        crate::profile::parse_profile(&r.text().await?, symbol)
+    }
+
+    /// Figures by year (`annual`) or quarter (`quarterly`) since `from` (Unix seconds).
+    pub async fn periods(&self, symbol: &str, prefix: &str, from: i64) -> Result<Vec<crate::profile::Period>> {
+        if !is_valid_symbol(symbol) {
+            return Err(SourceError::BadSymbol(symbol.into()));
+        }
+        let to = chrono::Utc::now().timestamp() + 86_400;
+        let r = self.client.get(crate::profile::timeseries_url(HOSTS[0], symbol, prefix, from, to)).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Yahoo figures", status: r.status().as_u16() });
+        }
+        crate::profile::parse_timeseries(&r.text().await?)
+    }
+}
+
 /// An HTTP client like [`crate::client`] that keeps cookies, for [`Session`].
 pub fn cookie_client() -> reqwest::Client {
     reqwest::Client::builder()

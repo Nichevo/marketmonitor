@@ -150,3 +150,50 @@ export interface Story {
 }
 export interface News { stories: Story[]; note: string | null }
 export interface NewsFeed { symbol: string; this: Story[]; watchlist: Story[]; market: Story[]; note: string | null; base: string }
+
+export interface EconSummary {
+  value: number; date: string; prev: number | null; change: number | null; year_ago: number | null;
+  low10: number; high10: number; rank10: number; streak: number; stale: boolean; notes: string[];
+}
+export interface EconTile {
+  key: string; country: string; group: string; label: string; unit: string; why: string; series: string;
+  summary: EconSummary | null; spark: [string, number][]; problem: string | null;
+}
+export interface EconRelease {
+  date: string; at: number | null; title: string; impact: number; kind: string;
+  actual: string | null; forecast: string | null; previous: string | null;
+  surprise: number | null; fx_move: number | null; index_move: number | null;
+}
+export interface EconomyPage {
+  country: string; name: string; tiles: EconTile[]; releases: EconRelease[]; upcoming: EconRelease[];
+  fx_label: string; index_label: string; note: string | null;
+}
+export interface EconHistory {
+  key: string; label: string; unit: string; why: string; series: string; country: string;
+  points: [string, number][]; summary: EconSummary | null;
+}
+
+export interface CompanyProfile {
+  symbol: string; name: string | null; exchange: string | null; currency: string | null; financial_currency: string | null;
+  sector: string | null; industry: string | null; country: string | null; city: string | null; website: string | null;
+  employees: number | null; summary: string | null; officers: [string, string][];
+  market_cap: number | null; enterprise_value: number | null; pe: number | null; forward_pe: number | null; peg: number | null;
+  price_to_book: number | null; ev_to_ebitda: number | null; dividend_yield: number | null; payout_ratio: number | null;
+  beta: number | null; low52: number | null; high52: number | null; revenue: number | null; revenue_growth: number | null;
+  earnings_growth: number | null; gross_margin: number | null; operating_margin: number | null; profit_margin: number | null;
+  return_on_equity: number | null; cash: number | null; debt: number | null; free_cash_flow: number | null; shares: number | null;
+  insiders: number | null; institutions: number | null; short_ratio: number | null;
+  target_low: number | null; target_mean: number | null; target_high: number | null; recommendation: string | null; analysts: number | null;
+}
+export interface FigRow {
+  end: string; currency: string | null; revenue: number | null; revenue_growth: number | null; gross_margin: number | null;
+  operating_margin: number | null; net_margin: number | null; net_income: number | null; income_growth: number | null;
+  free_cash_flow: number | null; research: number | null; dividends_paid: number | null; cash: number | null; debt: number | null;
+  net_cash: number | null; equity: number | null; return_on_equity: number | null; shares: number | null;
+}
+export interface CompanyPage {
+  symbol: string; profile: CompanyProfile | null; quote: Quote | null; place52: number | null; to_target: number | null;
+  years: FigRow[]; quarters: FigRow[]; revenue_cagr: number | null; income_cagr: number | null;
+  upcoming: CalEvent[]; results: CalEvent[]; filings: CalEvent[]; dividends: CalEvent[];
+  fetched_at: number | null; note: string | null;
+}

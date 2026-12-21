@@ -146,6 +146,12 @@ pub async fn company(st: St<'_>, symbol: String, refresh: bool) -> Res<CompanyPa
     Ok(st.svc.company(&symbol, refresh).await)
 }
 
+/// Market, sector, size and valuation for watchlist columns and groups.
+#[tauri::command]
+pub async fn watch_info(st: St<'_>, symbols: Vec<String>) -> Res<Vec<mm_service::watchinfo::WatchInfo>> {
+    Ok(st.svc.watch_info(&symbols))
+}
+
 /// Low, middle and high price scenarios for the sliders' values (no network).
 #[tauri::command]
 pub fn forecast(inputs: mm_core::forecast::Inputs) -> mm_core::forecast::Forecast {

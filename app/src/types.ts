@@ -221,3 +221,10 @@ export interface ReportDetail { row: ReportRow; summary: ReportSummary | null }
 export interface ReportProgress { id: number; step: number; of: number; note: string; done: boolean; error: string | null }
 export interface ReportAnswer { answer: string; pages: number[]; looked_at: number[] }
 export interface ReportModels { models: string[]; pick: string | null; note: string | null }
+
+export interface WatchInfo {
+  symbol: string; market: string; sector: string | null; industry: string | null; country: string | null;
+  market_cap: number | null; market_cap_usd: number | null; currency: string | null; pe: number | null; forward_pe: number | null;
+  dividend_yield: number | null; beta: number | null; revenue_growth: number | null; profit_margin: number | null;
+  to_target: number | null; recommendation: string | null; place52: number | null;
+}

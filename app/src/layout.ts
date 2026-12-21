@@ -1,0 +1,143 @@
+// The workspace layout: drag the edges between blocks to resize them, shrink a block to its
+// title bar, or double-click a title to have one block fill the workspace (Esc puts it back).
+// Kept per PC in localStorage; Settings has Reset layout.
+
+const KEY = "mm.layout.v1";
+
+type Layout = {
+  /** Left column, right column and news widths, bottom row height (pixels). */
+  left?: number;
+  right?: number;
+  news?: number;
+  bottom?: number;
+  /** Height of the first block in a stacked column, by its id. */
+  split?: Record<string, number>;
+  /** Blocks shrunk to their title bar. */
+  shrunk?: string[];
+};
+
+const MIN_W = 180, MIN_H = 60, HEAD = 24;
+
+function load(): Layout {
+  try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}; } catch { return {}; }
+}
+function save(l: Layout) {
+  localStorage.setItem(KEY, JSON.stringify(l));
+}
+export function resetLayout() {
+  localStorage.removeItem(KEY);
+}
+
+const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+
+/** Applies the saved layout to the workspace and adds the drag edges and shrink buttons. */
+export function setupLayout(work: HTMLElement) {
+  let l = load();
+  const left = work.querySelector<HTMLElement>('[style*="grid-area:w"]')!;
+  const right = work.querySelector<HTMLElement>('[style*="grid-area:r"]')!;
+  const bottom = work.querySelector<HTMLElement>(".bottom")!;
+  const news = bottom.querySelector<HTMLElement>("#p-news")!;
+
+  const apply = () => {
+    const W = work.clientWidth, H = work.clientHeight;
+    // Keep everything on screen if the window got smaller.
+    const lw = clamp(l.left ?? 330, MIN_W, Math.max(MIN_W, W * 0.4));
+    const rw = clamp(l.right ?? 340, MIN_W, Math.max(MIN_W, W * 0.4));
+    const bottomShrunk = [...bottom.querySelectorAll(".pane")].every((p) => p.classList.contains("shrunk"));
+    const bh = bottomShrunk ? HEAD : clamp(l.bottom ?? 260, MIN_H, Math.max(MIN_H, H - 200));
+    work.style.gridTemplateColumns = `${lw}px minmax(0, 1fr) ${rw}px`;
+    work.style.gridTemplateRows = `minmax(0, 1fr) ${bh}px`;
+    const nw = clamp(l.news ?? 440, MIN_W, Math.max(MIN_W, work.clientWidth - lw - rw - MIN_W));
+    const read = bottom.querySelector<HTMLElement>("#p-read");
+    bottom.style.gridTemplateColumns = news.classList.contains("shrunk") ? `minmax(0, 1fr) 160px` : read?.classList.contains("shrunk") ? `160px minmax(0, 1fr)` : `minmax(0, 1fr) ${nw}px`;
+    const max = work.querySelector<HTMLElement>(".pane.max");
+    if (max) {
+      const r = work.getBoundingClientRect();
+      Object.assign(max.style, { top: `${r.top + 4}px`, left: `${r.left + 4}px`, width: `${r.width - 8}px`, height: `${r.height - 8}px` });
+    }
+    for (const col of [left, right]) {
+      const [a, b] = [...col.querySelectorAll<HTMLElement>(":scope > .pane")];
+      if (!a || !b) continue;
+      const h = l.split?.[a.id];
+      a.style.flex = a.classList.contains("shrunk") ? "0 0 auto" : h && !b.classList.contains("shrunk") ? `0 0 ${clamp(h, MIN_H, col.clientHeight - MIN_H)}px` : "1 1 0";
+      b.style.flex = b.classList.contains("shrunk") ? "0 0 auto" : "1 1 0";
+    }
+  };
+
+  // Shrink buttons and double-click to fill.
+  const unmax = () => {
+    work.querySelectorAll<HTMLElement>(".pane.max").forEach((x) => { x.classList.remove("max"); Object.assign(x.style, { top: "", left: "", width: "", height: "" }); });
+    work.classList.remove("has-max");
+  };
+  work.querySelectorAll<HTMLElement>(".pane").forEach((p) => {
+    const head = p.querySelector<HTMLElement>(":scope > header");
+    if (!head || !p.id) return;
+    const canShrink = p.id !== "p-studio";
+    if (canShrink && l.shrunk?.includes(p.id)) p.classList.add("shrunk");
+    const b = document.createElement("button");
+    b.className = "pane-min";
+    b.title = "Shrink to the title bar (click again to bring back)";
+    b.textContent = p.classList.contains("shrunk") ? "▢" : "▁";
+    b.onclick = (e) => {
+      e.stopPropagation();
+      p.classList.toggle("shrunk");
+      b.textContent = p.classList.contains("shrunk") ? "▢" : "▁";
+      const set = new Set(l.shrunk ?? []);
+      if (p.classList.contains("shrunk")) set.add(p.id); else set.delete(p.id);
+      l.shrunk = [...set];
+      save(l);
+      apply();
+    };
+    if (canShrink) head.appendChild(b);
+    head.ondblclick = (e) => {
+      if ((e.target as HTMLElement).closest("button, input, select")) return;
+      const on = !p.classList.contains("max");
+      unmax();
+      if (on) {
+        p.classList.add("max");
+        work.classList.add("has-max");
+      }
+      apply();
+    };
+    head.title = head.title || "Double-click to fill the workspace; Esc to put it back";
+  });
+
+  // Drag edges.
+  const handle = (cls: string, parent: HTMLElement, onMove: (dx: number, dy: number, start: Layout) => void) => {
+    const h = document.createElement("div");
+    h.className = `rz ${cls}`;
+    h.title = "Drag to resize";
+    parent.appendChild(h);
+    h.onpointerdown = (e) => {
+      e.preventDefault();
+      h.setPointerCapture(e.pointerId);
+      const x0 = e.clientX, y0 = e.clientY, start: Layout = JSON.parse(JSON.stringify({ ...l, left: l.left ?? left.offsetWidth, right: l.right ?? right.offsetWidth, bottom: l.bottom ?? bottom.offsetHeight, news: l.news ?? news.offsetWidth }));
+      h.classList.add("on");
+      h.onpointermove = (m) => { onMove(m.clientX - x0, m.clientY - y0, start); apply(); };
+      h.onpointerup = () => { h.onpointermove = null; h.classList.remove("on"); save(l); };
+    };
+  };
+  handle("rz-v rz-right-of", left, (dx, _, s) => (l.left = s.left! + dx));
+  handle("rz-v rz-left-of", right, (dx, _, s) => (l.right = s.right! - dx));
+  handle("rz-h rz-top-of", bottom, (_, dy, s) => (l.bottom = s.bottom! - dy));
+  handle("rz-v rz-left-of", news, (dx, _, s) => (l.news = s.news! - dx));
+  for (const col of [left, right]) {
+    const a = col.querySelector<HTMLElement>(":scope > .pane");
+    if (!a) continue;
+    handle("rz-h rz-bottom-of", a, (_, dy) => {
+      const h0 = a.dataset.h0 ? Number(a.dataset.h0) : a.offsetHeight;
+      a.dataset.h0 = String(h0);
+      l.split = { ...(l.split ?? {}), [a.id]: h0 + dy };
+    });
+    a.addEventListener("pointerup", () => delete a.dataset.h0, true);
+    document.addEventListener("pointerup", () => delete a.dataset.h0);
+  }
+
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && work.isConnected) unmax();
+  });
+  new ResizeObserver(() => apply()).observe(work);
+  apply();
+  // Reload the layout if another window reset it.
+  window.addEventListener("storage", (e) => { if (e.key === KEY) { l = load(); apply(); } });
+}

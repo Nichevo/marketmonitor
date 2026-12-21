@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, EconHistory, EconomyPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist } from "./types";
+import type { Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, EconHistory, EconomyPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -32,12 +32,14 @@ export const api = {
   quotes: () => call<Quote[]>("quotes"),
   chart: (symbol: string, range: string) => call<ChartData>("chart", { symbol, range }),
   calendarMonth: (year: number, month: number) => call<CalMonth>("calendar_month", { year, month }),
+  company: (symbol: string, refresh = false) => call<CompanyPage>("company", { symbol, refresh }),
   economy: (country: string) => call<EconomyPage>("economy", { country }),
   econHistory: (key: string) => call<EconHistory>("econ_history", { key }),
   chartEvents: (symbol: string, years: number) => call<CalEvent[]>("chart_events", { symbol, years }),
   news: (symbol: string, days: number) => call<News>("news", { symbol, days }),
   newsFeed: (symbol: string, days: number) => call<NewsFeed>("news_feed", { symbol, days }),
   openStory: (url: string) => call<void>("open_story", { url }),
+  openWeb: (url: string) => call<void>("open_web", { url }),
   analysis: (symbol: string) => call<Analysis>("analysis", { symbol }),
   scanner: (symbols: string[]) => call<ScanRow[]>("scanner", { symbols }),
   movers: (symbols: string[], n: number) => call<Movers>("movers", { symbols, n }),

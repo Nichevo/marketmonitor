@@ -306,3 +306,40 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .eco-surp { color: var(--navy); font-weight: 600; }
 .eco-up-row { padding: 2px 0; border-bottom: 1px solid var(--line2); }
 table.t td.num { text-align: right; }
+
+/* ── Company (DES) ───────────────────────────────────── */
+.co-body { overflow: auto; min-height: 0; flex: 1; padding: 6px 10px 10px; }
+.co-sym { margin-left: 6px; }
+.co-head { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px 26px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+.co-head h2 { margin: 2px 0 0; font-size: 20px; }
+.co-px { font-size: 20px; font-weight: 600; }
+.co-px small, .co-kv small { font-size: 11px; color: var(--muted); font-weight: 400; }
+.co-px span { font-size: 13px; }
+.co-quick { display: flex; flex-wrap: wrap; gap: 4px 18px; }
+.co-quick .co-kv { display: flex; flex-direction: column; border: 0; padding: 0; }
+.co-quick .co-kv b { font-size: 14px; }
+.co-note { margin-top: 6px; background: var(--amber-bg); color: var(--amber); padding: 3px 6px; }
+.co-cols { display: grid; grid-template-columns: 280px minmax(0, 1fr) 340px; gap: 10px; margin-top: 8px; align-items: start; }
+.co-col { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.co-box { border: 1px solid var(--line); background: var(--panel); padding: 4px 8px 8px; }
+.co-box h4 { display: flex; align-items: center; gap: 6px; margin: 2px 0 6px; font-size: 11px; color: var(--muted); font-weight: 700; }
+.co-box h4 .muted { font-weight: 400; }
+.co-box h4 button.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+.co-kv { display: flex; justify-content: space-between; gap: 8px; padding: 2px 0; border-bottom: 1px solid var(--line2); }
+.co-kv span { color: var(--muted); }
+.co-range { display: grid; grid-template-columns: auto 1fr auto; gap: 6px; align-items: center; font-size: 11px; color: var(--muted); margin: 4px 0 2px; }
+.co-range i { position: relative; height: 5px; background: var(--line2); border-radius: 2px; }
+.co-range b { position: absolute; top: -3px; width: 3px; height: 11px; margin-left: -1px; background: var(--navy); }
+.co-sum { line-height: 1.45; max-height: 9.5em; overflow: auto; }
+.co-facts { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+.co-facts span { background: var(--line2); padding: 0 5px; }
+.co-facts span.link, .co-ev.link { cursor: pointer; }
+.co-facts span.link { color: var(--accent); }
+.co-ev.link:hover { background: var(--sel); }
+.co-off { margin-top: 6px; display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 1px 10px; }
+.co-bars { width: 100%; height: auto; max-height: 170px; display: block; }
+.co-ax { font-size: 10px; fill: var(--muted); }
+.co-legend { font-size: 11px; color: var(--muted); margin-bottom: 4px; }
+.co-fig td.sub { padding-left: 14px; }
+.co-cagr, .co-src { margin-top: 4px; font-size: 11px; }
+.co-ev { padding: 2px 0; border-bottom: 1px solid var(--line2); }

@@ -280,6 +280,8 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "set_setting": settings[a.key] = a.value; return;
     case "calendar_month": return calendarMonth(a.year, a.month);
     case "economy": return demoEconomy(a.country);
+    case "company": return demoCompany(a.symbol);
+    case "open_web": return;
     case "econ_history": return demoHistory(a.key);
     case "chart_events": return chartEvents(a.symbol);
     case "news": return { stories: demoNews(a.symbol, a.days), note: null };
@@ -455,5 +457,40 @@ function demoEconomy(country: string) {
       rel("2027-01-21", "CPI q/q", 3, "data", null, "0.5%", "0.6%", null, null, null),
       rel("2027-02-18", "Rate decision", 3, "rates", null, null, null, null, null, null),
     ],
+  };
+}
+
+// ── Company (made-up figures) ──────────────────────────────────────────────
+
+function demoCompany(symbol: string) {
+  const yr = (y: number, rev: number, ni: number) => ({
+    end: `${y}-06-30`, currency: "USD", revenue: rev * 1e9, revenue_growth: null as number | null, gross_margin: 0.61, operating_margin: 0.27 + (y - 2023) * 0.01,
+    net_margin: ni / rev, net_income: ni * 1e9, income_growth: null as number | null, free_cash_flow: ni * 0.9e9, research: rev * 0.12e9, dividends_paid: ni * 0.3e9,
+    cash: 8e9 + (y - 2023) * 1.5e9, debt: 6e9, net_cash: 2e9 + (y - 2023) * 1.5e9, equity: 30e9 + (y - 2023) * 4e9, return_on_equity: ni / (30 + (y - 2023) * 4), shares: 2.1e9,
+  });
+  const years = [yr(2023, 24.1, 4.2), yr(2024, 26.8, 5.0), yr(2025, 30.2, 6.1), yr(2026, 35.5, 7.9)];
+  years.forEach((r, i) => { if (i) { r.revenue_growth = r.revenue! / years[i - 1].revenue! - 1; r.income_growth = r.net_income! / years[i - 1].net_income! - 1; } });
+  const ev = (date: string, title: string, kind: string, forecast: string | null, actual: string | null, confirmed = true) =>
+    ({ date, at: null, country: "US", title, kind, impact: 3, actual, forecast, previous: null, symbol, source: "demo", confirmed });
+  return {
+    symbol,
+    profile: {
+      symbol, name: "Example Widgets Inc", exchange: "NasdaqGS", currency: "USD", financial_currency: "USD", sector: "Technology", industry: "Semiconductor Equipment",
+      country: "United States", city: "Springfield", website: "https://example.com", employees: 18400,
+      summary: "Example Widgets makes the machines that other chipmakers use to print circuits, and sells service contracts for them. Made-up company for the browser demo: none of these figures are real.",
+      officers: [["A. Example", "Chief Executive Officer"], ["B. Sample", "Chief Financial Officer"], ["C. Demo", "Chief Operating Officer"]],
+      market_cap: 182e9, enterprise_value: 180e9, pe: 23.1, forward_pe: 19.4, peg: 1.3, price_to_book: 4.2, ev_to_ebitda: 15.8, dividend_yield: 0.011, payout_ratio: 0.26,
+      beta: 1.35, low52: 61.2, high52: 98.4, revenue: 36.1e9, revenue_growth: 0.17, earnings_growth: 0.22, gross_margin: 0.61, operating_margin: 0.30, profit_margin: 0.22,
+      return_on_equity: 0.18, cash: 12.5e9, debt: 6e9, free_cash_flow: 7.1e9, shares: 2.1e9, insiders: 0.004, institutions: 0.81, short_ratio: 1.9,
+      target_low: 70, target_mean: 96, target_high: 125, recommendation: "buy", analysts: 31,
+    },
+    quote: { symbol, name: "Example Widgets", currency: "USD", exchange: "NMS", price: 86.75, prev_close: 85.1, day_high: 87.2, day_low: 84.9, volume: 5.2e6, market_time: null, updated_at: 0, error: null },
+    place52: (86.75 - 61.2) / (98.4 - 61.2), to_target: 96 / 86.75 - 1,
+    years, quarters: [], revenue_cagr: Math.pow(35.5 / 24.1, 1 / 3) - 1, income_cagr: Math.pow(7.9 / 4.2, 1 / 3) - 1,
+    upcoming: [ev("2027-01-28", "Results (expected)", "results", "EPS 1.02", null, false), ev("2027-02-11", "Ex-dividend", "dividend", null, null)],
+    results: [ev("2026-10-29", "Results Q3 2026", "results", "EPS 0.94", "EPS 1.01 (+7.4%)"), ev("2026-07-30", "Results Q2 2026", "results", "EPS 0.88", "EPS 0.90 (+2.3%)"), ev("2026-04-29", "Results Q1 2026", "results", "EPS 0.81", "EPS 0.79 (-2.5%)")],
+    dividends: [ev("2026-11-12", "Ex-dividend", "dividend", null, "0.24 USD"), ev("2026-08-13", "Ex-dividend", "dividend", null, "0.24 USD")],
+    filings: [ev("2026-10-30", "Quarterly report filed (10-Q)", "company", null, null), ev("2026-08-20", "Annual report filed (10-K)", "company", null, null)],
+    fetched_at: Math.floor(Date.now() / 1000), note: null,
   };
 }

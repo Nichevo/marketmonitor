@@ -96,6 +96,7 @@ impl Store {
              CREATE INDEX IF NOT EXISTS events_date ON events(date);
              CREATE INDEX IF NOT EXISTS events_symbol ON events(symbol, date);
              CREATE TABLE IF NOT EXISTS fetches(key TEXT PRIMARY KEY, at INTEGER NOT NULL);
+             CREATE TABLE IF NOT EXISTS blobs(key TEXT PRIMARY KEY, at INTEGER NOT NULL, json TEXT NOT NULL);
              CREATE TABLE IF NOT EXISTS econ(series TEXT NOT NULL, date TEXT NOT NULL, value REAL NOT NULL,
                 PRIMARY KEY(series, date)) WITHOUT ROWID;",
         )?;
@@ -374,6 +375,19 @@ impl Store {
         Ok(())
     }
 
+    // ── Saved answers (company details) ────────────────────────────────────
+
+    /// Saves a downloaded answer under a key, with when it was fetched.
+    pub fn put_blob(&mut self, key: &str, at: i64, json: &str) -> Result<()> {
+        self.con.execute("INSERT OR REPLACE INTO blobs(key, at, json) VALUES(?1, ?2, ?3)", params![key, at, json])?;
+        Ok(())
+    }
+
+    /// A saved answer and when it was fetched.
+    pub fn blob(&self, key: &str) -> Result<Option<(i64, String)>> {
+        Ok(self.con.query_row("SELECT at, json FROM blobs WHERE key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
+    }
+
     // ── Economic series ─────────────────────────────────────────────────────
 
     /// Replaces a saved economic series (figures get revised, so the whole series is kept fresh).
@@ -426,6 +440,15 @@ mod tests {
 
     fn bar(t: i64, c: f64) -> Bar {
         Bar::new(t, c, c, c, c, 10.0)
+    }
+
+    #[test]
+    fn blobs() {
+        let mut s = Store::open_in_memory().unwrap();
+        s.put_blob("profile:ZZZQ", 5, "{}").unwrap();
+        s.put_blob("profile:ZZZQ", 7, "[1]").unwrap();
+        assert_eq!(s.blob("profile:ZZZQ").unwrap(), Some((7, "[1]".to_string())));
+        assert_eq!(s.blob("nope").unwrap(), None);
     }
 
     #[test]

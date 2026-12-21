@@ -4,6 +4,7 @@ use crate::{windows, AppState};
 use mm_core::calendar::Event;
 use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
+use mm_service::company::CompanyPage;
 use mm_service::economy::{EconHistory, EconomyPage};
 use mm_sources::newsdesk::Story;
 use mm_service::defaults::{Fixed, MACRO, MARKETS};
@@ -132,6 +133,12 @@ pub async fn search(st: St<'_>, query: String) -> Res<Vec<Found>> {
 
 // ── Calendar and chart events ───────────────────────────────────────────────
 
+/// The Company page: details, figures by year, dates. `refresh` downloads again.
+#[tauri::command]
+pub async fn company(st: St<'_>, symbol: String, refresh: bool) -> Res<CompanyPage> {
+    Ok(st.svc.company(&symbol, refresh).await)
+}
+
 /// The Economy page (F12) for one country: NZ, US or AU.
 #[tauri::command]
 pub async fn economy(st: St<'_>, country: String) -> Res<EconomyPage> {
@@ -185,6 +192,16 @@ pub async fn open_story(st: St<'_>, url: String) -> Res<()> {
         return Err("only Newsdesk links open from here".into());
     }
     let _ = &st;
+    open_in_browser(&url).map_err(e)
+}
+
+/// Opens a company's website (plain http/https addresses only).
+#[tauri::command]
+pub async fn open_web(url: String) -> Res<()> {
+    let ok = (url.starts_with("https://") || url.starts_with("http://")) && url.len() < 300 && !url.chars().any(|c| c.is_whitespace() || c == '"' || c == '^' || c == '&' || c == '|' || c == '<' || c == '>');
+    if !ok {
+        return Err("not a web address".into());
+    }
     open_in_browser(&url).map_err(e)
 }
 

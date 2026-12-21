@@ -146,7 +146,7 @@ impl Service {
         n
     }
 
-    async fn yahoo_session(&self) -> Option<Arc<Session>> {
+    pub(crate) async fn yahoo_session(&self) -> Option<Arc<Session>> {
         if let Some(s) = self.session.lock().unwrap_or_else(|e| e.into_inner()).clone() {
             return Some(s);
         }

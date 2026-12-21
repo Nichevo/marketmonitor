@@ -4,6 +4,7 @@
 pub mod bars;
 pub mod calendar;
 pub mod econ;
+pub mod forecast;
 pub mod fundamentals;
 pub mod hours;
 pub mod indicators;

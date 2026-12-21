@@ -804,7 +804,7 @@ function renderSettings(el: HTMLElement) {
       <div class="muted">The calendar (F10) and chart EVENTS use ForexFactory, interest.co.nz, Nager.Date and Yahoo, saved in the data folder and checked every 30 minutes.</div>
       <label>Economy series <input type="text" style="width:320px" data-k="econ_series" value="${esc(s.econ_series ?? "")}" placeholder="nz_cpi=CPALTT01NZQ659N; us_10y=GS10"> <span class="muted">swap the FRED series behind an Economy (F12) tile; the tile's tooltip shows its key and series</span></label>
     </div>
-    <div class="box"><h4>Coming in later versions</h4><div class="muted">Company panel (profile, valuation, financials), report reading with a local model, economy and sector context from worldmodel.</div></div>
+    <div class="box"><h4>Coming in later versions</h4><div class="muted">Economy and sector context from worldmodel.</div></div>
     <div class="muted">MarketMonitor ${esc(S.info?.version ?? "")}. Prices from Yahoo Finance (unofficial, can be delayed), Stooq as a fallback for US daily history.</div>
   </div></section></div>`;
   el.querySelectorAll<HTMLInputElement>("input[data-k], select[data-k]").forEach((i) => (i.onchange = async () => {

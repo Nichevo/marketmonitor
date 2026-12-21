@@ -6,7 +6,7 @@ use crate::{Result, SourceError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-pub const PROFILE_MODULES: &str = "assetProfile,summaryDetail,defaultKeyStatistics,financialData,price";
+pub const PROFILE_MODULES: &str = "assetProfile,summaryDetail,defaultKeyStatistics,financialData,price,earningsTrend";
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Profile {
@@ -58,6 +58,80 @@ pub struct Profile {
     /// "buy", "hold", "strong_buy"...
     pub recommendation: Option<String>,
     pub analysts: Option<i64>,
+    /// Analysts' estimates: this quarter, next quarter, this year, next year.
+    #[serde(default)]
+    pub estimates: Vec<Estimate>,
+}
+
+/// The analysts' average estimate for one period (`earningsTrend`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Estimate {
+    /// "0q" this quarter, "+1q" next quarter, "0y" this financial year, "+1y" next year.
+    pub period: String,
+    /// The period's end date (YYYY-MM-DD).
+    pub end: Option<String>,
+    pub eps: Option<f64>,
+    pub eps_low: Option<f64>,
+    pub eps_high: Option<f64>,
+    pub eps_year_ago: Option<f64>,
+    pub eps_analysts: Option<i64>,
+    pub revenue: Option<f64>,
+    pub revenue_low: Option<f64>,
+    pub revenue_high: Option<f64>,
+    pub revenue_year_ago: Option<f64>,
+    pub revenue_analysts: Option<i64>,
+    /// Revenue growth on a year earlier (fraction).
+    pub revenue_growth: Option<f64>,
+    /// Earnings-per-share growth on a year earlier (fraction).
+    pub eps_growth: Option<f64>,
+    /// The average estimate 30 and 90 days ago (how it has been revised).
+    pub eps_30d_ago: Option<f64>,
+    pub eps_90d_ago: Option<f64>,
+    /// Analysts who raised or cut their estimate in the last 30 days.
+    pub up_30d: Option<i64>,
+    pub down_30d: Option<i64>,
+    pub currency: Option<String>,
+}
+
+fn int(v: &Value) -> Option<i64> {
+    v["raw"].as_i64().or_else(|| v.as_i64())
+}
+
+fn parse_estimates(t: &Value) -> Vec<Estimate> {
+    t["trend"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|x| {
+            let period = text(&x["period"])?;
+            if !matches!(period.as_str(), "0q" | "+1q" | "0y" | "+1y") {
+                return None;
+            }
+            let (e, r, tr, rv) = (&x["earningsEstimate"], &x["revenueEstimate"], &x["epsTrend"], &x["epsRevisions"]);
+            let est = Estimate {
+                period,
+                end: text(&x["endDate"]),
+                eps: raw(&e["avg"]),
+                eps_low: raw(&e["low"]),
+                eps_high: raw(&e["high"]),
+                eps_year_ago: raw(&e["yearAgoEps"]),
+                eps_analysts: int(&e["numberOfAnalysts"]).filter(|n| *n > 0),
+                revenue: raw(&r["avg"]),
+                revenue_low: raw(&r["low"]),
+                revenue_high: raw(&r["high"]),
+                revenue_year_ago: raw(&r["yearAgoRevenue"]),
+                revenue_analysts: int(&r["numberOfAnalysts"]).filter(|n| *n > 0),
+                revenue_growth: raw(&r["growth"]),
+                eps_growth: raw(&e["growth"]).or_else(|| raw(&x["growth"])),
+                eps_30d_ago: raw(&tr["30daysAgo"]),
+                eps_90d_ago: raw(&tr["90daysAgo"]),
+                up_30d: int(&rv["upLast30days"]),
+                down_30d: int(&rv["downLast30days"]),
+                currency: text(&e["earningsCurrency"]).or_else(|| text(&r["revenueCurrency"])),
+            };
+            (est.eps.is_some() || est.revenue.is_some()).then_some(est)
+        })
+        .collect()
 }
 
 fn raw(v: &Value) -> Option<f64> {
@@ -132,6 +206,7 @@ pub fn parse_profile(body: &str, symbol: &str) -> Result<Profile> {
         target_high: raw(&f["targetHighPrice"]),
         recommendation: text(&f["recommendationKey"]).filter(|x| x != "none"),
         analysts: f["numberOfAnalystOpinions"]["raw"].as_i64(),
+        estimates: parse_estimates(&r["earningsTrend"]),
     })
 }
 
@@ -234,13 +309,22 @@ mod tests {
           "summaryDetail":{"marketCap":{"raw":5.0e9},"trailingPE":{"raw":21.5},"dividendYield":{"raw":0.031},"fiftyTwoWeekLow":{"raw":4.1},"fiftyTwoWeekHigh":{"raw":6.2},"currency":"NZD"},
           "defaultKeyStatistics":{"priceToBook":{"raw":3.2},"sharesOutstanding":{"raw":1.0e9}},
           "financialData":{"totalRevenue":{"raw":1.5e9},"grossMargins":{"raw":0.4},"recommendationKey":"hold","numberOfAnalystOpinions":{"raw":7},"financialCurrency":"NZD","targetMeanPrice":{"raw":5.5}},
-          "price":{"longName":"Example Co Ltd","exchangeName":"NZX","currency":"NZD"}}],"error":null}}"#;
+          "price":{"longName":"Example Co Ltd","exchangeName":"NZX","currency":"NZD"},
+          "earningsTrend":{"trend":[
+            {"period":"0y","endDate":"2031-03-31","earningsEstimate":{"avg":{"raw":0.5},"numberOfAnalysts":{"raw":6},"growth":{"raw":0.1},"earningsCurrency":"NZD"},
+             "revenueEstimate":{"avg":{"raw":1.6e9},"growth":{"raw":0.07}},"epsTrend":{"90daysAgo":{"raw":0.48}},"epsRevisions":{"upLast30days":{"raw":2},"downLast30days":{}}},
+            {"period":"+5y","growth":{"raw":0.1}},
+            {"period":"+1y","endDate":"2032-03-31","earningsEstimate":{"avg":{},"numberOfAnalysts":{"raw":0}},"revenueEstimate":{"avg":{}}}]}}],"error":null}}"#;
         let p = parse_profile(j, "ZZZQ.NZ").unwrap();
         assert_eq!(p.name.as_deref(), Some("Example Co Ltd"));
         assert_eq!(p.employees, Some(1200));
         assert_eq!(p.pe, Some(21.5));
         assert_eq!(p.analysts, Some(7));
         assert_eq!(p.officers, vec![("A. Person".to_string(), "CEO".to_string())]);
+        assert_eq!(p.estimates.len(), 1);
+        let e = &p.estimates[0];
+        assert_eq!((e.period.as_str(), e.eps, e.eps_analysts, e.revenue_growth), ("0y", Some(0.5), Some(6), Some(0.07)));
+        assert_eq!((e.eps_90d_ago, e.up_30d, e.down_30d), (Some(0.48), Some(2), None));
         assert!(parse_profile(r#"{"quoteSummary":{"result":null}}"#, "X").is_err());
     }
 

@@ -7,6 +7,7 @@ import { big, esc, pct, price } from "./fmt";
 import { dayLabel } from "./calendar";
 import type { CalEvent, CompanyPage, CompanyProfile, FigRow, Story } from "./types";
 import { renderReport, reportsBox } from "./reports";
+import { estimatesTable, scenarioBox } from "./forecast";
 
 type Ctx = { openSymbol: (s: string) => void; setStatus: (m: string) => void };
 
@@ -165,11 +166,13 @@ export async function renderCompany(el: HTMLElement, symbol: string, ctx: Ctx, r
   const draw = () => {
     body.innerHTML = `${head}<div class="co-cols">
       <div class="co-col">${valuation(p, page)}</div>
-      <div class="co-col co-mid">${reportId ? "" : about(p) + figures(page, quarters)}</div>
+      <div class="co-col co-mid">${reportId ? "" : about(p) + figures(page, quarters) + estimatesTable(p) + `<div class="co-box co-fc"></div>`}</div>
       <div class="co-col">${dates(page)}${newsBox(news?.stories ? [...news.stories].sort((a, b) => b.at - a.at) : [], news?.note ?? null)}</div></div>`;
     body.querySelectorAll<HTMLButtonElement>(".co-q").forEach((b) => (b.onclick = () => { quarters = b.dataset.q === "1"; localStorage.setItem("mm.co.q", quarters ? "1" : "0"); draw(); }));
     const mid = body.querySelector<HTMLElement>(".co-mid")!;
     if (reportId) renderReport(mid, reportId, () => { reportId = 0; draw(); }, ctx.setStatus).catch((e) => ctx.setStatus(String(e)));
+    const fc = body.querySelector<HTMLElement>(".co-fc");
+    if (fc) scenarioBox(fc, page, ctx.setStatus);
     reportsBox(body.querySelector<HTMLElement>(".co-reports")!, page.symbol, (id) => { reportId = id; draw(); }, ctx.setStatus).catch(() => undefined);
     body.querySelectorAll<HTMLElement>("[data-web]").forEach((x) => (x.onclick = () => api.openWeb(x.dataset.web!).catch(() => undefined)));
     body.querySelectorAll<HTMLElement>("[data-url]").forEach((x) => (x.onclick = () => api.openStory(x.dataset.url!).catch(() => ctx.setStatus("Only Newsdesk links open from here"))));

@@ -49,6 +49,7 @@ pub fn run() {
             commands::calendar_month,
             commands::economy,
             commands::company,
+            commands::forecast,
             commands::reports,
             commands::add_report,
             commands::report,

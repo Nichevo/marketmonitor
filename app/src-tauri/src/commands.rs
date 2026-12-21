@@ -141,6 +141,12 @@ pub async fn company(st: St<'_>, symbol: String, refresh: bool) -> Res<CompanyPa
     Ok(st.svc.company(&symbol, refresh).await)
 }
 
+/// Low, middle and high price scenarios for the sliders' values (no network).
+#[tauri::command]
+pub fn forecast(inputs: mm_core::forecast::Inputs) -> mm_core::forecast::Forecast {
+    mm_core::forecast::forecast(&inputs)
+}
+
 // ── Reports (read by the local model) ───────────────────────────────────────
 
 #[tauri::command]

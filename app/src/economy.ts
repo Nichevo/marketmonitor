@@ -142,6 +142,15 @@ function historyInfo(h: EconHistory, other: EconHistory | null): string {
     <div class="muted">${esc(h.why)} <span title="Change it in Settings (econ_series)">FRED ${esc(h.series)}</span></div></div>`;
 }
 
+function outlookHtml(p: EconomyPage): string {
+  const years = p.outlook_years ?? [], rows = p.outlook ?? [], from = p.outlook_from ?? 9999;
+  if (!rows.length) return `<div class="eco-group"><h4>IMF OUTLOOK</h4><div class="muted">Not downloaded yet: comes from the IMF's World Economic Outlook (imf.org), checked weekly.</div></div>`;
+  const cell = (v: number | null, y: number) => `<td class="${y >= from ? "eco-fc" : ""}">${v == null ? "" : v.toFixed(1)}</td>`;
+  return `<div class="eco-group"><h4>IMF OUTLOOK <span class="muted">yearly; shaded years are the IMF's forecasts (updated April and October)</span></h4>
+    <table class="eco-out"><thead><tr><th></th>${years.map((y) => `<th class="${y >= from ? "eco-fc" : ""}">${y}</th>`).join("")}</tr></thead>
+    <tbody>${rows.map((r) => `<tr><td>${esc(r.label)} <span class="muted">${esc(r.unit)}</span></td>${r.values.map((v, i) => cell(v, years[i])).join("")}</tr>`).join("")}</tbody></table></div>`;
+}
+
 export async function renderEconomy(el: HTMLElement, country?: string) {
   const st = load();
   if (country && COUNTRIES.some((c) => c[0] === country)) st.country = country;
@@ -176,7 +185,7 @@ export async function renderEconomy(el: HTMLElement, country?: string) {
     tilesEl.innerHTML = GROUPS.map((g) => {
       const ts = page.tiles.filter((t) => t.group === g);
       return ts.length ? `<div class="eco-group"><h4>${esc(g.toUpperCase())}</h4><div class="eco-grid">${ts.map((t) => tileHtml(t, t.key === st.key, t.key === st.compare)).join("")}</div></div>` : "";
-    }).join("");
+    }).join("") + outlookHtml(page);
     tilesEl.querySelectorAll<HTMLElement>(".eco-tile").forEach((x) => {
       x.onclick = () => { st.key = x.dataset.k!; if (st.compare === st.key) st.compare = ""; save(st); drawTiles(); fillCompare(); drawChart(chartEl, infoEl, st); };
       x.oncontextmenu = (e) => { e.preventDefault(); e.stopPropagation(); st.compare = st.compare === x.dataset.k || x.dataset.k === st.key ? "" : x.dataset.k!; save(st); drawTiles(); fillCompare(); drawChart(chartEl, infoEl, st); };

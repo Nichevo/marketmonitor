@@ -382,3 +382,34 @@ table.t td.num { text-align: right; }
 .cflag { font-family: "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
 .sur-up { color: var(--navy); font-weight: 600; }
 .sur-dn { color: #b45309; font-weight: 600; }
+
+/* Forecasts on the Company page */
+.co-est, .fc-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.co-est th, .fc-table th { text-align: right; color: var(--muted); font-weight: 400; font-size: 10px; padding: 2px 6px; border-bottom: 1px solid var(--line); }
+.co-est td, .fc-table td { text-align: right; padding: 3px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.co-est th:first-child, .co-est td:first-child, .fc-table th:first-child, .fc-table td:first-child { text-align: left; }
+.co-fc h4 .sp { flex: 1; }
+.fc-grid { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 12px; }
+.fc-sliders label { display: grid; grid-template-columns: 1fr 64px; align-items: center; gap: 0 6px; margin-bottom: 6px; font-size: 11px; }
+.fc-sliders label span { grid-column: 1 / 3; color: var(--muted); }
+.fc-sliders input { width: 100%; accent-color: var(--navy); }
+.fc-sliders b { text-align: right; }
+.fc-basis { font-size: 10px; line-height: 1.5; margin-top: 4px; }
+.fc-svg { width: 100%; height: 190px; display: block; }
+.fc-now { stroke: var(--line); stroke-dasharray: 4 4; }
+.fc-band { fill: var(--navy); opacity: 0.08; }
+.fc-line { fill: none; stroke-width: 2; }
+.fc-line.mid { stroke: var(--navy); stroke-width: 2.5; }
+.fc-line.low { stroke: var(--down); }
+.fc-line.high { stroke: var(--up); }
+.fc-l { font-size: 13px; font-family: inherit; }
+.fc-l.low { fill: var(--down); } .fc-l.high { fill: var(--up); } .fc-l.mid { fill: var(--navy); font-weight: 700; }
+.fc-t { font-size: 11px; fill: var(--muted); text-anchor: middle; font-family: inherit; }
+.fc-table tr.mid td { font-weight: 700; }
+.fc-implied { font-size: 11px; margin-top: 6px; }
+.fc-warn { font-size: 10px; margin-top: 6px; }
+.eco-out { width: 100%; border-collapse: collapse; font-size: 11px; }
+.eco-out th { font-weight: 400; color: var(--muted); text-align: right; padding: 2px 4px; border-bottom: 1px solid var(--line); }
+.eco-out td { text-align: right; padding: 3px 4px; border-bottom: 1px solid var(--line2); white-space: nowrap; }
+.eco-out td:first-child { text-align: left; }
+.eco-out .eco-fc { background: var(--sel); color: var(--navy); }

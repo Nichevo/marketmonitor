@@ -100,11 +100,23 @@ export function setupLayout(work: HTMLElement) {
     work.querySelectorAll<HTMLElement>(".pane.max").forEach((x) => { x.classList.remove("max"); Object.assign(x.style, { top: "", left: "", width: "", height: "" }); });
     work.classList.remove("has-max");
   };
+  // Opens a shrunk block back to its normal size.
+  const unshrink = (p: HTMLElement) => {
+    if (!p.classList.contains("shrunk")) return;
+    p.classList.remove("shrunk");
+    const b = p.querySelector<HTMLButtonElement>(":scope > header .pane-btns .pane-min");
+    if (b) b.textContent = "▁";
+    l.shrunk = (l.shrunk ?? []).filter((x) => x !== p.id);
+    save(l);
+  };
   work.querySelectorAll<HTMLElement>(".pane").forEach((p) => {
     const head = p.querySelector<HTMLElement>(":scope > header");
     if (!head || !p.id) return;
     const canShrink = p.id !== "p-studio";
     if (canShrink && l.shrunk?.includes(p.id)) p.classList.add("shrunk");
+    // The shrink and close buttons sit in a group that stays in view however narrow the block is.
+    const btns = document.createElement("span");
+    btns.className = "pane-btns";
     const b = document.createElement("button");
     b.className = "pane-min";
     b.title = "Shrink to the title bar (click again to bring back)";
@@ -119,15 +131,22 @@ export function setupLayout(work: HTMLElement) {
       save(l);
       apply();
     };
-    if (canShrink) head.appendChild(b);
+    if (canShrink) btns.appendChild(b);
     if (canShrink && p.id !== "p-g2") {
       const x = document.createElement("button");
       x.className = "pane-min";
       x.title = "Turn this block off (BLOCKS on the chart studio brings it back)";
       x.textContent = "✕";
       x.onclick = (e) => { e.stopPropagation(); setBlock(p.id, false); };
-      head.appendChild(x);
+      btns.appendChild(x);
     }
+    if (btns.childElementCount) head.appendChild(btns);
+    // A click on a shrunk block's title bar opens it again.
+    head.addEventListener("click", (e) => {
+      if (!p.classList.contains("shrunk") || (e.target as HTMLElement).closest("button, input, select")) return;
+      unshrink(p);
+      apply();
+    });
     head.ondblclick = (e) => {
       if ((e.target as HTMLElement).closest("button, input, select")) return;
       const on = !p.classList.contains("max");
@@ -149,6 +168,12 @@ export function setupLayout(work: HTMLElement) {
     parent.appendChild(h);
     h.onpointerdown = (e) => {
       e.preventDefault();
+      // Dragging the edge of a shrunk block opens it (in the bottom row, both blocks share the edge).
+      const pair = [...bottom.querySelectorAll<HTMLElement>(":scope > .pane")];
+      const targets = parent === news ? pair : parent === bottom ? (pair.every((p) => p.classList.contains("shrunk")) ? pair : []) : parent.classList.contains("pane") ? [parent] : [];
+      const opened = targets.filter((p) => p.classList.contains("shrunk"));
+      opened.forEach(unshrink);
+      if (opened.length) apply();
       h.setPointerCapture(e.pointerId);
       const x0 = e.clientX, y0 = e.clientY, start: Layout = JSON.parse(JSON.stringify({ ...l, left: l.left ?? left.offsetWidth, right: l.right ?? right.offsetWidth, bottom: l.bottom ?? bottom.offsetHeight, news: l.news ?? news.offsetWidth }));
       h.classList.add("on");
@@ -178,6 +203,9 @@ export function setupLayout(work: HTMLElement) {
     const set = new Set(l.hidden ?? []);
     if (on) set.delete(id); else set.add(id);
     l.hidden = [...set];
+    // A block turned back on always opens at its normal size.
+    const p = on ? work.querySelector<HTMLElement>(`#${id}`) : null;
+    if (p) unshrink(p);
     save(l);
     apply();
   };

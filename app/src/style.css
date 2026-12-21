@@ -70,9 +70,9 @@ button, input, select { font: inherit; color: inherit; }
 
 /* ── Panes ───────────────────────────────────────────── */
 .work { display: grid; gap: 4px; padding: 4px; min-height: 0; grid-template-columns: 330px 1fr 340px; grid-template-rows: 1fr 260px; grid-template-areas: "w g r" "w b r"; }
-.col { display: flex; flex-direction: column; gap: 4px; min-height: 0; }
-.pane { background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; }
-.pane > header { user-select: none; display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 6px; background: var(--head); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.col { display: flex; flex-direction: column; gap: 4px; min-height: 0; min-width: 0; }
+.pane { background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
+.pane > header { user-select: none; display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 6px; background: var(--head); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
 .pane > header .code { background: var(--navy); color: #fff; padding: 0 4px; font-weight: 700; }
 .pane > header .title { font-weight: 700; }
 .pane > header .sp { flex: 1; }
@@ -437,6 +437,9 @@ table.wl tr.sel td:first-child { background: var(--sel); }
 .rz-left-of { left: -5px; }
 .rz-top-of { top: -5px; }
 .rz-bottom-of { bottom: -5px; }
+/* Blocks clip what does not fit, so their own drag edges sit just inside. */
+.pane > .rz-left-of { left: 0; }
+.pane > .rz-bottom-of { bottom: 0; }
 .pane > header .pane-min { border: none; background: transparent; padding: 0 2px; color: var(--muted); }
 .pane > header .pane-min:hover { color: var(--navy); }
 .pane.shrunk > :not(header) { display: none !important; }

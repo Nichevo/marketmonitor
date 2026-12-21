@@ -16,7 +16,8 @@ type Layout = {
   shrunk?: string[];
 };
 
-const MIN_W = 180, MIN_H = 60, HEAD = 24;
+// A block can be dragged down to about its code badge; the middle keeps room for the chart.
+const MIN_W = 40, MIN_MID = 200, MIN_H = 60, HEAD = 24;
 
 function load(): Layout {
   try { return JSON.parse(localStorage.getItem(KEY) ?? "{}") ?? {}; } catch { return {}; }
@@ -41,8 +42,8 @@ export function setupLayout(work: HTMLElement) {
   const apply = () => {
     const W = work.clientWidth, H = work.clientHeight;
     // Keep everything on screen if the window got smaller.
-    const lw = clamp(l.left ?? 330, MIN_W, Math.max(MIN_W, W * 0.4));
-    const rw = clamp(l.right ?? 340, MIN_W, Math.max(MIN_W, W * 0.4));
+    const lw = clamp(l.left ?? 330, MIN_W, Math.max(MIN_W, W - MIN_MID - MIN_W));
+    const rw = clamp(l.right ?? 340, MIN_W, Math.max(MIN_W, W - MIN_MID - lw));
     const bottomShrunk = [...bottom.querySelectorAll(".pane")].every((p) => p.classList.contains("shrunk"));
     const bh = bottomShrunk ? HEAD : clamp(l.bottom ?? 260, MIN_H, Math.max(MIN_H, H - 200));
     work.style.gridTemplateColumns = `${lw}px minmax(0, 1fr) ${rw}px`;

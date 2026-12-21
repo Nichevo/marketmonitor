@@ -284,6 +284,7 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "forecast": return demoForecast(a.inputs);
     case "watch_info": return (a.symbols as string[]).map(demoInfo);
     case "congress": return demoCongress(a.query ?? {});
+    case "after": return demoAfter(a.query ?? {});
     case "reports": return [DEMO_REPORT];
     case "report": return { row: DEMO_REPORT, summary: DEMO_SUMMARY };
     case "report_page": return `Page ${a.page} of the demo report.\nRevenue was 35.5 billion, up from 30.2 billion.\nMade-up text for the browser demo.`;
@@ -626,5 +627,48 @@ function demoCongress(q: import("./types").CongressQuery) {
     members: tally((x) => x.member, (x) => `${x.chamber} ${x.party}-${x.state}`, (x) => x.symbol),
     symbols: tally((x) => x.symbol, (x) => x.asset, (x) => x.member),
     status: { trades: cgTrades().length, reports_read: 180, waiting: 0, paper: 3, checked_at: Math.floor(Date.now() / 1000) - 1800, error: null },
+  };
+}
+
+// Made-up "what happened next" results for the browser demo.
+function demoAfter(q: import("./types").AfterQuery) {
+  let seed = 11;
+  const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const fams: [string, string, string, number, number][] = [
+    ["cg-buy-filed", "Congress", "Buys, from the day they were reported", 1840, 0.004],
+    ["cg-sell-filed", "Congress", "Sells, from the day they were reported", 1510, -0.002],
+    ["cg-buy-traded", "Congress", "Buys, from the member's trade date", 1840, 0.009],
+    ["cg-sell-traded", "Congress", "Sells, from the member's trade date", 1510, 0.001],
+    ["res-beat", "Results", "Beat expectations", 820, 0.011],
+    ["res-miss", "Results", "Missed expectations", 310, -0.017],
+    ["res-bigbeat", "Results", "Beat by 10% or more", 260, 0.02],
+    ["sec-5.02", "Announcements (US, SEC 8-K)", "Directors or bosses change", 640, -0.003],
+    ["sec-1.01", "Announcements (US, SEC 8-K)", "Major agreement signed", 410, 0.006],
+    ["sec-4.02", "Announcements (US, SEC 8-K)", "Past accounts unreliable", 12, -0.06],
+    ["sig-rsi-under-30--oversold-", "Chart signals", "RSI under 30 (oversold)", 2210, 0.001],
+    ["sig-golden-cross--50-over-200-day-", "Chart signals", "Golden cross (50 over 200-day)", 540, 0.004],
+    ["news-takeover-or-merger", "News (Newsdesk)", "Takeover or merger", 6, 0.03],
+  ];
+  const H = [1, 4.2, 12.6, 25, 50];
+  const stat = (n: number, drift: number, k: number) => {
+    const med = drift * H[k] * 0.6 + (r() - 0.5) * 0.004 * H[k];
+    const t = n < 30 ? 1 : (med / (0.02 * Math.sqrt(H[k]))) * Math.sqrt(n) * 0.3;
+    return { n: Math.max(0, Math.round(n * (1 - k * 0.12))), median: med, mean: med * 1.2, beat: 0.5 + med * 4, rose: 0.52 + med * 4, t, verdict: n < 30 ? "too few" : Math.abs(t) < 2 ? "no clear link" : med > 0 ? "better than the market" : "worse than the market" };
+  };
+  const rows = fams.map(([id, group, name, n, d]) => ({ family: { id, group, name, about: "Demo figures, made up." }, n: q.watched ? Math.round(n / 9) : n, stats: [0, 1, 2, 3, 4].map((k) => stat(q.watched ? n / 9 : n, d, k)) }));
+  const fam = fams.find((f) => f[0] === q.family) ?? fams[0];
+  const days = Array.from({ length: 43 }, (_, i) => i * 3);
+  const med = days.map((d) => fam[4] * d * 0.6 + Math.sin(d / 9) * 0.002);
+  const syms = ["DEMO01", "DEMO02", "DEMO03", "DEMO05", "DEMO07", "DEMO08", "DEMO09"];
+  const groupRows = (vals: string[]) => vals.map((v, i) => ({ value: v, n: Math.round(400 / (i + 1)), stats: [0, 1, 2, 3, 4].map((k) => stat(400 / (i + 1), fam[4] * (1 + (r() - 0.5) * 2), k)) }));
+  const breakdown: [string, ReturnType<typeof groupRows>][] = fam[1] === "Congress"
+    ? [["Member", groupRows(CG_MEMBERS.map((m) => m[0]))], ["Party", groupRows(["D", "R", "I"])], ["Chamber", groupRows(["House", "Senate"])], ["Size", groupRows(["$1K–15K", "$15K–50K", "$50K–250K", "$250K+"])], ["Share", groupRows(syms)]]
+    : [["Share", groupRows(syms)]];
+  const cases = cgTrades().slice(0, 40).map((t, i) => ({ symbol: t.symbol, date: t.filed, detail: `${t.member} ${t.side === "buy" ? "bought" : "sold"}, reported`, ex: [0, 1, 2, 3, 4].map((k) => (i < 3 && k > 0) || (i < 12 && k > 2) ? null : (r() - 0.45) * 0.03 * H[k] ** 0.5) }));
+  return {
+    horizons: ["1W", "1M", "3M", "6M", "1Y"], rows,
+    path: { days, mean: med.map((m) => m * 1.2), median: med, q25: med.map((m, i) => m - 0.004 * Math.sqrt(days[i] + 1)), q75: med.map((m, i) => m + 0.004 * Math.sqrt(days[i] + 1)), n: days.map(() => fam[3]) },
+    breakdown, cases,
+    status: { built_at: Math.floor(Date.now() / 1000) - 600, cases: 14000, missing: 37, waiting: 0, sec_error: null },
   };
 }

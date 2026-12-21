@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView } from "./types";
+import type { Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -35,6 +35,7 @@ export const api = {
   company: (symbol: string, refresh = false) => call<CompanyPage>("company", { symbol, refresh }),
   watchInfo: (symbols: string[]) => call<WatchInfo[]>("watch_info", { symbols }),
   congress: (query: CongressQuery) => call<CongressView>("congress", { query }),
+  after: (query: AfterQuery) => call<AfterView>("after", { query }),
   forecast: (inputs: ForecastInputs) => call<Forecast>("forecast", { inputs }),
   reports: (symbol: string) => call<ReportRow[]>("reports", { symbol }),
   addReport: (symbol: string, path: string) => call<ReportRow>("add_report", { symbol, path }),

@@ -8,6 +8,7 @@ import { renderCalendar } from "./calendar";
 import { destroyEconomy, renderEconomy } from "./economy";
 import { renderCompany } from "./company";
 import { renderCongress, renderCongressBox } from "./congress";
+import { renderAfter } from "./after";
 import { getFeed, renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
@@ -16,7 +17,7 @@ import type { WatchInfo } from "./types";
 import { resetLayout, setupLayout } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, sortValue, sorted } from "./watchcols";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong";
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after";
 
 const S = {
   info: null as AppInfo | null,
@@ -140,6 +141,7 @@ export async function startTerminal(root: HTMLElement) {
   // New calendar data: redraw the calendar page, or the chart's markers.
   on("economy", () => { if (S.view === "eco") show("eco"); });
   on("watch-info", async () => { await loadWatchInfo(); renderWatchlist(); });
+  on("after", () => { if (S.view === "after") show("after"); });
   on("congress", () => {
     if (S.view === "cong") show("cong");
     else if (S.view === "work") loadCongress(S.symbol);
@@ -305,6 +307,7 @@ function show(v: View) {
   else if (v === "news") renderNewsView(el, S.symbol, openSymbol);
   else if (v === "co") renderCompany(el, coSymbol || S.symbol, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
   else if (v === "cong") { renderCongress(el, { openSymbol, setStatus }, congArg).catch((e) => setStatus(String(e))); congArg = ""; }
+  else if (v === "after") renderAfter(el, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
   else if (v === "eco") { renderEconomy(el, ecoCountry || undefined).catch((e) => setStatus(String(e))); ecoCountry = ""; }
   else renderHelp(el);
   renderTape();
@@ -984,6 +987,7 @@ function renderHelp(el: HTMLElement) {
     ["CAL / CAL MAR / CAL 2027-03", "Economic calendar for a month (F10)"],
     ["ECON / ECON US / ECON UK", "Economy page for a country (F12): NZ US AU EU UK JP CN CA"],
     ["CONG / CONG NVDA / CONG smith", "US Congress members' share trades: all, one share, or one member"],
+    ["AFTER", "What happened next: what shares did after each kind of event, against their market"],
     ["DES / DES FPH.NZ", "Company details for the chart on screen or a symbol (also CO on the chart, or right-click)"],
     ["NEWS", "News page (F11): your watchlist companies, markets and finance, the share on screen"],
     ["EVENTS / MARKS", "Show or hide company dates and big releases (EVENTS) or news dots (MARKS) on the chart"],
@@ -996,6 +1000,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>Calendar (F10).</b> A month at a glance: central bank decisions (highlighted), data releases with forecast, previous and actual figures, public holidays (hatched), and results and dividend dates for the companies in your watchlists. Times and dates are New Zealand time, so US releases show on the NZ morning they land. Filter by economy and impact; click a day for the details, double-click a company to chart it.</p>
     <p><b>Company (DES).</b> Press CO on the chart, right-click a share, or type <code>DES NVDA</code>. What the company does, its staff and leaders; size and value (market value, P/E, yield, price to book, beta, 52-week range); analysts' view and target; who owns it; figures by year or quarter (revenue, margins, profit, free cash flow, cash, debt, equity, shares) with growth; next results and ex-dividend dates, recent results against forecast, dividends, reports filed, and its Newsdesk stories. Details come from Yahoo Finance, saved for a day (REFRESH downloads again).</p>
     <p><b>Congress trades (CONG).</b> Share trades by US House and Senate members, from the Periodic Transaction Reports they must file within 45 days under the STOCK Act. Bought and sold by month, the members and shares with the most trading, and every trade; click a member or share to filter, double-click a trade for its chart. The CG box on the workspace shows the latest trades in your watchlist shares, the share on screen, or everyone; CONGRESS on the chart marks them (▲C bought, ▼C sold). Amounts are only disclosed as ranges, so totals use the middle of each range. Reports come from the House Clerk and Senate eFD sites (paper filings are scans and can't be read); the first download takes a few hours, then new reports are checked every few hours. Set <code>congress</code> to <code>off</code> in Settings to stop it.</p>
+    <p><b>What happened next (AFTER).</b> Pick a kind of event and see what the share typically did over the next week, month, 3 months, 6 months and year, against its market (S&amp;P 500 for US shares, NZX 50 for NZ, ASX 200 for Australia). Events: US Congress members' buys and sells (from the day they were reported, and from the member's own trade date, broken down by member, party, chamber, size); company results that beat or missed; US company announcements by type (SEC 8-K: results, bosses changing, takeovers, major agreements, restatements...); chart signals (RSI, moving-average crosses, 52-week highs and lows); and news stories by kind. Every figure shows how many cases it rests on; under 30, or when the result could easily be chance, it is faded and says so. Prices for every share involved download in the background (daily only). US announcements come from the SEC; set <code>sec_contact</code> in Settings to an email the SEC can reach if it refuses (it asks programs to name a contact), or <code>sec</code> to <code>off</code>. Past patterns, not predictions.</p>
     <p><b>Economy (F12).</b> Headline figures for New Zealand, the US, Australia, the euro area, the UK, Japan, China and Canada: rates, inflation, house prices, jobs and growth. Each tile shows the latest figure, its change, a five-year graph, where it sits in its ten-year range, and notes such as "Highest since 2008" or "Up 4 in a row". Click a tile for its whole history (2Y to MAX); right-click another, or use COMPARE, to draw a second line (for example the 10-year rate against inflation, or NZ against US unemployment). Below: the country's recent releases against forecast with how its currency and share index moved that day, and what's coming up. Figures come from FRED (St. Louis Fed), saved in the data folder and checked twice a day; they come from Worldmodel when it is running (Settings, <code>Worldmodel address</code>), and from FRED for the rest, which needs a free API key (Settings, <code>FRED API key</code>). To use a different FRED series for a tile, set <code>econ_series</code> in Settings, e.g. <code>nz_cpi=CPALTT01NZQ659N</code>.</p>
     <p><b>Events and news on charts.</b> EVENTS marks results (R, square), dividends (D), splits (S), annual and quarterly reports (AR, Q) above the bars, and the big releases and rate decisions for the share's own market (OCR, FED, CPI, GDP, JOBS) below them. NEWS marks Newsdesk stories (N; bigger for market-moving news). Point at a bar to read what happened. The strip under the price lists what is coming up.</p>
     <p><b>News.</b> From Newsdesk on this PC. The NEWS pane under the chart lists stories about your watchlist companies, Newsdesk's markets and finance stories, and the share on screen; F11 shows all three side by side. Click a headline to open the story in Newsdesk, a ticker to chart it. ★ marks market-moving stories; the number is how many outlets covered it.</p>
@@ -1070,6 +1075,7 @@ async function run(raw: string) {
       case "WORK": case "HOME": return show("work");
       case "NEWS": case "N": return show("news");
       case "CONG": case "CONGRESS": case "POL": congArg = arg.trim(); return show("cong");
+      case "AFTER": case "NEXT": case "STATS": return show("after");
       case "DES": case "CO": case "COMPANY": return openCompany(U.trim() || S.symbol);
       case "ECON": case "ECONOMY": case "ECO": {
         const c = U.split(/\s+/)[0] ?? "";

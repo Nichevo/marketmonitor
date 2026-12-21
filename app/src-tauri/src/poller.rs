@@ -21,6 +21,8 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     tauri::async_runtime::spawn(async move { economy_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { congress_loop(a, s).await });
+    let (a, s) = (app.clone(), st.clone());
+    tauri::async_runtime::spawn(async move { after_loop(a, s).await });
     tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
 }
 
@@ -49,6 +51,28 @@ async fn congress_loop(app: AppHandle, st: Arc<AppState>) {
             let _ = app.emit("congress", ());
         }
         let wait = if st.svc.congress_waiting() > 0 { 60 } else { 3600 };
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+    }
+}
+
+/// The "what happened next" page: daily prices for every share it measures (Congress trades'
+/// shares included), SEC announcements, a history of news stories; then measures everything
+/// again. Every 2 minutes while downloads are waiting, then hourly.
+async fn after_loop(app: AppHandle, st: Arc<AppState>) {
+    tokio::time::sleep(Duration::from_secs(90)).await;
+    let mut passes = 0u32;
+    loop {
+        let got = st.svc.sync_after_prices().await + st.svc.sync_sec().await + st.svc.sync_story_history().await;
+        passes += 1;
+        // Measure again after new data, at most every 10 passes while downloading.
+        if st.svc.after_stale() || (got > 0 && passes.is_multiple_of(10)) || (got > 0 && st.svc.after_waiting_count() == 0) {
+            let svc = st.clone();
+            let n = tauri::async_runtime::spawn_blocking(move || svc.svc.rebuild_after()).await.unwrap_or(0);
+            if n > 0 {
+                let _ = app.emit("after", ());
+            }
+        }
+        let wait = if st.svc.after_waiting_count() > 0 { 120 } else { 3600 };
         tokio::time::sleep(Duration::from_secs(wait)).await;
     }
 }

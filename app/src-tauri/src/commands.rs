@@ -158,6 +158,12 @@ pub async fn congress(st: St<'_>, query: mm_service::congress::CongressQuery) ->
     Ok(st.svc.congress(&query))
 }
 
+/// The "what happened next" page: what shares did after each kind of event.
+#[tauri::command]
+pub async fn after(st: St<'_>, query: mm_service::after::AfterQuery) -> Res<mm_service::after::AfterView> {
+    Ok(st.svc.after_view(&query))
+}
+
 /// Low, middle and high price scenarios for the sliders' values (no network).
 #[tauri::command]
 pub fn forecast(inputs: mm_core::forecast::Inputs) -> mm_core::forecast::Forecast {

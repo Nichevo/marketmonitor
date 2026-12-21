@@ -152,6 +152,12 @@ pub async fn watch_info(st: St<'_>, symbols: Vec<String>) -> Res<Vec<mm_service:
     Ok(st.svc.watch_info(&symbols))
 }
 
+/// US Congress members' share trades for the Congress page, its box and chart marks.
+#[tauri::command]
+pub async fn congress(st: St<'_>, query: mm_service::congress::CongressQuery) -> Res<mm_service::congress::CongressView> {
+    Ok(st.svc.congress(&query))
+}
+
 /// Low, middle and high price scenarios for the sliders' values (no network).
 #[tauri::command]
 pub fn forecast(inputs: mm_core::forecast::Inputs) -> mm_core::forecast::Forecast {

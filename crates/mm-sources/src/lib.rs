@@ -2,6 +2,7 @@
 //! tested on saved answers, and a small async part that fetches.
 
 pub mod company;
+pub mod congress;
 pub mod econ;
 pub mod fred;
 pub mod imf;

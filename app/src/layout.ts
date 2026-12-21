@@ -57,11 +57,14 @@ export function setupLayout(work: HTMLElement) {
       Object.assign(max.style, { top: `${r.top + 4}px`, left: `${r.left + 4}px`, width: `${r.width - 8}px`, height: `${r.height - 8}px` });
     }
     for (const col of [left, right]) {
-      const [a, b] = [...col.querySelectorAll<HTMLElement>(":scope > .pane")];
-      if (!a || !b) continue;
-      const h = l.split?.[a.id];
-      a.style.flex = a.classList.contains("shrunk") ? "0 0 auto" : h && !b.classList.contains("shrunk") ? `0 0 ${clamp(h, MIN_H, col.clientHeight - MIN_H)}px` : "1 1 0";
-      b.style.flex = b.classList.contains("shrunk") ? "0 0 auto" : "1 1 0";
+      // Every block but the last keeps the height it was dragged to; the last takes the rest.
+      const ps = [...col.querySelectorAll<HTMLElement>(":scope > .pane")];
+      ps.forEach((p, i) => {
+        const h = l.split?.[p.id];
+        const later = ps.slice(i + 1).some((q) => !q.classList.contains("shrunk"));
+        const room = col.clientHeight - MIN_H * (ps.length - 1 - i);
+        p.style.flex = p.classList.contains("shrunk") ? "0 0 auto" : h && later ? `0 0 ${clamp(h, MIN_H, Math.max(MIN_H, room))}px` : p.classList.contains("grow") ? "2 1 0" : "1 1 0";
+      });
     }
   };
 
@@ -122,9 +125,7 @@ export function setupLayout(work: HTMLElement) {
   handle("rz-v rz-left-of", right, (dx, _, s) => (l.right = s.right! - dx));
   handle("rz-h rz-top-of", bottom, (_, dy, s) => (l.bottom = s.bottom! - dy));
   handle("rz-v rz-left-of", news, (dx, _, s) => (l.news = s.news! - dx));
-  for (const col of [left, right]) {
-    const a = col.querySelector<HTMLElement>(":scope > .pane");
-    if (!a) continue;
+  for (const a of [left, right].flatMap((col) => [...col.querySelectorAll<HTMLElement>(":scope > .pane")].slice(0, -1))) {
     handle("rz-h rz-bottom-of", a, (_, dy) => {
       const h0 = a.dataset.h0 ? Number(a.dataset.h0) : a.offsetHeight;
       a.dataset.h0 = String(h0);

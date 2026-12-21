@@ -448,3 +448,24 @@ table.wl tr.sel td:first-child { background: var(--sel); }
 .work.has-max > .col, .work.has-max > .pane, .work.has-max > .bottom { visibility: hidden; }
 .pane.max { position: fixed !important; z-index: 50; visibility: visible !important; }
 .work.has-max .pane.max { visibility: visible; }
+
+/* Congress trades: page and workspace box. */
+.cg-page { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 4px; gap: 4px; }
+.cg-bar, .cg-filter { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.cg-bar .code { background: var(--navy); color: #fff; padding: 0 4px; font-weight: 700; }
+.cg-bar .sp { flex: 1; }
+.cg-bar .sep { width: 1px; height: 16px; background: var(--line); }
+.cg-q { width: 170px; font: inherit; padding: 1px 4px; border: 1px solid var(--line); }
+.cg-body { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
+.cg-chart { flex: 0 0 190px; }
+.cg-months { width: 100%; height: 100%; display: block; }
+.cg-ax { font-size: 10px; fill: var(--muted); }
+.cg-cols { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.6fr); gap: 4px; }
+.cg-cols tr.cg-m, .cg-cols tr.cg-s, .cg-trades tr, .cg-box tr { cursor: pointer; }
+.cg-cols tr.cg-m:hover td, .cg-cols tr.cg-s:hover td, .cg-trades tr:hover td, .cg-box tr:hover td { background: var(--sel); }
+.cg-asset { max-width: 200px; overflow: hidden; text-overflow: ellipsis; }
+.cg-top { max-width: 150px; overflow: hidden; text-overflow: ellipsis; }
+.cg-foot { font-size: 11px; }
+.cg-who { max-width: 130px; overflow: hidden; text-overflow: ellipsis; }
+.cg-tabs { display: inline-flex; gap: 2px; }
+.cgl { font-size: 11px; }

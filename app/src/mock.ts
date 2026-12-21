@@ -283,6 +283,7 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "company": return demoCompany(a.symbol);
     case "forecast": return demoForecast(a.inputs);
     case "watch_info": return (a.symbols as string[]).map(demoInfo);
+    case "congress": return demoCongress(a.query ?? {});
     case "reports": return [DEMO_REPORT];
     case "report": return { row: DEMO_REPORT, summary: DEMO_SUMMARY };
     case "report_page": return `Page ${a.page} of the demo report.\nRevenue was 35.5 billion, up from 30.2 billion.\nMade-up text for the browser demo.`;
@@ -570,5 +571,60 @@ function demoInfo(symbol: string, i: number) {
     symbol, market: nz ? "New Zealand" : au ? "Australia" : "United States", sector: sectors[i % sectors.length], industry: "Demo industry", country: nz ? "New Zealand" : au ? "Australia" : "United States",
     market_cap: cap, market_cap_usd: cap * fx, currency: nz ? "NZD" : au ? "AUD" : "USD", pe: 12 + ((i * 7) % 30), forward_pe: 11 + ((i * 5) % 25), dividend_yield: i % 3 ? 0.005 * (i % 7) : null,
     beta: 0.6 + (i % 5) * 0.2, revenue_growth: -0.05 + (i % 6) * 0.04, profit_margin: 0.04 + (i % 5) * 0.05, to_target: -0.1 + (i % 5) * 0.08, recommendation: ["buy", "hold", "strong_buy"][i % 3], place52: (i * 0.17) % 1,
+  };
+}
+
+// Made-up Congress trades for the browser demo (invented members and demo tickers only).
+const CG_MEMBERS: [string, string, string, string][] = [
+  ["Alex Demo", "House", "I", "ZZ03"], ["Sam Sample", "House", "D", "ZZ01"], ["Pat Example", "Senate", "R", "ZY"],
+  ["Lee Placeholder", "Senate", "D", "ZX"], ["Kim Testcase", "House", "R", "ZW07"], ["Jo Mockley", "House", "D", "ZV12"],
+];
+const CG_RANGES: [number, number][] = [[1001, 15000], [15001, 50000], [50001, 100000], [100001, 250000], [250001, 500000], [1000001, 5000000]];
+let cgAll: import("./types").CongressTrade[] | null = null;
+function cgTrades() {
+  if (cgAll) return cgAll;
+  let seed = 7;
+  const r = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  const out: import("./types").CongressTrade[] = [];
+  const now = Date.now();
+  for (let i = 0; i < 420; i++) {
+    const [member, chamber, party, state] = CG_MEMBERS[Math.floor(r() * CG_MEMBERS.length)];
+    const sym = `DEMO${String(1 + Math.floor(r() * 9)).padStart(2, "0")}`;
+    const traded = new Date(now - Math.floor(r() * 900) * 86400000);
+    const filed = new Date(Math.min(now, traded.getTime() + Math.floor(5 + r() * 40) * 86400000));
+    const [low, high] = CG_RANGES[Math.min(CG_RANGES.length - 1, Math.floor(r() * r() * CG_RANGES.length))];
+    const side = r() < 0.55 ? "buy" : r() < 0.95 ? "sell" : "exchange";
+    out.push({ chamber: chamber as "House" | "Senate", member, state, party, ticker: sym, symbol: sym, asset: `${sym} Demo Corp`, side, partial: side === "sell" && r() < 0.3, owner: ["Self", "Spouse", "Joint"][Math.floor(r() * 3)], traded: traded.toISOString().slice(0, 10), filed: filed.toISOString().slice(0, 10), low, high, doc: String(i) });
+  }
+  out.sort((a, b) => b.traded.localeCompare(a.traded));
+  return (cgAll = out);
+}
+function demoCongress(q: import("./types").CongressQuery) {
+  const since = q.days ? new Date(Date.now() - q.days * 86400000).toISOString().slice(0, 10) : "";
+  const t = cgTrades().filter((x) => x.traded >= since && (!q.symbol || x.symbol === q.symbol.toUpperCase()) && (!q.member || x.member.toLowerCase().includes(q.member.toLowerCase())) && (!q.chamber || x.chamber === q.chamber) && (!q.side || x.side === q.side));
+  const mid = (x: import("./types").CongressTrade) => (x.low + x.high) / 2;
+  const months = new Map<string, { month: string; bought: number; sold: number; buys: number; sells: number }>();
+  for (const x of [...t].reverse()) {
+    const m = months.get(x.traded.slice(0, 7)) ?? { month: x.traded.slice(0, 7), bought: 0, sold: 0, buys: 0, sells: 0 };
+    if (x.side === "buy") { m.bought += mid(x); m.buys++; } else if (x.side === "sell") { m.sold += mid(x); m.sells++; }
+    months.set(m.month, m);
+  }
+  const tally = (key: (x: import("./types").CongressTrade) => string, detail: (x: import("./types").CongressTrade) => string, other: (x: import("./types").CongressTrade) => string) => {
+    const map = new Map<string, { name: string; detail: string; trades: number; bought: number; sold: number; last: string; top: string[]; c: Map<string, number> }>();
+    for (const x of t) {
+      const e = map.get(key(x)) ?? { name: key(x), detail: detail(x), trades: 0, bought: 0, sold: 0, last: "", top: [], c: new Map() };
+      e.trades++;
+      if (x.side === "buy") e.bought += mid(x); else if (x.side === "sell") e.sold += mid(x);
+      if (x.traded > e.last) e.last = x.traded;
+      e.c.set(other(x), (e.c.get(other(x)) ?? 0) + 1);
+      map.set(e.name, e);
+    }
+    return [...map.values()].map(({ c, ...e }) => ({ ...e, top: [...c.entries()].sort((a, b) => b[1] - a[1]).map(([k]) => k).slice(0, 5) })).sort((a, b) => b.bought + b.sold - (a.bought + a.sold));
+  };
+  return {
+    trades: t.slice(0, q.limit || 1500), matched: t.length, months: [...months.values()],
+    members: tally((x) => x.member, (x) => `${x.chamber} ${x.party}-${x.state}`, (x) => x.symbol),
+    symbols: tally((x) => x.symbol, (x) => x.asset, (x) => x.member),
+    status: { trades: cgTrades().length, reports_read: 180, waiting: 0, paper: 3, checked_at: Math.floor(Date.now() / 1000) - 1800, error: null },
   };
 }

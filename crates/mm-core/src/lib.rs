@@ -3,6 +3,7 @@
 
 pub mod bars;
 pub mod calendar;
+pub mod congress;
 pub mod econ;
 pub mod forecast;
 pub mod fundamentals;

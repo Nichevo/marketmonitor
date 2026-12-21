@@ -12,6 +12,7 @@ pub mod alerts;
 pub mod calendar;
 pub mod charts;
 pub mod company;
+pub mod congress;
 pub mod defaults;
 pub mod economy;
 pub mod paths;

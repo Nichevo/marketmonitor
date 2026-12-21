@@ -515,11 +515,23 @@ function fixedTable(list: Fixed[]) {
   return `<table class="t"><tbody>${rows.join("")}</tbody></table>`;
 }
 
+/** Narrow panes: the market's name (S&P 500, NZD/USD) in place of its Yahoo code, which shows on hover. */
+function labelRows(p: HTMLElement) {
+  p.querySelectorAll<HTMLTableRowElement>("tr[data-s]").forEach((r) => {
+    const name = r.querySelector(".name"), sym = r.querySelector<HTMLElement>(".sym");
+    if (name && sym && name.textContent) {
+      sym.textContent = name.textContent;
+      sym.title = r.dataset.s ?? "";
+    }
+    name?.remove();
+  });
+}
+
 function renderMarkets() {
   const p = document.querySelector<HTMLElement>("#p-markets .body");
   if (!p || !S.info) return;
   p.innerHTML = fixedTable(S.info.markets);
-  p.querySelectorAll(".name").forEach((n) => n.remove());
+  labelRows(p);
   bindRows(p);
 }
 
@@ -527,7 +539,7 @@ function renderMacro() {
   const p = document.querySelector<HTMLElement>("#p-macro .body");
   if (!p || !S.info) return;
   p.innerHTML = fixedTable(S.info.macro_board);
-  p.querySelectorAll(".name").forEach((n) => n.remove());
+  labelRows(p);
   bindRows(p);
 }
 

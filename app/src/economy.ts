@@ -58,7 +58,7 @@ function tileHtml(t: EconTile, on: boolean, cmp: boolean): string {
        ${rangeBar(s, t.unit)}
        ${s.notes.length ? `<div class="eco-notes">${s.notes.map((n) => `<span class="chip ${n.startsWith("No new") ? "warn" : ""}">${esc(n)}</span>`).join("")}</div>` : ""}`
     : `<div class="eco-sub muted">${esc(t.problem ?? "No figures yet")}</div>`;
-  return `<div class="eco-tile${on ? " on" : ""}${cmp ? " cmp" : ""}" data-k="${esc(t.key)}" title="${esc(t.why)}\n\nKey ${esc(t.key)}, FRED series ${esc(t.series)}. Click to chart; right-click to compare.">
+  return `<div class="eco-tile${on ? " on" : ""}${cmp ? " cmp" : ""}" data-k="${esc(t.key)}" title="${esc(t.why)}\n\nKey ${esc(t.key)}, ${esc(srcName(t.series))}. Click to chart; right-click to compare.">
     <div class="eco-l">${esc(t.label)}</div>${body}</div>`;
 }
 
@@ -139,8 +139,10 @@ function historyInfo(h: EconHistory, other: EconHistory | null): string {
   const line = (x: EconHistory, color: string) => `<span style="color:${color}">━</span> ${esc(x.label)} <span class="muted">(${esc(x.country)})</span>`;
   return `<div class="eco-hinfo"><div>${line(h, C.navy)}${other ? ` &nbsp; ${line(other, C.amber)}` : ""}</div>
     ${s ? `<div><b>${esc(fmtValue(s.value, h.unit))}</b> ${esc(asOf(s.date))} · 10-yr range ${esc(fmtValue(s.low10, h.unit))} to ${esc(fmtValue(s.high10, h.unit))}${first ? ` · history from ${esc(first.slice(0, 4))}` : ""}</div>` : ""}
-    <div class="muted">${esc(h.why)} <span title="Change it in Settings (econ_series)">FRED ${esc(h.series)}</span></div></div>`;
+    <div class="muted">${esc(h.why)} <span title="Change it in Settings (econ_series)">${esc(srcName(h.series))}</span></div></div>`;
 }
+
+const srcName = (series: string) => (series.startsWith("Worldmodel") ? series : `FRED ${series}`);
 
 function outlookHtml(p: EconomyPage): string {
   const years = p.outlook_years ?? [], rows = p.outlook ?? [], from = p.outlook_from ?? 9999;
@@ -205,7 +207,7 @@ export async function renderEconomy(el: HTMLElement, country?: string) {
     page.tiles.forEach((t) => all.set(t.key, t));
     if (!st.key || !all.has(st.key) || all.get(st.key)!.country !== st.country) st.key = page.tiles.find((t) => t.summary)?.key ?? page.tiles[0]?.key ?? "";
     save(st);
-    el.querySelector("#eco-note")!.textContent = page.note ?? `${page.name} · figures from FRED (St. Louis Fed), checked twice a day`;
+    el.querySelector("#eco-note")!.textContent = page.note ?? `${page.name} · figures from Worldmodel, or FRED where Worldmodel has none`;
     el.querySelector(".eco-relbody")!.innerHTML = releasesHtml(page);
     el.querySelector(".eco-nextbody")!.innerHTML = upcomingHtml(page.upcoming);
     drawTiles();

@@ -219,7 +219,7 @@ impl Service {
         n
     }
 
-    fn economy_between(&self, from: NaiveDate, to: NaiveDate) -> Vec<Event> {
+    pub(crate) fn economy_between(&self, from: NaiveDate, to: NaiveDate) -> Vec<Event> {
         let mut all = calendar::built_in(from, to);
         all.extend(self.store().events_between(&from.to_string(), &to.to_string()).unwrap_or_default().into_iter().filter(|e| e.symbol.is_none()));
         all

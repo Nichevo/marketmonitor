@@ -12,6 +12,7 @@ pub mod alerts;
 pub mod calendar;
 pub mod charts;
 pub mod defaults;
+pub mod economy;
 pub mod paths;
 pub mod scan;
 pub mod sync;

@@ -46,6 +46,8 @@ pub fn run() {
             commands::quotes,
             commands::chart,
             commands::calendar_month,
+            commands::economy,
+            commands::econ_history,
             commands::chart_events,
             commands::news,
             commands::news_feed,

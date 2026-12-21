@@ -5,12 +5,13 @@
 import { api, inTauri, on } from "./api";
 import { DEFAULT_OVERLAYS, Studio, type Overlays, type Style } from "./chart";
 import { renderCalendar } from "./calendar";
+import { destroyEconomy, renderEconomy } from "./economy";
 import { getFeed, renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news";
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco";
 
 const S = {
   info: null as AppInfo | null,
@@ -70,6 +71,7 @@ const FKEYS: [string, string, () => void][] = [
   ["F9", "Settings", () => show("settings")],
   ["F10", "Calendar", () => show("cal")],
   ["F11", "News", () => show("news")],
+  ["F12", "Economy", () => show("eco")],
 ];
 
 export async function startTerminal(root: HTMLElement) {
@@ -130,6 +132,7 @@ export async function startTerminal(root: HTMLElement) {
   on("pins-changed", async () => (S.pins = await api.pins()));
   on("settings-changed", async () => { S.settings = await api.settings(); applyTape(); renderNewsTape(); });
   // New calendar data: redraw the calendar page, or the chart's markers.
+  on("economy", () => { if (S.view === "eco") show("eco"); });
   on("calendar", () => {
     if (S.view === "cal") show("cal");
     else if (S.view === "work") loadEvents(S.symbol);
@@ -254,18 +257,23 @@ async function renderNewsTape(force = false) {
   applyTape();
 }
 
+/** The country asked for with ECON US, for the next Economy page. */
+let ecoCountry = "";
+
 function show(v: View) {
   S.view = v;
-  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal", "news"][i] === v));
+  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal", "news", "eco"][i] === v));
   const el = $("#view");
   studio?.destroy();
   studio = null;
+  destroyEconomy();
   if (v === "work") renderWork(el);
   else if (v === "wall") { el.innerHTML = `<div class="wall"></div>`; renderWall(); }
   else if (v === "scan") renderScanView(el);
   else if (v === "settings") renderSettings(el);
   else if (v === "cal") renderCalendar(el, { openSymbol, setStatus });
   else if (v === "news") renderNewsView(el, S.symbol, openSymbol);
+  else if (v === "eco") { renderEconomy(el, ecoCountry || undefined).catch((e) => setStatus(String(e))); ecoCountry = ""; }
   else renderHelp(el);
   renderTape();
 }
@@ -781,8 +789,9 @@ function renderSettings(el: HTMLElement) {
     <div class="box"><h4>News and calendar</h4>
       <label>Newsdesk address <input type="text" style="width:220px" data-k="newsdesk_url" value="${esc(s.newsdesk_url ?? "http://127.0.0.1:8020")}"> <span class="muted">news stories on charts (NEWS); this PC or home network only</span></label>
       <div class="muted">The calendar (F10) and chart EVENTS use ForexFactory, interest.co.nz, Nager.Date and Yahoo, saved in the data folder and checked every 30 minutes.</div>
+      <label>Economy series <input type="text" style="width:320px" data-k="econ_series" value="${esc(s.econ_series ?? "")}" placeholder="nz_cpi=CPALTT01NZQ659N; us_10y=GS10"> <span class="muted">swap the FRED series behind an Economy (F12) tile; the tile's tooltip shows its key and series</span></label>
     </div>
-    <div class="box"><h4>Coming in later versions</h4><div class="muted">Economy and sector context from worldmodel, report reading with a local model.</div></div>
+    <div class="box"><h4>Coming in later versions</h4><div class="muted">Company panel (profile, valuation, financials), report reading with a local model, economy and sector context from worldmodel.</div></div>
     <div class="muted">MarketMonitor ${esc(S.info?.version ?? "")}. Prices from Yahoo Finance (unofficial, can be delayed), Stooq as a fallback for US daily history.</div>
   </div></section></div>`;
   el.querySelectorAll<HTMLInputElement>("input[data-k], select[data-k]").forEach((i) => (i.onchange = async () => {
@@ -816,6 +825,7 @@ function renderHelp(el: HTMLElement) {
     ["REFRESH", "Fetch prices now"],
     ["QUIT", "Close MarketMonitor completely (closing the window keeps it in the tray)"],
     ["CAL / CAL MAR / CAL 2027-03", "Economic calendar for a month (F10)"],
+    ["ECON / ECON US / ECON AU", "Economy page for a country (F12)"],
     ["NEWS", "News page (F11): your watchlist companies, markets and finance, the share on screen"],
     ["EVENTS / MARKS", "Show or hide company dates and big releases (EVENTS) or news dots (MARKS) on the chart"],
     ["MA20 MA50 MA200 BOLL RSI MACD VOL LOG", "Toggle a chart overlay"],
@@ -825,6 +835,7 @@ function renderHelp(el: HTMLElement) {
     <table>${rows.map(([c, d]) => `<tr><td><code>${esc(c)}</code></td><td>${esc(d)}</td></tr>`).join("")}</table>
     <p><b>Chart studio.</b> Ranges go back to the first trading day Yahoo has. Candles, line or area; 20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale. S/R draws the support (S1) and resistance (R1) found from recent swing lows and highs, TREND the line through the latest swing points, SIGNALS marks crosses and RSI turns. Draw your own trend lines and levels with ╱ LINE and ― LEVEL; they are kept per symbol. The trend read under the chart explains each call.</p>
     <p><b>Calendar (F10).</b> A month at a glance: central bank decisions (highlighted), data releases with forecast, previous and actual figures, public holidays (hatched), and results and dividend dates for the companies in your watchlists. Times and dates are New Zealand time, so US releases show on the NZ morning they land. Filter by economy and impact; click a day for the details, double-click a company to chart it.</p>
+    <p><b>Economy (F12).</b> Headline figures for New Zealand, the US and Australia: rates, inflation, house prices, jobs and growth. Each tile shows the latest figure, its change, a five-year graph, where it sits in its ten-year range, and notes such as "Highest since 2008" or "Up 4 in a row". Click a tile for its whole history (2Y to MAX); right-click another, or use COMPARE, to draw a second line (for example the 10-year rate against inflation, or NZ against US unemployment). Below: the country's recent releases against forecast with how its currency and share index moved that day, and what's coming up. Figures come from FRED (St. Louis Fed), saved in the data folder and checked twice a day. To use a different FRED series for a tile, set <code>econ_series</code> in Settings, e.g. <code>nz_cpi=CPALTT01NZQ659N</code>.</p>
     <p><b>Events and news on charts.</b> EVENTS marks results (R, square), dividends (D), splits (S), annual and quarterly reports (AR, Q) above the bars, and the big releases and rate decisions for the share's own market (OCR, FED, CPI, GDP, JOBS) below them. NEWS marks Newsdesk stories (N; bigger for market-moving news). Point at a bar to read what happened. The strip under the price lists what is coming up.</p>
     <p><b>News.</b> From Newsdesk on this PC. The NEWS pane under the chart lists stories about your watchlist companies, Newsdesk's markets and finance stories, and the share on screen; F11 shows all three side by side. Click a headline to open the story in Newsdesk, a ticker to chart it. ★ marks market-moving stories; the number is how many outlets covered it.</p>
     <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top.</p>
@@ -897,7 +908,12 @@ async function run(raw: string) {
       case "SET": case "SETTINGS": return show("settings");
       case "WORK": case "HOME": return show("work");
       case "NEWS": case "N": return show("news");
-      case "CAL": case "CALENDAR": case "ECO": {
+      case "ECON": case "ECONOMY": case "ECO": {
+        const c = U.split(/\s+/)[0] ?? "";
+        ecoCountry = ({ USA: "US", AUS: "AU", NZL: "NZ" } as Record<string, string>)[c] ?? c;
+        return show("eco");
+      }
+      case "CAL": case "CALENDAR": {
         if (S.view === "cal" && !arg) return;
         // CAL, CAL 2027-03, CAL MAR
         const m = /^(\d{4})-(\d{1,2})$/.exec(arg) ?? null;

@@ -150,3 +150,25 @@ export interface Story {
 }
 export interface News { stories: Story[]; note: string | null }
 export interface NewsFeed { symbol: string; this: Story[]; watchlist: Story[]; market: Story[]; note: string | null; base: string }
+
+export interface EconSummary {
+  value: number; date: string; prev: number | null; change: number | null; year_ago: number | null;
+  low10: number; high10: number; rank10: number; streak: number; stale: boolean; notes: string[];
+}
+export interface EconTile {
+  key: string; country: string; group: string; label: string; unit: string; why: string; series: string;
+  summary: EconSummary | null; spark: [string, number][]; problem: string | null;
+}
+export interface EconRelease {
+  date: string; at: number | null; title: string; impact: number; kind: string;
+  actual: string | null; forecast: string | null; previous: string | null;
+  surprise: number | null; fx_move: number | null; index_move: number | null;
+}
+export interface EconomyPage {
+  country: string; name: string; tiles: EconTile[]; releases: EconRelease[]; upcoming: EconRelease[];
+  fx_label: string; index_label: string; note: string | null;
+}
+export interface EconHistory {
+  key: string; label: string; unit: string; why: string; series: string; country: string;
+  points: [string, number][]; summary: EconSummary | null;
+}

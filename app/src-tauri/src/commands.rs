@@ -4,6 +4,7 @@ use crate::{windows, AppState};
 use mm_core::calendar::Event;
 use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
+use mm_service::economy::{EconHistory, EconomyPage};
 use mm_sources::newsdesk::Story;
 use mm_service::defaults::{Fixed, MACRO, MARKETS};
 use mm_service::scan::{Movers, ScanRow};
@@ -130,6 +131,18 @@ pub async fn search(st: St<'_>, query: String) -> Res<Vec<Found>> {
 }
 
 // ── Calendar and chart events ───────────────────────────────────────────────
+
+/// The Economy page (F12) for one country: NZ, US or AU.
+#[tauri::command]
+pub async fn economy(st: St<'_>, country: String) -> Res<EconomyPage> {
+    Ok(st.svc.economy(&country))
+}
+
+/// One indicator's whole history.
+#[tauri::command]
+pub async fn econ_history(st: St<'_>, key: String) -> Res<EconHistory> {
+    st.svc.econ_history(&key).ok_or_else(|| "no such indicator".to_string())
+}
 
 #[tauri::command]
 pub async fn calendar_month(st: St<'_>, year: i32, month: u32) -> Res<Month> {
@@ -280,6 +293,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("chart_news", "1"),
     ("calendar_countries", "NZ,AU,US,EU,GB,JP,CN"),
     ("calendar_min_impact", "2"),
+    ("econ_series", ""),
 ];
 
 #[tauri::command]

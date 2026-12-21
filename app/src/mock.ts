@@ -279,6 +279,8 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "settings": return { ...settings };
     case "set_setting": settings[a.key] = a.value; return;
     case "calendar_month": return calendarMonth(a.year, a.month);
+    case "economy": return demoEconomy(a.country);
+    case "econ_history": return demoHistory(a.key);
     case "chart_events": return chartEvents(a.symbol);
     case "news": return { stories: demoNews(a.symbol, a.days), note: null };
     case "news_feed": return demoFeed(a.symbol, a.days);
@@ -384,4 +386,74 @@ function demoFeed(sym: string, days: number) {
   const r = rng(hash("market" + days));
   const market = Array.from({ length: 25 }, (_, i) => ({ symbols: [], id: "m" + i, title: `Demo markets story ${i + 1}: shares, rates and currencies`, at: NOW - Math.floor(r() * days * 86400), articles: 3 + Math.floor(r() * 30), outlets: 2 + Math.floor(r() * 20), score: 90 - i * 3, market_moving: i < 4, outlet_names: ["Demo Paper"], link: "" }));
   return { symbol: sym, this: demoNews(sym, days).reverse(), watchlist: all, market, note: null, base: "" };
+}
+
+// ── Economy (made-up figures) ──────────────────────────────────────────────
+
+const ECO: [string, string, string, string, string, number, number][] = [
+  // key, country, group, label, unit, level, wiggle
+  ["nz_3m", "NZ", "Rates", "3-month rate", "%", 3.1, 1.6], ["nz_10y", "NZ", "Rates", "10-year government bond", "%", 4.4, 1.1],
+  ["nz_cpi", "NZ", "Prices", "Inflation (year)", "%", 2.4, 1.8], ["nz_house", "NZ", "Prices", "House prices (year)", "%", 1.5, 7],
+  ["nz_unemp", "NZ", "Jobs and growth", "Unemployment", "%", 5.1, 1.0], ["nz_gdp", "NZ", "Jobs and growth", "GDP growth (quarter)", "%", 0.4, 0.8],
+  ["us_fed", "US", "Rates", "Fed rate (top of range)", "%", 3.75, 2], ["us_2y", "US", "Rates", "2-year Treasury", "%", 3.6, 1.5], ["us_10y", "US", "Rates", "10-year Treasury", "%", 4.2, 1.1],
+  ["us_cpi", "US", "Prices", "Inflation (year)", "%", 2.8, 1.6], ["us_core", "US", "Prices", "Core inflation (year)", "%", 3.0, 1.2], ["us_house", "US", "Prices", "House prices (year)", "%", 2.1, 5],
+  ["us_unemp", "US", "Jobs and growth", "Unemployment", "%", 4.2, 0.9], ["us_jobs", "US", "Jobs and growth", "Jobs added (month)", "k", 120, 140], ["us_gdp", "US", "Jobs and growth", "GDP growth (annualised)", "%", 2.0, 2.2], ["us_mood", "US", "Jobs and growth", "Consumer sentiment", "", 64, 12],
+  ["au_3m", "AU", "Rates", "3-month rate", "%", 3.7, 1.3], ["au_10y", "AU", "Rates", "10-year government bond", "%", 4.3, 1], ["au_cpi", "AU", "Prices", "Inflation (year)", "%", 3.1, 1.5], ["au_house", "AU", "Prices", "House prices (year)", "%", 4, 6], ["au_unemp", "AU", "Jobs and growth", "Unemployment", "%", 4.3, 0.8], ["au_gdp", "AU", "Jobs and growth", "GDP growth (quarter)", "%", 0.5, 0.6],
+];
+
+function ecoPoints(key: string): [string, number][] {
+  const row = ECO.find((r) => r[0] === key)!;
+  const quarterly = /gdp|cpi|house|nz_unemp/.test(key) && !key.startsWith("us_");
+  const n = quarterly ? 100 : 300;
+  let seed = [...key].reduce((a, c) => a + c.charCodeAt(0), 0);
+  const phase = seed % 7;
+  const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
+  const out: [string, number][] = [];
+  for (let i = 0; i < n; i++) {
+    const months = quarterly ? (n - 1 - i) * 3 : n - 1 - i;
+    const d = new Date(Date.UTC(2026, 10 - months, 1)).toISOString().slice(0, 10);
+    const v = row[5] + row[6] * Math.sin(i / (quarterly ? 9 : 27) + phase) * 0.8 + row[6] * 0.3 * Math.sin(i / 70) + (rnd() - 0.5) * row[6] * 0.06;
+    out.push([d, Math.round(v * 100) / 100]);
+  }
+  return out;
+}
+
+function ecoSummary(pts: [string, number][]) {
+  const vals = pts.map((p) => p[1]);
+  const last = vals[vals.length - 1], prev = vals[vals.length - 2];
+  const ten = vals.slice(-Math.min(vals.length, pts[1] && Date.parse(pts[1][0]) - Date.parse(pts[0][0]) > 40 * 86400000 ? 40 : 120));
+  const lo = Math.min(...ten), hi = Math.max(...ten);
+  const notes = last >= hi ? ["Highest since Mar 2019"] : last <= lo ? ["Lowest since Aug 2020"] : [];
+  return { value: last, date: pts[pts.length - 1][0], prev, change: last - prev, year_ago: vals[vals.length - 13] ?? null, low10: lo, high10: hi, rank10: hi > lo ? (last - lo) / (hi - lo) : 0.5, streak: 0, stale: false, notes };
+}
+
+function demoHistory(key: string) {
+  const r = ECO.find((x) => x[0] === key)!;
+  const points = ecoPoints(key);
+  return { key, label: r[3], unit: r[4], why: "Made-up figures for the browser demo.", series: "DEMO", country: r[1], points, summary: ecoSummary(points) };
+}
+
+function demoEconomy(country: string) {
+  const names: Record<string, string> = { NZ: "New Zealand", US: "United States", AU: "Australia" };
+  const tiles = ECO.filter((r) => r[1] === country).map((r) => {
+    const pts = ecoPoints(r[0]);
+    return { key: r[0], country: r[1], group: r[2], label: r[3], unit: r[4], why: "Made-up figures for the browser demo.", series: "DEMO", summary: ecoSummary(pts), spark: pts.slice(-60), problem: null };
+  });
+  const rel = (date: string, title: string, impact: number, kind: string, actual: string | null, forecast: string | null, previous: string | null, surprise: number | null, fx: number | null, ix: number | null) =>
+    ({ date, at: null, title, impact, kind, actual, forecast, previous, surprise, fx_move: fx, index_move: ix });
+  const fx = { NZ: ["NZD", "NZX 50"], US: ["USD", "S&P 500"], AU: ["AUD", "ASX 200"] }[country] ?? ["USD", "S&P 500"];
+  return {
+    country, name: names[country] ?? country, tiles, fx_label: fx[0], index_label: fx[1], note: null,
+    releases: [
+      rel("2026-12-18", "GDP q/q", 3, "data", "0.4%", "0.3%", "0.2%", 0.1, 0.42, -0.18),
+      rel("2026-12-10", "Card spending m/m", 1 + 1, "data", "-0.3%", "0.2%", "0.5%", -0.5, -0.21, 0.05),
+      rel("2026-11-26", "Rate decision", 3, "rates", "2.25%", "2.25%", "2.50%", 0, -0.35, 0.61),
+      rel("2026-11-05", "Unemployment rate", 3, "data", "5.2%", "5.3%", "5.3%", -0.1, 0.11, 0.02),
+    ],
+    upcoming: [
+      rel("2026-12-23", "Trade balance", 2, "data", null, "-450M", "-1.2B", null, null, null),
+      rel("2027-01-21", "CPI q/q", 3, "data", null, "0.5%", "0.6%", null, null, null),
+      rel("2027-02-18", "Rate decision", 3, "rates", null, null, null, null, null, null),
+    ],
+  };
 }

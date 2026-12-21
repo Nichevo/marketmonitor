@@ -3,6 +3,7 @@
 
 pub mod company;
 pub mod econ;
+pub mod fred;
 pub mod newsdesk;
 pub mod stooq;
 pub mod yahoo;

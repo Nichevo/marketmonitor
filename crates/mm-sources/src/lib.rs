@@ -6,6 +6,7 @@ pub mod congress;
 pub mod econ;
 pub mod fred;
 pub mod imf;
+pub mod markets;
 pub mod newsdesk;
 pub mod ollama;
 pub mod profile;

@@ -6,6 +6,7 @@
 //! - [`scan`]: the trend scanner and movers (pure, tested).
 //! - [`calendar`]: the economic and company calendar and chart event markers.
 //! - [`alerts`]: which moves are worth a notification (pure, tested).
+//! - [`markets`]: what makes up an index, by company and sector, and private companies.
 //! - [`sync`]: fetches quotes and history and saves them (network).
 
 pub mod after;
@@ -16,6 +17,7 @@ pub mod company;
 pub mod congress;
 pub mod defaults;
 pub mod economy;
+pub mod markets;
 pub mod models;
 pub mod paths;
 pub mod reports;

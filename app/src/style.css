@@ -553,3 +553,34 @@ table.wl tr.sel td:first-child { background: var(--sel); }
 .rg-unsure { opacity: 0.55; }
 .rg-new { color: #c2410c; font-weight: 700; }
 .rg-what { padding: 2px 6px; }
+
+/* ── Markets and sectors (MKT, SECT) ─────────────────── */
+.mk-sum { display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-left: 8px; }
+.mk-body { flex: 1; min-height: 0; display: grid; gap: 4px; }
+.mk-two { grid-template-columns: minmax(380px, 0.55fr) minmax(0, 1.45fr); }
+.mk-half { grid-template-columns: minmax(0, 1.08fr) minmax(0, 1fr); }
+.mk-body > .pane, .mk-col > .pane { min-height: 0; }
+.mk-page .pane > .body { overflow: auto; flex: 1; min-height: 0; }
+.mk-col { display: flex; flex-direction: column; gap: 4px; min-height: 0; min-width: 0; }
+.mk-grow { flex: 1 1 0; }
+.mk-grow2 { flex: 1.5 1 0; }
+.mk-fit { flex: 0 1 auto; }
+.mk-th { cursor: pointer; user-select: none; }
+.mk-th:hover { color: var(--navy); }
+.mk-bar { display: inline-block; position: relative; width: 64px; height: 9px; margin-right: 6px; vertical-align: middle; background: linear-gradient(var(--line), var(--line)) center / 1px 100% no-repeat; }
+.mk-bar i { position: absolute; top: 0; bottom: 0; }
+.mk-bar i.u { left: 50%; background: var(--up); opacity: 0.7; }
+.mk-bar i.d { right: 50%; background: var(--down); opacity: 0.7; }
+.mk-br { display: inline-block; width: 40px; height: 7px; margin-right: 5px; vertical-align: middle; background: var(--down); opacity: 0.7; }
+.mk-br i { display: block; height: 100%; background: var(--up); border-right: 1px solid #fff; }
+.mk-52 { display: inline-block; position: relative; width: 44px; height: 3px; background: var(--line); vertical-align: middle; }
+.mk-52 i { position: absolute; top: -3px; width: 3px; height: 9px; margin-left: -1px; background: var(--navy); }
+.mk-find { width: 150px; height: 18px; border: 1px solid var(--line); padding: 0 4px; font: inherit; font-size: 11px; }
+table.t .mk-pv { border-left: 1px solid var(--line); }
+table.t tr.mk-over th { color: var(--text); font-weight: 700; position: static; border-bottom: 0; }
+table.t tr.mk-total td { border-top: 1px solid var(--line); }
+.mk-w { font-size: 11px; }
+.mk-grid [data-m] { cursor: pointer; }
+.mk-grid th.on { color: var(--navy); font-weight: 700; }
+.mk-grid td[data-m]:hover { outline: 1px solid var(--navy); outline-offset: -1px; }
+@media (max-width: 1200px) { .mk-two, .mk-half { grid-template-columns: minmax(0, 1fr); overflow: auto; } .mk-two > *, .mk-half > * { min-height: 480px; } }

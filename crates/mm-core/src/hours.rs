@@ -101,6 +101,10 @@ pub fn exchange_of(symbol: &str) -> Exchange {
 /// The market a symbol belongs to, for grouping a watchlist: a country for shares, or
 /// Currencies, Futures, Crypto.
 pub fn market_name(symbol: &str) -> &'static str {
+    // Private companies' estimated prices.
+    if symbol.to_uppercase().ends_with(".PVT") {
+        return "Private";
+    }
     match exchange_of(symbol).code {
         "NZX" => "New Zealand",
         "ASX" => "Australia",

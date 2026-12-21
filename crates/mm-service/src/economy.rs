@@ -28,7 +28,16 @@ const fn i(key: &'static str, country: &'static str, group: &'static str, label:
     Indicator { key, country, group, label, series, make, unit, why }
 }
 
-pub const COUNTRIES: &[(&str, &str)] = &[("NZ", "New Zealand"), ("US", "United States"), ("AU", "Australia")];
+pub const COUNTRIES: &[(&str, &str)] = &[
+    ("NZ", "New Zealand"),
+    ("US", "United States"),
+    ("AU", "Australia"),
+    ("EU", "Euro area"),
+    ("GB", "United Kingdom"),
+    ("JP", "Japan"),
+    ("CN", "China"),
+    ("CA", "Canada"),
+];
 
 pub const INDICATORS: &[Indicator] = &[
     i("nz_3m", "NZ", "Rates", "3-month rate", "IR3TIB01NZM156N", Make::Level, "%", "What banks lend to each other at for 3 months. Follows the RBNZ's cash rate and where markets think it is going; floating and short fixed mortgages follow it."),
@@ -53,6 +62,30 @@ pub const INDICATORS: &[Indicator] = &[
     i("au_house", "AU", "Prices", "House prices (year)", "QAUN628BIS", Make::Yoy, "%", "Change in house prices over a year (BIS index)."),
     i("au_unemp", "AU", "Jobs and growth", "Unemployment", "LRUNTTTTAUM156S", Make::Level, "%", "Australia's jobless rate, out monthly."),
     i("au_gdp", "AU", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01AUQ657S", Make::Level, "%", "Growth in the economy over the quarter."),
+    i("eu_ecb", "EU", "Rates", "ECB deposit rate", "ECBDFR", Make::Level, "%", "The European Central Bank's main policy rate. Moves the euro."),
+    i("eu_3m", "EU", "Rates", "3-month rate", "IR3TIB01EZM156N", Make::Level, "%", "Euro area interbank rate: where markets think the ECB is heading."),
+    i("eu_10y", "EU", "Rates", "German 10-year bond", "IRLTLT01DEM156N", Make::Level, "%", "Europe's benchmark long-term rate."),
+    i("eu_cpi", "EU", "Prices", "Inflation (year)", "CP0000EZ19M086NEST", Make::Yoy, "%", "Euro area consumer prices (HICP) against a year earlier. The ECB aims for 2%."),
+    i("eu_unemp", "EU", "Jobs and growth", "Unemployment", "LRHUTTTTEZM156S", Make::Level, "%", "Euro area jobless rate."),
+    i("eu_gdp", "EU", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01EZQ657S", Make::Level, "%", "Growth in the euro area economy over the quarter."),
+    i("gb_3m", "GB", "Rates", "3-month rate", "IR3TIB01GBM156N", Make::Level, "%", "Follows the Bank of England's Bank Rate and where markets think it is going."),
+    i("gb_10y", "GB", "Rates", "10-year gilt", "IRLTLT01GBM156N", Make::Level, "%", "The UK's long-term borrowing cost."),
+    i("gb_cpi", "GB", "Prices", "Inflation (year)", "GBRCPIALLMINMEI", Make::Yoy, "%", "UK consumer prices against a year earlier. The Bank of England aims for 2%."),
+    i("gb_unemp", "GB", "Jobs and growth", "Unemployment", "LRHUTTTTGBM156S", Make::Level, "%", "The UK jobless rate."),
+    i("gb_gdp", "GB", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01GBQ657S", Make::Level, "%", "Growth in the UK economy over the quarter."),
+    i("jp_3m", "JP", "Rates", "3-month rate", "IR3TIB01JPM156N", Make::Level, "%", "Follows the Bank of Japan's policy rate."),
+    i("jp_10y", "JP", "Rates", "10-year JGB", "IRLTLT01JPM156N", Make::Level, "%", "Japan's long-term rate; when it rises the yen often firms."),
+    i("jp_cpi", "JP", "Prices", "Inflation (year)", "JPNCPIALLMINMEI", Make::Yoy, "%", "Japanese consumer prices against a year earlier. The BOJ aims for 2%."),
+    i("jp_unemp", "JP", "Jobs and growth", "Unemployment", "LRUNTTTTJPM156S", Make::Level, "%", "Japan's jobless rate."),
+    i("jp_gdp", "JP", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01JPQ657S", Make::Level, "%", "Growth in Japan's economy over the quarter."),
+    i("cn_3m", "CN", "Rates", "3-month rate", "IR3TIB01CNM156N", Make::Level, "%", "China's interbank rate; falls when the central bank eases."),
+    i("cn_cpi", "CN", "Prices", "Inflation (year)", "CHNCPIALLMINMEI", Make::Yoy, "%", "Chinese consumer prices against a year earlier; near zero means weak demand."),
+    i("cn_exports", "CN", "Jobs and growth", "Exports (year)", "XTEXVA01CNM667S", Make::Yoy, "%", "Change in China's exports over a year: a read on world demand."),
+    i("ca_3m", "CA", "Rates", "3-month rate", "IR3TIB01CAM156N", Make::Level, "%", "Follows the Bank of Canada's policy rate."),
+    i("ca_10y", "CA", "Rates", "10-year bond", "IRLTLT01CAM156N", Make::Level, "%", "Canada's long-term borrowing cost."),
+    i("ca_cpi", "CA", "Prices", "Inflation (year)", "CPALCY01CAM661N", Make::Yoy, "%", "Canadian consumer prices against a year earlier. The Bank of Canada aims for 2%."),
+    i("ca_unemp", "CA", "Jobs and growth", "Unemployment", "LRUNTTTTCAM156S", Make::Level, "%", "Canada's jobless rate."),
+    i("ca_gdp", "CA", "Jobs and growth", "GDP growth (quarter)", "NAEXKP01CAQ657S", Make::Level, "%", "Growth in Canada's economy over the quarter."),
 ];
 
 /// The currency and share index that show how markets took a country's news.
@@ -60,6 +93,11 @@ fn market_pair(country: &str) -> (&'static str, &'static str, &'static str, &'st
     match country {
         "NZ" => ("NZDUSD=X", "NZD", "^NZ50", "NZX 50"),
         "AU" => ("AUDUSD=X", "AUD", "^AXJO", "ASX 200"),
+        "EU" => ("EURUSD=X", "EUR", "^STOXX50E", "Euro Stoxx 50"),
+        "GB" => ("GBPUSD=X", "GBP", "^FTSE", "FTSE 100"),
+        "JP" => ("JPY=X", "USD/JPY", "^N225", "Nikkei"),
+        "CN" => ("CNY=X", "USD/CNY", "000001.SS", "Shanghai"),
+        "CA" => ("CAD=X", "USD/CAD", "^GSPTSE", "TSX"),
         _ => ("DX-Y.NYB", "USD", "^GSPC", "S&P 500"),
     }
 }

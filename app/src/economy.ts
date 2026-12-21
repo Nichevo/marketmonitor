@@ -12,7 +12,7 @@ import { esc, miniChart, pct } from "./fmt";
 import { dayLabel, nzTime } from "./calendar";
 import type { EconHistory, EconRelease, EconSummary, EconTile, EconomyPage } from "./types";
 
-const COUNTRIES: [string, string][] = [["NZ", "NEW ZEALAND"], ["US", "UNITED STATES"], ["AU", "AUSTRALIA"]];
+const COUNTRIES: [string, string][] = [["NZ", "New Zealand"], ["US", "United States"], ["AU", "Australia"], ["EU", "Euro area"], ["GB", "United Kingdom"], ["JP", "Japan"], ["CN", "China"], ["CA", "Canada"]];
 const RANGES: [string, number][] = [["2Y", 2], ["5Y", 5], ["10Y", 10], ["20Y", 20], ["MAX", 0]];
 const GROUPS = ["Rates", "Prices", "Jobs and growth"];
 const C = { navy: "#1e3a8a", amber: "#b45309", muted: "#5b6470", grid: "#eceee9", line: "#d0d4cc", up: "#0a7a3d", down: "#c2410c" };
@@ -147,7 +147,7 @@ export async function renderEconomy(el: HTMLElement, country?: string) {
   if (country && COUNTRIES.some((c) => c[0] === country)) st.country = country;
   el.innerHTML = `<div class="full"><section class="pane grow eco" id="p-eco">
     <header><span class="code">F12</span><span class="title">ECONOMY</span>
-      ${COUNTRIES.map(([k, n]) => `<button class="ec" data-c="${k}" title="${n}">${k}</button>`).join("")}
+      ${COUNTRIES.map(([k, n]) => `<button class="ec" data-c="${k}" title="${n}">${k === "GB" ? "UK" : k}</button>`).join("")}
       <span class="sep"></span>
       ${RANGES.map(([r]) => `<button class="er" data-r="${r}">${r}</button>`).join("")}
       <span class="sep"></span>

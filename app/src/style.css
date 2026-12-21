@@ -272,7 +272,7 @@ td.spark { width: 70px; padding: 0 4px !important; }
 
 /* ── Economy (F12) ───────────────────────────────────── */
 .eco > header button.on { background: var(--navy); color: #fff; border-color: var(--navy); }
-.eco > header select { margin-left: 4px; max-width: 260px; }
+.eco > header select { margin-left: 4px; max-width: 220px; }
 .eco-body { display: grid; grid-template-columns: minmax(420px, 46%) 1fr; min-height: 0; flex: 1; }
 .eco-tiles { overflow: auto; min-height: 0; border-right: 1px solid var(--line); padding: 4px 6px 8px; }
 .eco-group h4, .eco-bottom h4 { margin: 6px 0 4px; font-size: 11px; color: var(--muted); font-weight: 700; }
@@ -367,3 +367,18 @@ table.t td.num { text-align: right; }
 .rp-ask input { flex: 1; border: 1px solid var(--line); padding: 3px 6px; }
 .rp-answer { margin-top: 6px; line-height: 1.45; }
 .rp-page pre { white-space: pre-wrap; max-height: 360px; overflow: auto; background: #fafbf9; border: 1px solid var(--line2); padding: 6px; font: inherit; font-size: 11px; }
+
+/* ── Calendar table ──────────────────────────────────── */
+.cal > header button.cv.on, .cal > header button.cg.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+.cal-table { overflow: auto; min-height: 0; flex: 1; }
+.cal-tbl td.imp { color: var(--navy); letter-spacing: -1px; font-size: 10px; }
+.cal-tbl tr.imp3 td:nth-child(3), .cal-tbl tr.imp3 td:nth-child(2) { font-weight: 600; }
+.cal-tbl tr.cb td { background: var(--amber-bg); }
+.cal-tbl tr.fut td { color: var(--muted); }
+.cal-tbl tr.fut td b { color: var(--text); }
+.cal-tbl tr.grp td { background: var(--head); color: var(--navy); font-weight: 700; font-size: 11px; position: sticky; top: 19px; }
+.cal-tbl tr.grp.today td { background: var(--navy); color: #fff; }
+.cal-tbl td.num { text-align: right; }
+.cflag { font-family: "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.sur-up { color: var(--navy); font-weight: 600; }
+.sur-dn { color: #b45309; font-weight: 600; }

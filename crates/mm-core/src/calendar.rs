@@ -314,9 +314,51 @@ pub fn month_grid(year: i32, month: u32, events: &[Event]) -> Vec<Vec<Day>> {
     weeks
 }
 
+/// Fills in actual figures the feed left out: the next release of the same figure lists this
+/// one's result as its "previous". Returns the events that gained an actual.
+pub fn actuals_from_previous(events: &[Event]) -> Vec<Event> {
+    let mut by: std::collections::HashMap<(&str, &str), Vec<&Event>> = std::collections::HashMap::new();
+    for e in events.iter().filter(|e| e.symbol.is_none() && e.kind == Kind::Data) {
+        by.entry((e.country.as_str(), e.title.as_str())).or_default().push(e);
+    }
+    let mut out = vec![];
+    for list in by.values_mut() {
+        list.sort_by_key(|e| (e.date, e.at));
+        for w in list.windows(2) {
+            let (a, b) = (w[0], w[1]);
+            let gap = (b.date - a.date).num_days();
+            if a.actual.is_none() && b.date > a.date && gap <= 100 {
+                if let Some(prev) = b.previous.as_ref().filter(|p| !p.trim().is_empty()) {
+                    let mut x = a.clone();
+                    x.actual = Some(prev.clone());
+                    out.push(x);
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn actuals_carry_back() {
+        let d = |y, m, dd| NaiveDate::from_ymd_opt(y, m, dd).unwrap();
+        let mut a = Event::new(d(2031, 1, 10), "US", "CPI m/m", Kind::Data, 3, "forexfactory");
+        a.previous = Some("0.2%".into());
+        let mut b = Event::new(d(2031, 2, 12), "US", "CPI m/m", Kind::Data, 3, "forexfactory");
+        b.previous = Some("0.4%".into());
+        let mut c = Event::new(d(2031, 2, 12), "US", "Retail Sales m/m", Kind::Data, 2, "forexfactory");
+        c.previous = Some("1%".into());
+        let mut done = Event::new(d(2030, 12, 10), "US", "CPI m/m", Kind::Data, 3, "forexfactory");
+        done.actual = Some("0.1%".into());
+        let got = actuals_from_previous(&[b.clone(), a.clone(), c, done]);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].date, d(2031, 1, 10));
+        assert_eq!(got[0].actual.as_deref(), Some("0.4%"));
+    }
 
     #[test]
     fn built_in_covers_banks_and_dairy() {

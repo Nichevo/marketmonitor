@@ -288,6 +288,12 @@ impl Store {
         Ok(added)
     }
 
+    /// Points every watchlist entry for `old` at `new` (a market name typed without its Yahoo
+    /// form, like FTSE for ^FTSE). Returns how many entries changed.
+    pub fn replace_symbol(&mut self, old: &str, new: &str) -> Result<usize> {
+        Ok(self.con.execute("UPDATE items SET symbol = ?2, label = ?2 WHERE symbol = ?1", params![old, new])?)
+    }
+
     pub fn remove_item(&mut self, item: i64) -> Result<()> {
         self.con.execute("DELETE FROM items WHERE id = ?1", [item])?;
         Ok(())

@@ -182,6 +182,7 @@ function onQuotes() {
   const upd = $(".status .upd");
   upd.textContent = failing.length ? `⚠ ${failing.length}/${all.length} prices failing (${failing[0].error}) · checked ${ago(newest)}` : `prices ${ago(newest)}`;
   upd.className = failing.length ? "upd err" : "upd";
+  upd.title = failing.map((q) => `${q.symbol}: ${q.error}`).join("\n");
   clearTimeout(sparkTimer);
   sparkTimer = window.setTimeout(async () => {
     await loadSparks();

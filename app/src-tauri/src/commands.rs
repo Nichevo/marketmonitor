@@ -72,7 +72,12 @@ pub async fn delete_watchlist(st: St<'_>, id: i64) -> Res<()> {
 /// Adds tickers typed or pasted: separated by commas, semicolons, tabs or new lines.
 #[tauri::command]
 pub async fn add_items(st: St<'_>, id: i64, text: String) -> Res<usize> {
-    let tickers: Vec<String> = text.split([',', ';', '\n', '\r', '\t']).map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).collect();
+    let tickers: Vec<String> = text
+        .split([',', ';', '\n', '\r', '\t'])
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|s| mm_service::defaults::market_symbol(s).unwrap_or_else(|| s.to_string()))
+        .collect();
     let n = st.svc.store().add_items(id, &tickers).map_err(e)?;
     st.poke.notify_one();
     Ok(n)

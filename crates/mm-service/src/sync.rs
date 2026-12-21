@@ -105,6 +105,19 @@ fn quote_from(meta: &yahoo::Meta, now: i64) -> Quote {
 }
 
 impl Service {
+    /// Fixes watchlist entries saved as a market's bare name (FTSE, NZ50), which Yahoo doesn't
+    /// know, to the Yahoo form. Returns how many changed.
+    pub fn fix_market_names(&self) -> usize {
+        let syms = self.store().watched_symbols().unwrap_or_default();
+        let mut n = 0;
+        for s in syms {
+            if let Some(m) = crate::defaults::market_symbol(&s) {
+                n += self.store().replace_symbol(&s, &m).unwrap_or(0);
+            }
+        }
+        n
+    }
+
     pub fn open(home: &Path) -> Result<Self> {
         let store = Store::open(&crate::paths::database(home))?;
         Ok(Self::with_store(store, home.to_path_buf()))
@@ -384,6 +397,11 @@ mod tests {
         svc.first_run_setup().unwrap();
         let id = svc.store().watchlists().unwrap()[0].id;
         svc.store().add_items(id, &["NVDA".into(), "^NZ50".into()]).unwrap();
+        svc.store().add_items(id, &["FTSE".into()]).unwrap();
+        assert_eq!(svc.fix_market_names(), 1);
+        assert!(svc.store().watched_symbols().unwrap().contains(&"^FTSE".to_string()));
+        let ftse = svc.store().watchlists().unwrap()[0].items.iter().find(|i| i.symbol == "^FTSE").unwrap().id;
+        svc.store().remove_item(ftse).unwrap();
         let all = svc.all_symbols().unwrap();
         assert_eq!(all.iter().filter(|s| *s == "^NZ50").count(), 1);
         assert!(all.contains(&"NVDA".to_string()));

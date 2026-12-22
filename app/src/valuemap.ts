@@ -13,18 +13,25 @@ interface Dot { m: MemberRow; pe: number; growth: number; x: number; y: number; 
 const L = 46, R = 14, T = 12, B = 34;
 const at = (sorted: number[], q: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))];
 const middle = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s.length ? (s[Math.floor((s.length - 1) / 2)] + s[Math.ceil((s.length - 1) / 2)]) / 2 : 0; };
-const has = (m: MemberRow) => m.pe != null && m.pe > 0 && m.growth != null;
+const has = (m: MemberRow) => m.pe != null && m.pe > 0 && rise(m) != null;
 
 /** Profit a share behind a P/E, in the share's own currency. */
 const profit = (m: MemberRow, pe: number | null) => { const x = m.price != null && pe ? m.price / pe : null; return x != null && x >= 0.1 && x < 1 ? x.toFixed(2) : price(x); };
+/** What GROWTH starts from: the last 12 months, or this financial year's forecast. */
+let from: "past" | "year" = localStorage.getItem("mm.value.from") === "year" ? "year" : "past";
+const rise = (m: MemberRow) => (from === "year" ? m.growth_year : m.growth);
+/** The profit a share that GROWTH starts from. */
+const start = (m: MemberRow) => (from === "past" ? profit(m, m.pe) : profit(m, m.forward_pe && rise(m) != null ? m.forward_pe * (1 + rise(m)!) : null));
 /** What the two figures compare, said on the page itself. */
-const HOW = `<div class="vm-how"><span><b>P/E</b> = today's price ÷ profit per share over the <b>last 12 months</b>.</span> <span><b>GROWTH</b> = profit per share analysts expect in the <b>next financial year</b> (the one after the year under way) against the <b>last 12 months</b>. That is one to two years ahead, not a yearly rate.</span></div>`;
+const how = () => `<div class="vm-how"><span><b>P/E</b> = today's price ÷ profit per share over the <b>last 12 months</b>.</span>
+  <span class="vm-from"><b>GROWTH</b> to <b>next financial year</b> from ${[["past", "LAST 12 MONTHS"], ["year", "THIS FINANCIAL YEAR"]].map(([k, n]) => `<button class="tool ${k === from ? "on" : ""}" data-from="${k}">${n}</button>`).join("")}</span>
+  <span>${from === "past" ? "Profit per share analysts expect in the next financial year (the one after the year under way) against the last 12 months as reported. That is one to two years ahead, not a yearly rate." : "Profit per share analysts expect in the next financial year against what they expect for the year under way. That is a one-year rate, with one-off costs usually left out of both."}</span></div>`;
 
 /** The middle company's P/E and growth, and the companies on the cheap, growing side of both. */
 function read(v: MarketView) {
-  const all = v.members.filter(has), pe = middle(all.map((m) => m.pe!)), growth = middle(all.map((m) => m.growth!));
+  const all = v.members.filter(has), pe = middle(all.map((m) => m.pe!)), growth = middle(all.map((m) => rise(m)!));
   // Growing means growing at all, also where the middle company is shrinking.
-  const corner = all.filter((m) => m.pe! < pe && m.growth! > Math.max(0, growth));
+  const corner = all.filter((m) => m.pe! < pe && rise(m)! > Math.max(0, growth));
   return { all, pe, growth, corner };
 }
 
@@ -32,7 +39,7 @@ function drawValue(box: HTMLElement, v: MarketView, watched: Set<string>, hooks:
   const { all, pe, growth, corner } = read(v);
   if (all.length < 3) { box.innerHTML = `<div class="empty">Too few companies here have a P/E and an earnings forecast.</div>`; return; }
   const w = Math.max(360, box.clientWidth), h = Math.max(260, box.clientHeight), good = new Set(corner);
-  const pes = all.map((m) => m.pe!).sort((a, b) => a - b), gs = all.map((m) => m.growth!).sort((a, b) => a - b);
+  const pes = all.map((m) => m.pe!).sort((a, b) => a - b), gs = all.map((m) => rise(m)!).sort((a, b) => a - b);
   // The wildest few in a hundred sit on the edge, so they don't squash the rest.
   const lo = Math.max(1, at(pes, 0.01) * 0.9), hi = at(pes, 0.97) * 1.1, pad = (at(gs, 0.95) - at(gs, 0.03)) * 0.05 + 0.005;
   const g0 = Math.min(0, at(gs, 0.03)) - pad, g1 = Math.max(0.05, at(gs, 0.95)) + pad;
@@ -40,7 +47,7 @@ function drawValue(box: HTMLElement, v: MarketView, watched: Set<string>, hooks:
   // A P/E of 10 against 20 matters as much as 20 against 40, so equal steps are equal ratios.
   const y = (p: number) => T + (1 - Math.log(Math.min(hi, Math.max(lo, p)) / lo) / Math.log(hi / lo)) * (h - T - B);
   const top = Math.max(...all.map((m) => m.weight), 1e-9);
-  const dots: Dot[] = all.map((m) => ({ m, pe: m.pe!, growth: m.growth!, x: x(m.growth!), y: y(m.pe!), r: 3 + Math.sqrt(m.weight / top) * 13, off: m.pe! < lo || m.pe! > hi || m.growth! < g0 || m.growth! > g1 })).sort((a, b) => b.r - a.r);
+  const dots: Dot[] = all.map((m) => ({ m, pe: m.pe!, growth: rise(m)!, x: x(rise(m)!), y: y(m.pe!), r: 3 + Math.sqrt(m.weight / top) * 13, off: m.pe! < lo || m.pe! > hi || rise(m)! < g0 || rise(m)! > g1 })).sort((a, b) => b.r - a.r);
   const on = (d: Dot) => !M.only || d.m.sector === M.only;
   const raw = (g1 - g0) / 7, ten = 10 ** Math.floor(Math.log10(raw)), by = [1, 2, 5, 10].map((k) => k * ten).find((k) => k >= raw)!;
   const gt: number[] = [];
@@ -65,7 +72,7 @@ function drawValue(box: HTMLElement, v: MarketView, watched: Set<string>, hooks:
     <text x="${L + 6}" y="${T + 12}" class="vm-zone">DEAR, NOT GROWING MUCH</text><text x="${w - R - 6}" y="${T + 12}" text-anchor="end" class="vm-zone">DEAR, GROWING</text>
     <text x="${L + 6}" y="${h - B - 8}" class="vm-zone">CHEAP, NOT GROWING MUCH</text><text x="${w - R - 6}" y="${h - B - 8}" text-anchor="end" class="vm-zone good">CHEAP AND GROWING</text>
     <text x="${w - R - 4}" y="${my - 4}" text-anchor="end" class="sw-ilab">middle P/E ${pe.toFixed(1)}</text>
-    <text x="${(L + w - R) / 2}" y="${h - 5}" text-anchor="middle" class="ax">growth: profit expected next financial year against the last 12 months →</text><text x="11" y="${(T + h - B) / 2}" transform="rotate(-90 11 ${(T + h - B) / 2})" text-anchor="middle" class="ax">P/E: price against profit over the last 12 months →</text>
+    <text x="${(L + w - R) / 2}" y="${h - 5}" text-anchor="middle" class="ax">growth: profit expected next financial year against ${from === "past" ? "the last 12 months" : "this financial year"} →</text><text x="11" y="${(T + h - B) / 2}" transform="rotate(-90 11 ${(T + h - B) / 2})" text-anchor="middle" class="ax">P/E: price against profit over the last 12 months →</text>
     <circle class="sw-at" r="0"/></svg><div class="hl-tip"></div>`;
   const svg = box.querySelector<SVGSVGElement>("svg")!, tip = box.querySelector<HTMLElement>(".hl-tip")!, ring = box.querySelector<SVGCircleElement>(".sw-at")!;
   const find = (e: MouseEvent) => {
@@ -82,7 +89,7 @@ function drawValue(box: HTMLElement, v: MarketView, watched: Set<string>, hooks:
     ring.setAttribute("r", d ? String(d.r + 2.5) : "0");
     if (!d) return;
     ring.setAttribute("cx", String(d.x)); ring.setAttribute("cy", String(d.y));
-    tip.innerHTML = `<b>${esc(d.m.symbol)}</b> ${esc(d.m.name)}<div>P/E ${d.pe.toFixed(1)} · growth ${p1(d.growth, 0)} · ${share(d.m.weight)} of the index</div><div>Profit per share: ${profit(d.m, d.pe)} in the last 12 months, ${profit(d.m, d.m.forward_pe)} expected next financial year</div><div class="muted">${esc(d.m.sector)}${d.off ? " · off the scale, drawn at the edge" : ""}</div>`;
+    tip.innerHTML = `<b>${esc(d.m.symbol)}</b> ${esc(d.m.name)}<div>P/E ${d.pe.toFixed(1)} · growth ${p1(d.growth, 0)} · ${share(d.m.weight)} of the index</div><div>Profit per share: ${start(d.m)} ${from === "past" ? "in the last 12 months" : "expected this financial year"}, ${profit(d.m, d.m.forward_pe)} ${from === "past" ? "expected " : ""}next financial year</div><div class="muted">${esc(d.m.sector)}${d.off ? " · off the scale, drawn at the edge" : ""}</div>`;
     tip.style.left = `${Math.max(4, Math.min(d.x + d.r + 8, w - tip.offsetWidth - 6))}px`;
     tip.style.top = `${d.y + d.r + 8 + tip.offsetHeight > h ? d.y - d.r - 8 - tip.offsetHeight : d.y + d.r + 8}px`;
   };
@@ -91,17 +98,19 @@ function drawValue(box: HTMLElement, v: MarketView, watched: Set<string>, hooks:
 }
 
 function cornerTable(v: MarketView): string {
-  const rows = read(v).corner.filter((m) => !M.only || m.sector === M.only).map((m) => ({ m, each: m.pe! / (m.growth! * 100) })).sort((a, b) => a.each - b.each);
+  const rows = read(v).corner.filter((m) => !M.only || m.sector === M.only).map((m) => ({ m, each: m.pe! / (rise(m)! * 100) })).sort((a, b) => a.each - b.each);
   if (!rows.length) return `<div class="empty">None${M.only ? ` in ${esc(M.only)}` : ""}.</div>`;
-  return `<table class="t"><thead><tr><th>SYM</th><th>COMPANY</th><th class="num" title="Profit per share over the last 12 months, as the company reported it, in the share's own currency">PROFIT 12M</th><th class="num" title="Profit per share analysts expect in the next financial year, the one after the year under way">NEXT FIN. YEAR</th><th class="num" title="The rise from PROFIT 12M to NEXT FIN. YEAR. It covers one to two years, so it is not a yearly rate">GROWTH</th><th class="num" title="Today's price against profit per share over the last 12 months">P/E</th><th class="num" title="P/E for each point of growth: lower is cheaper for the growth. Like a PEG, but lower, since this growth covers more than a year">P/E ÷ GROWTH</th></tr></thead><tbody>
-    ${rows.map(({ m, each }) => `<tr class="click" data-s="${esc(m.symbol)}" title="${esc(m.name)}, ${esc(m.sector)}. Click for its chart; right-click for more"><td><b>${esc(bare(m.symbol))}</b></td><td class="name">${esc(m.name)}</td><td class="num">${profit(m, m.pe)}</td><td class="num">${profit(m, m.forward_pe)}</td><td class="num">${p1(m.growth, 0)}</td><td class="num">${m.pe!.toFixed(1)}</td><td class="num">${each.toFixed(2)}</td></tr>`).join("")}</tbody></table>`;
+  return `<table class="t"><thead><tr><th>SYM</th><th>COMPANY</th>${from === "past" ? `<th class="num" title="Profit per share over the last 12 months, as the company reported it, in the share's own currency">PROFIT 12M</th>` : `<th class="num" title="Profit per share analysts expect in the financial year under way, in the share's own currency">THIS FIN. YEAR</th>`}<th class="num" title="Profit per share analysts expect in the next financial year, the one after the year under way">NEXT FIN. YEAR</th><th class="num" title="The rise from the first figure to the second">GROWTH</th><th class="num" title="Today's price against profit per share over the last 12 months">P/E</th><th class="num" title="P/E for each point of growth: lower is cheaper for the growth. ${from === "past" ? "Like a PEG, but lower, since this growth covers more than a year" : "Often called PEG"}">P/E ÷ GROWTH</th></tr></thead><tbody>
+    ${rows.map(({ m, each }) => `<tr class="click" data-s="${esc(m.symbol)}" title="${esc(m.name)}, ${esc(m.sector)}. Click for its chart; right-click for more"><td><b>${esc(bare(m.symbol))}</b></td><td class="name">${esc(m.name)}</td><td class="num">${start(m)}</td><td class="num">${profit(m, m.forward_pe)}</td><td class="num">${p1(rise(m), 0)}</td><td class="num">${m.pe!.toFixed(1)}</td><td class="num">${each.toFixed(2)}</td></tr>`).join("")}</tbody></table>`;
 }
 
 export async function renderValuePage(el: HTMLElement, hooks: Hooks) {
   const list = await names();
-  el.innerHTML = `<div class="cg-page mk-page vm-page">${toolbar("value", list, false)}${HOW}
+  el.innerHTML = `<div class="cg-page mk-page vm-page">${toolbar("value", list, false)}${how()}
     <div class="mk-body mk-swarm"><div class="empty">Loading the companies… The first time takes up to half a minute.</div></div><div class="cg-foot muted"></div></div>`;
-  bindToolbar(el, hooks, () => renderValuePage(el, hooks));
+  const again = () => renderValuePage(el, hooks);
+  bindToolbar(el, hooks, again);
+  el.querySelectorAll<HTMLButtonElement>("[data-from]").forEach((b) => (b.onclick = () => { from = b.dataset.from as typeof from; localStorage.setItem("mm.value.from", from); again(); }));
   keep(el, ".vm-page", async () => {
     const [v, lists] = await Promise.all([api.marketView(M.market, "1D"), api.watchlists().catch(() => [])]);
     const watched = new Set(lists.flatMap((l) => l.items.map((i) => i.symbol)));
@@ -109,7 +118,7 @@ export async function renderValuePage(el: HTMLElement, hooks: Hooks) {
       if (M.only && !v.sectors.some((s) => s.sector === M.only)) M.only = "";
       const { all, pe, growth, corner } = read(v), out = v.members.length - all.length;
       el.querySelector(".mk-sum")!.innerHTML = `<b>${esc(v.label)}</b> <span class="muted">middle company:</span> P/E ${pe ? pe.toFixed(1) : "—"}, <span class="muted">growth</span> ${p1(growth, 0)}`;
-      el.querySelector(".cg-foot")!.innerHTML = `Very large growth often means the last 12 months were poor, or held one-off costs: they count profit as reported, while analysts usually leave one-offs out. ${out ? `${out} companies have no P/E (they lost money over the last 12 months) or no forecast and are left out. ` : ""}Cheap can be cheap for a reason. ${foot(v)}`;
+      el.querySelector(".cg-foot")!.innerHTML = `${from === "past" ? "Very large growth often means the last 12 months were poor, or held one-off costs: they count profit as reported, while analysts usually leave one-offs out. " : "Very large growth often means this year is a poor one. P/E still uses the last 12 months as reported, one-off costs included. "}${out ? `${out} companies have no P/E (they lost money over the last 12 months) or no ${from === "past" ? "forecast" : "profit forecast for both years"} and are left out. ` : ""}Cheap can be cheap for a reason. ${foot(v)}`;
       const body = el.querySelector<HTMLElement>(".mk-body")!;
       body.innerHTML = `<section class="pane"><header><span class="code">VM</span><span class="title">${esc(v.label.toUpperCase())} VALUE MAP</span><select class="vm-sec"><option value="">Every sector</option>${v.sectors.map((s) => `<option ${s.sector === M.only ? "selected" : ""}>${esc(s.sector)}</option>`).join("")}</select><span class="sp"></span><span class="muted">bigger dot = more weight${watched.size ? " · black ring = on a watchlist" : ""} · dashed = the middle company</span></header><div class="hl-chart"></div></section>
         <section class="pane"><header><span class="code">CG</span><span class="title">CHEAP AND GROWING</span><span class="muted vm-n"></span><span class="sp"></span><span class="muted">cheapest for their growth first</span></header><div class="body vm-list" data-keep="corner"></div></section>`;

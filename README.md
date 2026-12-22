@@ -34,7 +34,7 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   sized by its weight and coloured by its move.
 - **Value map** (`VALUE`, or `VALUE NZX 50`): a dot for every company, by its P/E on the last 12 months
   and how much higher analysts expect profit to be in the next financial year, with the cheap and
-  growing ones listed.
+  growing ones listed. Growth can start from the last 12 months or from this year's forecast.
 - **Ranking race** (`RACE`, or `RACE S&P 500`): how a market's sectors changed places over 3 months to
   2 years.
 - **Year by day** (`DAYS NVDA`, `DAYS NZX 50`): every trading day of the last six years as a coloured

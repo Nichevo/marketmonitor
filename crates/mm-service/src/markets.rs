@@ -174,8 +174,10 @@ pub struct MemberRow {
     pub elsewhere: bool,
     pub pe: Option<f64>,
     pub forward_pe: Option<f64>,
-    /// Earnings growth analysts expect.
+    /// Profit a share expected next financial year against the last 12 months.
     pub growth: Option<f64>,
+    /// The same against the profit expected this financial year.
+    pub growth_year: Option<f64>,
     pub dividend_yield: Option<f64>,
     pub place52: Option<f64>,
     pub vs200: Option<f64>,
@@ -369,6 +371,7 @@ fn view(def: &Def, s: &Saved, period: &str, error: Option<String>) -> MarketView
                 pe: q.pe,
                 forward_pe: q.forward_pe,
                 growth: crate::finder::expected_growth(q.pe, q.forward_pe),
+                growth_year: None,
                 dividend_yield: q.dividend_yield,
                 place52: match (q.price, q.low52, q.high52) {
                     (Some(p), Some(l), Some(h)) if h > l => Some(((p - l) / (h - l)).clamp(0.0, 1.0)),
@@ -595,7 +598,13 @@ impl Service {
     pub async fn market_view(&self, symbol: &str, period: &str) -> Result<MarketView> {
         let def = def_for(symbol).ok_or_else(|| anyhow!("There is no member list for {symbol}. Try {}.", DEFS.iter().map(|x| x.label).collect::<Vec<_>>().join(", ")))?;
         match self.update_market(def).await {
-            (Some(s), error) => Ok(view(def, &s, period, error)),
+            (Some(s), error) => {
+                // Fetched at most twice a day.
+                self.sync_usd().await;
+                let (mut v, rates) = (view(def, &s, period, error), self.usd_rates());
+                v.members.iter_mut().zip(&s.members).for_each(|(r, m)| r.growth_year = crate::finder::year_growth(&m.q, &rates));
+                Ok(v)
+            }
             (None, e) => Err(anyhow!("{}: {}", def.label, e.unwrap_or_else(|| "nothing downloaded".into()))),
         }
     }

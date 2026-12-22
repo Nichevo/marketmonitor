@@ -5,6 +5,7 @@ use crate::markets::{change_of, Share, DEFS, OTHER};
 use crate::Service;
 use chrono::Utc;
 use mm_core::screen::{parse, Facts};
+use mm_sources::markets::ShareQuote;
 use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
@@ -81,6 +82,23 @@ pub(crate) fn expected_growth(pe: Option<f64>, forward_pe: Option<f64>) -> Optio
     Some(a / b - 1.0)
 }
 
+/// Profit a share expected next financial year against this one: a yearly rate, on analysts'
+/// figures both times. None when either is a loss or missing, or a currency rate is.
+pub(crate) fn year_growth(q: &ShareQuote, rates: &HashMap<String, f64>) -> Option<f64> {
+    // Yahoo gives next year's in the share's own currency, but this year's in that of the accounts.
+    let next = q.price? / q.forward_pe.filter(|x| *x > 0.0)?;
+    let this = q.eps_this_year.filter(|x| *x > 0.0)?;
+    let (own, books) = (q.currency.as_deref()?, q.reports_in.as_deref().or(q.currency.as_deref())?);
+    let part = if own == "GBp" { 100.0 } else { 1.0 };
+    let same = books == own || (own == "GBp" && books == "GBP");
+    let turned = this * part * if same { 1.0 } else { usd(rates, Some(books))? / usd(rates, Some(own))? };
+    // A few (Indian companies with dollar accounts) come in the share's currency after all. It
+    // shows when turning it into that currency puts it far off next year's.
+    let far = |x: f64| !(0.1..10.0).contains(&(next / x));
+    let this = if far(turned) && !far(this * part) { this * part } else { turned };
+    Some(next / this - 1.0)
+}
+
 impl Service {
     /// US dollar rates saved for the finder and peers.
     pub(crate) fn usd_rates(&self) -> HashMap<String, f64> {
@@ -153,5 +171,24 @@ mod tests {
         // Results that are out are no longer "in so many days"; an unknown currency has no value.
         let f = facts(&m, &HashMap::new(), 2_000_000);
         assert_eq!((f.results_days, f.value_usd), (None, None));
+    }
+
+    #[test]
+    fn growth_between_the_two_forecasts() {
+        let rates: HashMap<String, f64> = [("GBP", 1.25), ("AUD", 0.7), ("INR", 0.0125)].map(|(c, r)| (c.to_string(), r)).into();
+        let g = |own: &str, books: &str, price: f64, forward_pe: f64, this: f64| {
+            let q = ShareQuote { currency: Some(own.into()), reports_in: Some(books.into()), price: Some(price), forward_pe: Some(forward_pe), eps_this_year: Some(this), ..Default::default() };
+            year_growth(&q, &rates)
+        };
+        let near = |x: Option<f64>, y: f64| assert!(x.is_some_and(|x| (x - y).abs() < 1e-9), "{x:?} is not {y}");
+        near(g("USD", "USD", 110.0, 10.0, 10.0), 0.1);
+        // Pence, with accounts in pounds and in dollars.
+        near(g("GBp", "GBP", 1100.0, 10.0, 1.0), 0.1);
+        near(g("GBp", "USD", 1100.0, 10.0, 1.25), 0.1);
+        near(g("AUD", "USD", 11.0, 10.0, 0.7), 0.1);
+        // Dollar accounts, but the forecast is already in rupees.
+        near(g("INR", "USD", 1100.0, 10.0, 100.0), 0.1);
+        assert_eq!(g("USD", "USD", 110.0, 10.0, -1.0), None);
+        assert_eq!(g("USD", "CHF", 110.0, 10.0, 10.0), None);
     }
 }

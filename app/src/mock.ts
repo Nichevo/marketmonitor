@@ -905,11 +905,11 @@ function demoMarket(symbol: string, period: string): import("./types").MarketVie
     return {
       symbol: `DEMO${k + 1}${String(i + 1).padStart(2, "0")}`, name: `Demo Company ${String.fromCharCode(65 + (i % 26))}${i + 1}`, sector: MK_SECTORS[Math.floor(r() * MK_SECTORS.length)], industry: "Demo industry", currency: "NZD",
       price: 2 + r() * 90, change: i === 40 ? null : Math.max(-0.9, (move() + move() + move() - 1.45) * swing), weight: value, weight_known: i < 10, contribution: null, value, elsewhere: i === 12,
-      pe: r() < 0.1 ? null : 8 + r() * 40, forward_pe: 8 + r() * 30, growth: r() < 0.1 ? null : (r() + r() + r() - 1.1) * 0.35, dividend_yield: r() < 0.2 ? null : r() * 0.06, place52: r(), vs200: (r() - 0.45) * 0.4, rating: ["Buy", "Hold", "Strong Buy", "Sell"][Math.floor(r() * 4)],
+      pe: r() < 0.1 ? null : 8 + r() * 40, forward_pe: 8 + r() * 30, growth: r() < 0.1 ? null : (r() + r() + r() - 1.1) * 0.35, growth_year: null, dividend_yield: r() < 0.2 ? null : r() * 0.06, place52: r(), vs200: (r() - 0.45) * 0.4, rating: ["Buy", "Hold", "Strong Buy", "Sell"][Math.floor(r() * 4)],
     };
   });
   // As in the app, growth is the gap between the two P/Es.
-  for (const m of members) { m.forward_pe = m.growth == null ? null : (m.pe ?? 20) / (1 + m.growth); if (m.pe == null) m.growth = null; }
+  for (const m of members) { m.forward_pe = m.growth == null ? null : (m.pe ?? 20) / (1 + m.growth); m.growth_year = m.growth == null ? null : m.growth * 0.4 + (m.weight % 7) * 0.015; if (m.pe == null) m.growth = null; }
   const all = members.reduce((a, m) => a + m.weight, 0);
   members.forEach((m) => (m.weight /= all));
   const { sectors, total } = demoSums(members);

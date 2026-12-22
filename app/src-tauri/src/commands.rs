@@ -6,6 +6,7 @@ use mm_service::alerts::{Alert, Delivery, Prefs};
 use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
 use mm_service::company::CompanyPage;
+use mm_service::deep::{DeepList, DeepView};
 use mm_service::reports::{Answer, Progress, ReportDetail};
 use mm_store::ReportRow;
 use mm_service::econ_banks::BanksPage;
@@ -434,6 +435,57 @@ pub async fn open_report_file(st: St<'_>, id: i64) -> Res<()> {
         return Err("the report file is missing".into());
     }
     open_in_browser(&r.row.file).map_err(e)
+}
+
+// ── Ten years of accounts (DEEP) ────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn deep(st: St<'_>, symbol: String, refresh: bool) -> Res<DeepView> {
+    Ok(st.svc.deep(&symbol, refresh).await)
+}
+
+/// Downloads sales by division, product and region; true when there is something new to show.
+#[tauri::command]
+pub async fn deep_parts(st: St<'_>, symbol: String) -> Res<bool> {
+    st.svc.deep_parts(&symbol).await.map_err(e)
+}
+
+/// Downloads the last ten annual reports; each step arrives as a "deep-status" event.
+#[tauri::command]
+pub async fn deep_reports(app: AppHandle, st: St<'_>, symbol: String) -> Res<usize> {
+    st.svc.deep_reports(&symbol, |m| { let _ = app.emit("deep-status", m); }).await.map_err(e)
+}
+
+/// Starts the local model on every unread annual report of these companies. Steps arrive as
+/// "report" and "deep-status" events, the end as "deep-read".
+#[tauri::command]
+pub async fn deep_read(app: AppHandle, st: St<'_>, symbols: Vec<String>) -> Res<()> {
+    let st = st.inner().clone();
+    tauri::async_runtime::spawn(async move {
+        let (a, b) = (app.clone(), app.clone());
+        let r = st.svc.deep_read(&symbols, move |p| { let _ = a.emit("report", p); }, move |m| { let _ = b.emit("deep-status", m); }).await;
+        let said = match r {
+            Ok(0) => "No report was read".to_string(),
+            Ok(1) => "1 report read".to_string(),
+            Ok(n) => format!("{n} reports read"),
+            Err(err) => format!("Reading stopped: {err}"),
+        };
+        let _ = app.emit("deep-read", said);
+    });
+    Ok(())
+}
+
+/// Stops reading after the part the model is on.
+#[tauri::command]
+pub async fn deep_stop() -> Res<()> {
+    mm_service::reports::stop_reading();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn deep_list(st: St<'_>) -> Res<DeepList> {
+    let st = st.inner().clone();
+    tauri::async_runtime::spawn_blocking(move || st.svc.deep_list()).await.map_err(e)
 }
 
 #[derive(Serialize)]

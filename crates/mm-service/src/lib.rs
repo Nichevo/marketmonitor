@@ -7,6 +7,7 @@
 //! - [`calendar`]: the economic and company calendar and chart event markers.
 //! - [`alerts`]: which moves are worth a notification (pure, tested).
 //! - [`markets`]: what makes up an index, by company and sector, and private companies.
+//! - [`deep`]: ten years of a company's accounts and its annual reports.
 //! - [`mentioned`]: price history for every share any screen names.
 //! - [`sync`]: fetches quotes and history and saves them (network).
 
@@ -16,6 +17,7 @@ pub mod calendar;
 pub mod charts;
 pub mod company;
 pub mod congress;
+pub mod deep;
 pub mod defaults;
 pub mod dig;
 pub mod econ_banks;

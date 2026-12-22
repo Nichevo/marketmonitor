@@ -59,6 +59,11 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **My shares** (`MINE`): paste a holdings table from a spreadsheet to see what your own shares are
   worth, what drove the gain (markets, sectors, the companies, the exchange rate), how they did
   against the S&P 500 and NZX 50, and what is over your limits. Holdings stay in the local database.
+- **Ten years in detail** (`DEEP NVDA`, `DEEP ALL`): up to 15 years of accounts, what changed each
+  year, sales by division, product and region, and the last ten annual reports, downloaded and read
+  one by one by the local model. `DEEP ALL` puts every company you follow side by side. Figures come
+  from the SEC, or from a file you put in `data/history/SYMBOL.json` for companies that don't file
+  there; Yahoo fills the newest years.
 - **Peers** (`PEERS NVDA`): a company beside the ones in its industry nearest in size, and private
   companies in the same line of business.
 - **Insiders and analysts** (`INS NVDA`): directors' and officers' trades, rating and target changes,

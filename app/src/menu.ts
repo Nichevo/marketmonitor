@@ -21,6 +21,7 @@ export const SCREENS: { title: string; items: Screen[] }[] = [
   { title: "One share", items: [
     { name: "Chart", what: "Price history with trend lines and signals", cmd: "", share: "any", words: "studio graph price" },
     { name: "Company details", what: "What it does, value, figures by year, reports", cmd: "DES", share: "company", words: "description profile pe revenue analysts forecast estimates" },
+    { name: "Ten years in detail", what: "Accounts, what changed each year, sales by part, reports", cmd: "DEEP", share: "company", words: "deep annual reports accounts history segments division region margins" },
     { name: "Why did it move?", what: "The market's part, its sector's and its own", cmd: "WHY", share: "company", words: "reason" },
     { name: "Peers", what: "Beside its closest rivals", cmd: "PEERS", share: "company", words: "compare competitors" },
     { name: "Insiders and analysts", what: "Directors' trades and rating changes", cmd: "INS", share: "company", words: "buying selling target" },
@@ -47,6 +48,7 @@ export const SCREENS: { title: string; items: Screen[] }[] = [
     { name: "Congress trades", what: "What US politicians bought and sold", cmd: "CONG", words: "politicians senate house" },
   ] },
   { title: "Your lists compared", items: [
+    { name: "Ten years, all companies", what: "Growth, margins, debt and share count side by side", cmd: "DEEP ALL", words: "deep accounts history annual reports" },
     { name: "Against the market", what: "Each share against the S&P 500 or home market", cmd: "VS", words: "versus benchmark" },
     { name: "Moving together", what: "Which shares rise and fall as one", cmd: "CORR", words: "correlation risk" },
     { name: "Suggested mixes", what: "How much of each, by different methods", cmd: "MIX", words: "portfolio weights risk black-litterman" },

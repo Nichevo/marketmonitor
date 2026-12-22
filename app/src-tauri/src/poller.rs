@@ -28,6 +28,8 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     tauri::async_runtime::spawn(async move { markets_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { after_loop(a, s).await });
+    let (a, s) = (app.clone(), st.clone());
+    tauri::async_runtime::spawn(async move { deep_loop(a, s).await });
     tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
 }
 
@@ -108,6 +110,20 @@ async fn after_loop(app: AppHandle, st: Arc<AppState>) {
             }
         }
         let wait = if st.svc.after_waiting_count() > 0 { 120 } else { 3600 };
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+    }
+}
+
+/// Ten years of accounts for watched companies: a few a minute until all are here, then
+/// checked hourly (each is fetched again weekly).
+async fn deep_loop(app: AppHandle, st: Arc<AppState>) {
+    tokio::time::sleep(Duration::from_secs(75)).await;
+    loop {
+        let got = st.svc.sync_deep().await;
+        if got > 0 {
+            let _ = app.emit("deep", ());
+        }
+        let wait = if got > 0 && st.svc.deep_waiting() > 0 { 30 } else { 3600 };
         tokio::time::sleep(Duration::from_secs(wait)).await;
     }
 }

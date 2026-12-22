@@ -9,7 +9,7 @@ import type { CalEvent, CompanyPage, CompanyProfile, FigRow, Story } from "./typ
 import { renderReport, reportsBox } from "./reports";
 import { estimatesTable, scenarioBox } from "./forecast";
 
-type Ctx = { openSymbol: (s: string) => void; setStatus: (m: string) => void };
+type Ctx = { openDeep: (s: string) => void; openSymbol: (s: string) => void; setStatus: (m: string) => void };
 
 const pc = (x: number | null | undefined, d = 1) => (x == null || !Number.isFinite(x) ? "—" : `${(x * 100).toFixed(d)}%`);
 const num = (x: number | null | undefined, d = 1) => (x == null || !Number.isFinite(x) ? "—" : x.toFixed(d));
@@ -143,8 +143,9 @@ export async function renderCompany(el: HTMLElement, symbol: string, ctx: Ctx, r
   el.innerHTML = `<div class="full"><section class="pane grow co" id="p-co">
     <header><span class="code">CO</span><span class="title">COMPANY</span><b class="co-sym">${esc(symbol)}</b>
       <span class="sp"></span><span class="muted co-when"></span>
-      <button id="co-chart" title="Open the chart in the workspace">CHART</button><button id="co-refresh" title="Download the details again">REFRESH</button></header>
+      <button id="co-deep" title="Ten years and more of its accounts, what changed each year, and its annual reports (DEEP)">TEN YEARS</button><button id="co-chart" title="Open the chart in the workspace">CHART</button><button id="co-refresh" title="Download the details again">REFRESH</button></header>
     <div class="co-body"><div class="empty">Loading ${esc(symbol)}…</div></div></section></div>`;
+  el.querySelector<HTMLButtonElement>("#co-deep")!.onclick = () => ctx.openDeep(symbol);
   el.querySelector<HTMLButtonElement>("#co-chart")!.onclick = () => ctx.openSymbol(symbol);
   el.querySelector<HTMLButtonElement>("#co-refresh")!.onclick = () => renderCompany(el, symbol, ctx, true);
   const [page, news] = await Promise.all([api.company(symbol, refresh), api.news(symbol, 30).catch(() => null)]);

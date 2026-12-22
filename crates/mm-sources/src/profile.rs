@@ -3,8 +3,11 @@
 //! the fundamentals time series (revenue, profit, cash flow, debt, cash, equity, shares).
 
 use crate::{Result, SourceError};
+use chrono::NaiveDate;
+use mm_core::accounts::{year_label, Accounts, Year};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 pub const PROFILE_MODULES: &str = "assetProfile,summaryDetail,defaultKeyStatistics,financialData,price,earningsTrend";
 
@@ -297,6 +300,107 @@ pub fn parse_timeseries(body: &str) -> Result<Vec<Period>> {
     Ok(by_end.into_values().collect())
 }
 
+/// Yahoo's names for the accounts' lines; the first one present for a line wins.
+const ACCOUNT_FIELDS: &[(&str, &str)] = &[
+    ("TotalRevenue", "revenue"),
+    ("OperatingRevenue", "revenue"),
+    ("CostOfRevenue", "cost_of_sales"),
+    ("GrossProfit", "gross_profit"),
+    ("ResearchAndDevelopment", "research"),
+    ("SellingGeneralAndAdministration", "overheads"),
+    ("OperatingIncome", "operating_profit"),
+    ("InterestExpense", "interest_cost"),
+    ("PretaxIncome", "pretax_profit"),
+    ("TaxProvision", "tax"),
+    ("NetIncomeCommonStockholders", "net_profit"),
+    ("NetIncome", "net_profit"),
+    ("DilutedEPS", "eps"),
+    ("BasicEPS", "eps"),
+    ("DilutedAverageShares", "shares"),
+    ("BasicAverageShares", "shares"),
+    ("OperatingCashFlow", "operating_cash"),
+    ("CapitalExpenditure", "capital_spending"),
+    ("FreeCashFlow", "free_cash"),
+    ("ReconciledDepreciation", "depreciation"),
+    ("StockBasedCompensation", "share_pay"),
+    ("PurchaseOfBusiness", "acquisitions"),
+    ("CashDividendsPaid", "dividends_paid"),
+    ("RepurchaseOfCapitalStock", "buybacks"),
+    ("CashAndCashEquivalents", "cash"),
+    ("OtherShortTermInvestments", "short_investments"),
+    ("AccountsReceivable", "receivables"),
+    ("Inventory", "stock_on_hand"),
+    ("CurrentAssets", "current_assets"),
+    ("CurrentLiabilities", "current_liabilities"),
+    ("NetPPE", "property"),
+    ("Goodwill", "goodwill"),
+    ("TotalAssets", "total_assets"),
+    ("StockholdersEquity", "equity"),
+    ("LongTermDebt", "debt_long"),
+    ("CurrentDebt", "debt_current"),
+];
+/// Money going out, which Yahoo gives as a minus.
+const PAID_OUT: &[&str] = &["capital_spending", "acquisitions", "dividends_paid", "buybacks"];
+
+/// The address for the lines of the yearly accounts.
+pub fn accounts_url(host: &str, symbol: &str, from: i64, to: i64) -> String {
+    let types: Vec<String> = ACCOUNT_FIELDS.iter().map(|(f, _)| format!("annual{f}")).collect();
+    format!("{host}/ws/fundamentals-timeseries/v1/finance/timeseries/{symbol}?type={}&period1={from}&period2={to}", types.join(","))
+}
+
+/// Reads yearly accounts (Yahoo keeps about the last four years).
+pub fn parse_accounts(body: &str) -> Result<Accounts> {
+    let v: Value = serde_json::from_str(body).map_err(|e| SourceError::Parse(e.to_string()))?;
+    let mut currency: Option<String> = None;
+    let mut years: BTreeMap<String, BTreeMap<&str, (usize, f64)>> = BTreeMap::new();
+    for r in v["timeseries"]["result"].as_array().into_iter().flatten() {
+        let Some(t) = r["meta"]["type"][0].as_str() else { continue };
+        let Some(rank) = ACCOUNT_FIELDS.iter().position(|(f, _)| t.strip_prefix("annual") == Some(f)) else { continue };
+        let key = ACCOUNT_FIELDS[rank].1;
+        for x in r[t].as_array().into_iter().flatten() {
+            let (Some(end), Some(val)) = (x["asOfDate"].as_str(), raw(&x["reportedValue"])) else { continue };
+            if key == "revenue" && currency.is_none() {
+                currency = text(&x["currencyCode"]);
+            }
+            let val = if PAID_OUT.contains(&key) { val.abs() } else { val };
+            let slot = years.entry(end.to_string()).or_default().entry(key).or_insert((rank, val));
+            if rank < slot.0 {
+                *slot = (rank, val);
+            }
+        }
+    }
+    years.retain(|_, y| y.contains_key("revenue") || y.contains_key("net_profit"));
+    let ends: Vec<(String, NaiveDate)> = years.keys().filter_map(|e| Some((e.clone(), NaiveDate::parse_from_str(e, "%Y-%m-%d").ok()?))).collect();
+    let mut a = Accounts {
+        currency: currency.unwrap_or_default(),
+        years: ends.iter().map(|(e, d)| Year { label: year_label(*d), end: e.clone(), source: "Yahoo".into(), url: None }).collect(),
+        ..Default::default()
+    };
+    let n = ends.len();
+    for (i, (e, _)) in ends.iter().enumerate() {
+        let y = &years[e];
+        let mut put = |k: &str, v: f64| a.lines.entry(k.to_string()).or_insert_with(|| vec![None; n])[i] = Some(v);
+        for (k, (_, v)) in y.iter().filter(|(k, _)| !k.starts_with("debt_")) {
+            put(k, *v);
+        }
+        match (y.get("debt_long"), y.get("debt_current")) {
+            (None, None) => {}
+            (l, c) => put("debt", l.map_or(0.0, |x| x.1) + c.map_or(0.0, |x| x.1)),
+        }
+    }
+    Ok(a)
+}
+
+/// The last years of accounts Yahoo has. Needs no sign-in.
+pub async fn fetch_accounts(client: &reqwest::Client, symbol: &str, now: i64) -> Result<Accounts> {
+    let r = client.get(accounts_url("https://query1.finance.yahoo.com", symbol, now - 12 * 365 * 86_400, now)).send().await?;
+    if !r.status().is_success() {
+        return Err(SourceError::Status { source_name: "Yahoo", status: r.status().as_u16() });
+    }
+    let a = parse_accounts(&r.text().await?)?;
+    if a.years.is_empty() { Err(SourceError::NoData(symbol.into())) } else { Ok(a) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -342,5 +446,20 @@ mod tests {
         assert_eq!(y[1].dividends_paid, Some(5.0));
         assert_eq!(y[0].currency.as_deref(), Some("NZD"));
         assert!(timeseries_url("https://h", "^ZZ", "annual", 1, 2).contains("/%5EZZ?type=annualTotalRevenue,annualOperatingRevenue"));
+    }
+
+    #[test]
+    fn reads_accounts() {
+        let j = r#"{"timeseries":{"result":[
+          {"meta":{"type":["annualOperatingRevenue"]},"annualOperatingRevenue":[{"asOfDate":"2031-03-31","currencyCode":"NZD","reportedValue":{"raw":110.0}}]},
+          {"meta":{"type":["annualTotalRevenue"]},"annualTotalRevenue":[{"asOfDate":"2030-03-31","currencyCode":"NZD","reportedValue":{"raw":100.0}},{"asOfDate":"2031-03-31","currencyCode":"NZD","reportedValue":{"raw":120.0}}]},
+          {"meta":{"type":["annualCapitalExpenditure"]},"annualCapitalExpenditure":[{"asOfDate":"2031-03-31","reportedValue":{"raw":-7.0}}]},
+          {"meta":{"type":["annualCurrentDebt"]},"annualCurrentDebt":[{"asOfDate":"2031-03-31","reportedValue":{"raw":3.0}}]},
+          {"meta":{"type":["annualLongTermDebt"]},"annualLongTermDebt":[{"asOfDate":"2031-03-31","reportedValue":{"raw":4.0}},{"asOfDate":"2027-03-31","reportedValue":{"raw":4.0}}]}]}}"#;
+        let a = parse_accounts(j).unwrap();
+        assert!(a.sound());
+        assert_eq!((a.currency.as_str(), a.years.len(), a.years[1].label.as_str()), ("NZD", 2, "FY2031"));
+        assert_eq!(a.lines["revenue"], [Some(100.0), Some(120.0)]);
+        assert_eq!((a.get("capital_spending", 1), a.get("debt", 1), a.get("debt", 0)), (Some(7.0), Some(7.0), None));
     }
 }

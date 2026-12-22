@@ -19,6 +19,8 @@ pub mod defaults;
 pub mod econ_brief;
 pub mod econ_figures;
 pub mod economy;
+pub mod finder;
+pub mod health;
 pub mod markets;
 pub mod models;
 pub mod paths;

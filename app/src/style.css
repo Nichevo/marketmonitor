@@ -634,3 +634,34 @@ body.mv-on, body.mv-on * { cursor: grabbing !important; }
 /* The trend read stacks when it sits in a narrow place. */
 #p-read .body { container-type: inline-size; }
 @container (max-width: 420px) { #p-read .read { grid-template-columns: minmax(0, 1fr); height: auto; } #p-read .returns { grid-template-columns: repeat(3, 1fr); } }
+
+/* ── Health, rotation and finder (HEALTH, ROT, FIND) ─── */
+.mk-tabs { display: inline-flex; gap: 2px; }
+.hl-read { padding: 6px 8px; line-height: 1.55; white-space: normal; }
+.hl-chart { flex: 1; min-height: 0; position: relative; overflow: hidden; }
+.hl-svg { position: absolute; inset: 0; font-size: 11px; }
+.hl-svg .ax { fill: var(--muted); font-size: 10px; }
+.hl-tip { display: none; position: absolute; top: 10px; background: #fff; border: 1px solid var(--line); padding: 3px 6px; pointer-events: none; font-size: 11px; white-space: nowrap; }
+.hl-tag { color: #fff; font-weight: 700; padding: 0 5px; white-space: nowrap; }
+.hl-good { background: #0a7a3d; }
+.hl-bad { background: #c2410c; }
+.hl-warn { background: #b45309; }
+.hl-mid { background: #6b7280; }
+.hl-g { display: inline-block; width: 44px; height: 8px; margin-right: 5px; background: #e4e7e0; vertical-align: middle; }
+.hl-g i { display: block; height: 100%; background: #1e3a8a; opacity: 0.6; }
+.rot-body { grid-template-columns: minmax(0, 1.5fr) minmax(360px, 1fr); }
+.rot-s { cursor: pointer; }
+.rot-s.dim { opacity: 0.2; }
+.fd-ask input { flex: 1; max-width: 900px; font: inherit; height: 24px; border: 1px solid var(--navy); padding: 0 8px; }
+.fd-ideas { display: inline-flex; gap: 4px; flex-wrap: wrap; }
+.fd-ideas i { font-style: normal; color: var(--muted); }
+.fd-ideas i:hover { color: var(--down); }
+.fd-words { padding: 4px 6px; background: var(--panel); border: 1px solid var(--line); }
+.fd-words[hidden] { display: none; }
+.fd-words > div { margin: 3px 0; display: flex; gap: 4px; flex-wrap: wrap; }
+.fd-words .fd-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(330px, 1fr)); gap: 3px 10px; }
+.fd-read { padding: 2px 4px; white-space: normal; }
+.fd-out { flex: 1; min-height: 0; }
+.rot-full { visibility: hidden; }
+.rot-s:hover .rot-full { visibility: visible; }
+.rot-svg { overflow: hidden; }

@@ -6,13 +6,15 @@ import { api } from "./api";
 import { ago, dateStr, esc, pct, price, tone, usdShort } from "./fmt";
 import type { GridRow, MarketName, MarketView, MemberRow, PrivateRow, PrivateView, SectorSum } from "./types";
 
-type Hooks = { openSymbol: (s: string) => void; setStatus: (m: string) => void; show: (page: "mkt" | "sect") => void };
+/** The pages that share a market and a period. */
+export type MarketPage = "mkt" | "sect" | "health" | "rot" | "find";
+export type Hooks = { openSymbol: (s: string) => void; setStatus: (m: string) => void; show: (page: MarketPage) => void };
 
-const PERIODS = ["1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y"];
-const PERIOD_WORDS: Record<string, string> = { "1D": "today", "1W": "over a week", "1M": "over a month", "3M": "over 3 months", "6M": "over 6 months", YTD: "this year", "1Y": "over a year", "3Y": "over 3 years", "5Y": "over 5 years" };
+export const PERIODS = ["1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y"];
+export const PERIOD_WORDS: Record<string, string> = { "1D": "today", "1W": "over a week", "1M": "over a month", "3M": "over 3 months", "6M": "over 6 months", YTD: "this year", "1Y": "over a year", "3Y": "over 3 years", "5Y": "over 5 years" };
 
-/** Kept between visits, and shared by the two pages. */
-const M = {
+/** Kept between visits, and shared by the pages. */
+export const M = {
   market: localStorage.getItem("mm.mk.market") ?? "^NZ50",
   period: localStorage.getItem("mm.mk.period") ?? "1D",
   sort: localStorage.getItem("mm.mk.sort") ?? "contribution",
@@ -23,7 +25,7 @@ const M = {
   sector: localStorage.getItem("mm.mk.sector") ?? "",
   find: "",
 };
-function save() {
+export function save() {
   localStorage.setItem("mm.mk.market", M.market);
   localStorage.setItem("mm.mk.period", M.period);
   localStorage.setItem("mm.mk.sort", M.sort);
@@ -42,16 +44,18 @@ export async function pickMarket(symbol: string): Promise<boolean> {
 }
 
 let nameList: MarketName[] | null = null;
-const names = async () => (nameList ??= await api.marketNames());
+export const names = async () => (nameList ??= await api.marketNames());
 
-const p1 = (x: number | null | undefined, d = 1) => pct(x == null ? null : x * 100, d);
-const t1 = (x: number | null | undefined) => tone(x == null ? null : x * 100);
+/** A ticker without its exchange ending. */
+export const bare = (s: string) => s.replace(/\.(NZ|AX|L|T|HK|KS|TW|SS|SZ|NS|DE|PA|AS|MI|MC|BR|HE)$/, "");
+export const p1 = (x: number | null | undefined, d = 1) => pct(x == null ? null : x * 100, d);
+export const t1 = (x: number | null | undefined) => tone(x == null ? null : x * 100);
 /** Percentage points: "+0.47". */
-const pts = (x: number | null) => (x == null ? "—" : pct(x * 100, 2).replace("%", ""));
+export const pts = (x: number | null) => (x == null ? "—" : pct(x * 100, 2).replace("%", ""));
 /** A share of the whole, without a sign. */
-const share = (x: number) => (x * 100 >= 0.005 ? `${(x * 100).toFixed(x >= 0.1 ? 1 : 2)}%` : "—");
+export const share = (x: number) => (x * 100 >= 0.005 ? `${(x * 100).toFixed(x >= 0.1 ? 1 : 2)}%` : "—");
 const SIGN: Record<string, string> = { USD: "$", NZD: "$", AUD: "$", GBP: "£", EUR: "€", JPY: "¥", CNY: "¥", HKD: "$", TWD: "$", INR: "₹", KRW: "₩" };
-function money(x: number | null | undefined, cur?: string | null): string {
+export function money(x: number | null | undefined, cur?: string | null): string {
   if (x == null || !isFinite(x) || x === 0) return "—";
   const a = Math.abs(x);
   const s = a >= 1e12 ? `${(a / 1e12).toFixed(2)}T` : a >= 1e9 ? `${(a / 1e9).toFixed(a >= 1e11 ? 0 : 1)}B` : `${(a / 1e6).toFixed(0)}M`;
@@ -60,29 +64,42 @@ function money(x: number | null | undefined, cur?: string | null): string {
 const moneyChange = (x: number, cur?: string | null) => (x > 0 ? "+" : "") + money(x, cur);
 
 /** A bar growing right (green) or left (orange) from the middle. */
-function bar(x: number | null, top: number): string {
+export function bar(x: number | null, top: number): string {
   const w = x == null || !top ? 0 : Math.min(50, (Math.abs(x) / top) * 50);
   return `<span class="mk-bar"><i class="${(x ?? 0) >= 0 ? "u" : "d"}" style="width:${w.toFixed(1)}%"></i></span>`;
 }
 /** Risers against fallers as one split bar. */
-function breadth(up: number, down: number): string {
+export function breadth(up: number, down: number): string {
   const n = up + down;
   return n ? `<span class="mk-br" title="${up} up, ${down} down"><i style="width:${((up / n) * 100).toFixed(0)}%"></i></span><span class="up">${up}</span>/<span class="down">${down}</span>` : "—";
 }
 
-function toolbar(code: string, title: string, list: MarketName[], other: string): string {
-  return `<div class="cg-bar"><span class="code">${code}</span><b>${title}</b>
+const TABS: [MarketPage, string, string][] = [
+  ["mkt", "COMPANIES", "The companies in this market and what moved it (MKT)"],
+  ["sect", "SECTORS", "Sector totals, their companies, and private ones (SECT)"],
+  ["health", "HEALTH", "How many companies are behind the move (HEALTH)"],
+  ["rot", "ROTATION", "Which sectors are gaining or losing ground (ROT)"],
+  ["find", "FIND", "Look through every company in every market (FIND)"],
+];
+export const tabs = (page: MarketPage) => `<span class="mk-tabs">${TABS.map(([k, n, help]) => `<button class="tool mk-tab ${k === page ? "on" : ""}" data-t="${k}" title="${help}">${n}</button>`).join("")}</span>`;
+export function bindTabs(el: HTMLElement, hooks: Hooks) {
+  el.querySelectorAll<HTMLButtonElement>(".mk-tab").forEach((b) => (b.onclick = () => hooks.show(b.dataset.t as MarketPage)));
+}
+
+/** Tabs, markets and (unless `periods` is off) periods. */
+export function toolbar(page: MarketPage, list: MarketName[], periods = true): string {
+  return `<div class="cg-bar">${tabs(page)}<span class="sep"></span>
       ${list.map((n) => `<button class="tool mk-m ${n.symbol === M.market ? "on" : ""}" data-m="${esc(n.symbol)}">${esc(n.label)}</button>`).join("")}</div>
-    <div class="cg-bar">${PERIODS.map((p) => `<button class="tool mk-p ${p === M.period ? "on" : ""}" data-p="${p}">${p}</button>`).join("")}
-      <span class="sep"></span><button class="tool mk-chart" title="Open this index in the chart studio">CHART</button><button class="tool mk-other">${other}</button>
+    <div class="cg-bar">${periods ? `${PERIODS.map((p) => `<button class="tool mk-p ${p === M.period ? "on" : ""}" data-p="${p}">${p}</button>`).join("")}<span class="sep"></span>` : ""}
+      <button class="tool mk-chart" title="Open this index in the chart studio">CHART</button>
       <span class="mk-sum"></span></div>`;
 }
 
-function bindToolbar(el: HTMLElement, hooks: Hooks, redraw: () => void, other: "mkt" | "sect") {
+export function bindToolbar(el: HTMLElement, hooks: Hooks, redraw: () => void) {
+  bindTabs(el, hooks);
   el.querySelectorAll<HTMLButtonElement>(".mk-m").forEach((b) => (b.onclick = () => { M.market = b.dataset.m!; M.only = ""; save(); redraw(); }));
   el.querySelectorAll<HTMLButtonElement>(".mk-p").forEach((b) => (b.onclick = () => { M.period = b.dataset.p!; save(); redraw(); }));
   el.querySelector<HTMLButtonElement>(".mk-chart")!.onclick = () => hooks.openSymbol(M.market);
-  el.querySelector<HTMLButtonElement>(".mk-other")!.onclick = () => hooks.show(other);
 }
 
 /** The index's move, breadth and size in one line. */
@@ -103,7 +120,7 @@ function foot(v: MarketView): string {
 
 interface Col { key: string; head: string; help: string; get: (m: MemberRow) => number | string | null; show: (m: MemberRow, top: number) => string; cls?: string }
 const COLS: Col[] = [
-  { key: "symbol", head: "SYM", help: "Ticker", get: (m) => m.symbol, show: (m) => `<b>${esc(m.symbol.replace(/\.(NZ|AX|L|T|HK|KS|TW|SS|NS)$/, ""))}</b>` },
+  { key: "symbol", head: "SYM", help: "Ticker", get: (m) => m.symbol, show: (m) => `<b>${esc(bare(m.symbol))}</b>` },
   { key: "name", head: "COMPANY", help: "Company", get: (m) => m.name, show: (m) => esc(m.name), cls: "name" },
   { key: "sector", head: "SECTOR", help: "Sector", get: (m) => m.sector, show: (m) => esc(m.sector), cls: "name" },
   { key: "price", head: "PRICE", help: "Latest price", get: (m) => m.price, show: (m) => price(m.price), cls: "num" },
@@ -154,7 +171,7 @@ let seq = 0;
 let timer = 0;
 
 /** Loads, draws, and does it again each minute while the page is on screen. */
-function keep(el: HTMLElement, page: string, load: () => Promise<() => void>, hooks: Hooks) {
+export function keep(el: HTMLElement, page: string, load: () => Promise<() => void>, hooks: Hooks) {
   const my = ++seq;
   clearTimeout(timer);
   const alive = () => my === seq && !!el.querySelector(page);
@@ -181,10 +198,10 @@ export async function renderMarketPage(el: HTMLElement, hooks: Hooks) {
   const list = await names();
   const label = list.find((n) => n.symbol === M.market)?.label ?? M.market;
   M.find = "";
-  el.innerHTML = `<div class="cg-page mk-page">${toolbar("MK", "MARKETS", list, "BY SECTOR")}
+  el.innerHTML = `<div class="cg-page mk-page">${toolbar("mkt", list)}
     <div class="mk-body mk-two"><div class="empty">Loading the companies in the ${esc(label)}… The first time takes up to half a minute.</div></div><div class="cg-foot muted"></div></div>`;
   const again = () => renderMarketPage(el, hooks);
-  bindToolbar(el, hooks, again, "sect");
+  bindToolbar(el, hooks, again);
   keep(el, ".mk-page", async () => {
     const v = await api.marketView(M.market, M.period);
     return () => {
@@ -203,7 +220,7 @@ function pushers(v: MarketView): string {
   const up = best.filter((m) => m.contribution! > 0).slice(0, 10), down = best.filter((m) => m.contribution! < 0).slice(-10).reverse();
   const top = Math.max(...has.map((m) => Math.abs(m.contribution!)));
   const sum = (r: MemberRow[]) => r.reduce((a, m) => a + m.contribution!, 0);
-  const row = (m: MemberRow) => `<tr class="click" data-s="${esc(m.symbol)}" title="${esc(m.name)}: weight ${share(m.weight)}"><td class="sym">${esc(m.symbol.replace(/\.(NZ|AX|L|T|HK|KS|TW|SS|NS)$/, ""))}</td><td class="name">${esc(m.name)}</td><td class="num ${t1(m.change)}">${p1(m.change)}</td><td class="num">${bar(m.contribution, top)}<span class="${t1(m.contribution)}">${pts(m.contribution)}</span></td></tr>`;
+  const row = (m: MemberRow) => `<tr class="click" data-s="${esc(m.symbol)}" title="${esc(m.name)}: weight ${share(m.weight)}"><td class="sym">${esc(bare(m.symbol))}</td><td class="name">${esc(m.name)}</td><td class="num ${t1(m.change)}">${p1(m.change)}</td><td class="num">${bar(m.contribution, top)}<span class="${t1(m.contribution)}">${pts(m.contribution)}</span></td></tr>`;
   const part = (title: string, r: MemberRow[]) => `<tr class="grp"><td colspan="4">${title}${r.length ? ` · ${pts(sum(r))} points together` : ""}</td></tr>${r.map(row).join("") || `<tr><td colspan="4" class="muted">None</td></tr>`}`;
   return `<table class="t"><tbody>${part("PUSHED IT UP MOST", up)}${part("PULLED IT DOWN MOST", down)}</tbody></table>`;
 }
@@ -244,9 +261,9 @@ const NO_PRIVATE: PrivateView = { companies: [], sectors: [], total: { sector: "
 
 export async function renderSectorPage(el: HTMLElement, hooks: Hooks) {
   const list = await names();
-  el.innerHTML = `<div class="cg-page mk-page">${toolbar("SE", "SECTORS", list, "ALL COMPANIES")}
+  el.innerHTML = `<div class="cg-page mk-page">${toolbar("sect", list)}
     <div class="mk-body mk-half"><div class="empty">Loading sectors… The first time takes up to half a minute.</div></div><div class="cg-foot muted"></div></div>`;
-  bindToolbar(el, hooks, () => renderSectorPage(el, hooks), "mkt");
+  bindToolbar(el, hooks, () => renderSectorPage(el, hooks));
   keep(el, ".mk-page", async () => {
     const v = await api.marketView(M.market, M.period);
     const [priv, grid] = await Promise.all([api.privateMarket(M.period).catch((e) => ({ ...NO_PRIVATE, error: String(e) })), api.sectorGrid(M.period).catch(() => [] as GridRow[])]);
@@ -261,7 +278,7 @@ export async function renderSectorPage(el: HTMLElement, hooks: Hooks) {
 
 function sectorTable(v: MarketView, priv: PrivateView): string {
   const top = Math.max(...v.sectors.map((s) => Math.abs(s.change ?? 0)));
-  const who = (i: number | null) => (i == null ? "—" : `${esc(v.members[i].symbol.replace(/\.(NZ|AX|L|T|HK|KS|TW|SS|NS)$/, ""))} <span class="${t1(v.members[i].change)}">${p1(v.members[i].change, 0)}</span>`);
+  const who = (i: number | null) => (i == null ? "—" : `${esc(bare(v.members[i].symbol))} <span class="${t1(v.members[i].change)}">${p1(v.members[i].change, 0)}</span>`);
   const pr = new Map(priv.sectors.map((s) => [s.sector, s]));
   const onlyPrivate = priv.sectors.filter((s) => !v.sectors.some((x) => x.sector === s.sector));
   const p = (s?: SectorSum) => `<td class="num mk-pv">${s?.count ?? "—"}</td><td class="num">${s ? money(s.value, "USD") : "—"}</td><td class="num ${t1(s?.change)}">${p1(s?.change)}</td>`;
@@ -303,7 +320,7 @@ function drawSectors(el: HTMLElement, v: MarketView, priv: PrivateView, grid: Gr
   const body = el.querySelector<HTMLElement>(".mk-body")!;
   body.innerHTML = `<div class="mk-col">
       <section class="pane mk-fit"><header><span class="code">SE</span><span class="title">SECTORS</span><span class="sp"></span><span class="muted">${PERIOD_WORDS[v.period]} · click one for its companies</span></header><div class="body" data-keep="sectors">${sectorTable(v, priv)}</div></section>
-      <section class="pane mk-grow"><header><span class="code">GR</span><span class="title">SECTORS IN EVERY MARKET</span><span class="sp"></span><span class="muted">more markets appear once you open them</span></header><div class="body" data-keep="grid">${gridTable(grid, v.sectors.map((s) => s.sector))}</div></section></div>
+      <section class="pane mk-grow"><header><span class="code">GR</span><span class="title">SECTORS IN EVERY MARKET</span><span class="sp"></span><span class="muted">fills in as markets download</span></header><div class="body" data-keep="grid">${gridTable(grid, v.sectors.map((s) => s.sector))}</div></section></div>
     <div class="mk-col mk-detail"></div>`;
   const detail = body.querySelector<HTMLElement>(".mk-detail")!;
   const drawDetail = () => {

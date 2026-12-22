@@ -42,7 +42,7 @@ function drawValue(box: HTMLElement, v: MarketView, watched: Set<string>, hooks:
   for (let i = Math.ceil(g0 / by); i * by <= g1; i++) gt.push(i * by);
   const pt = [2, 3, 5, 7, 10, 15, 20, 30, 50, 70, 100, 150, 200].filter((p) => p > lo && p < hi);
   // Names where there is room: watched shares, then the cheap and growing, then the biggest.
-  const taken: [number, number, number][] = [], labels: string[] = [];
+  const taken: [number, number, number][] = [[w - R - 100, w - R, y(pe) - 7]], labels: string[] = [];
   const rank = (d: Dot) => (watched.has(d.m.symbol) ? 0 : good.has(d.m) ? 1 : 2);
   for (const d of dots.filter(on).sort((a, b) => rank(a) - rank(b) || b.r - a.r)) {
     const t = bare(d.m.symbol), tw = t.length * 6.1, left = d.x + d.r + tw + 6 > w - R, a = left ? d.x - d.r - 3 - tw : d.x + d.r + 3;

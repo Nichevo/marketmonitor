@@ -29,6 +29,8 @@ const WINDOW: u64 = 240;
 const PER_PASS: usize = 6;
 /// Tries at reading a report before giving up on it.
 const TRIES: u32 = 3;
+/// Years to go back to from older reports.
+const GO_BACK: usize = 10;
 
 /// What is known about a company's new reports.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -62,6 +64,25 @@ fn next_end(end: NaiveDate) -> NaiveDate {
     } else {
         NaiveDate::from_ymd_opt(y, end.month(), end.day()).unwrap_or(end + Days::new(365))
     }
+}
+
+/// A year back, keeping to the month's last day.
+fn end_before(end: NaiveDate) -> NaiveDate {
+    let y = end.year() - 1;
+    if (end + Days::new(1)).day() == 1 {
+        let (yy, mm) = if end.month() == 12 { (y + 1, 1) } else { (y, end.month() + 1) };
+        NaiveDate::from_ymd_opt(yy, mm, 1).unwrap() - Days::new(1)
+    } else {
+        NaiveDate::from_ymd_opt(y, end.month(), end.day()).unwrap_or(end - Days::new(365))
+    }
+}
+
+/// Without the first years that have hardly any figures (Yahoo's oldest often has two or three):
+/// there is too little in them to line an older report up with.
+fn without_thin_start(a: Accounts) -> Accounts {
+    let count = |i: usize| a.lines.values().filter(|v| v[i].is_some()).count();
+    let thin = (0..a.years.len()).take_while(|i| count(*i) < 5 || a.get("revenue", *i).is_none()).count();
+    a.after_first(thin)
 }
 
 /// The years whose reports might be out and are not held, oldest first. A year already held
@@ -167,7 +188,13 @@ impl Service {
                 added.put_into(&mut a, Some(&saved.accounts));
                 (a, true, added)
             }
-            None => (saved.accounts, false, added),
+            None => {
+                let mut a = saved.accounts.clone();
+                if !a.years.is_empty() {
+                    added.put_into(&mut a, Some(&saved.accounts));
+                }
+                (a, false, added)
+            }
         })
     }
 
@@ -183,14 +210,13 @@ impl Service {
         let (mut seen, _) = self.seen(symbol);
         let (a, own, _) = self.base_accounts(symbol)?;
         let place = a.reports.clone();
-        let code = symbol.strip_suffix(".NZ").or_else(|| symbol.strip_suffix(".AX")).map(String::from);
+        let code = web::asx_code(symbol);
         let last = a.years.last().and_then(|y| y.end.parse::<NaiveDate>().ok());
         let (Some(last), true) = (last, place.is_some() || code.is_some()) else {
             self.save_seen(symbol, &seen)?;
             return Ok(false);
         };
-        let quote = self.store().quote(symbol).ok().flatten().and_then(|q| q.name).unwrap_or_default();
-        let name = if a.name.is_empty() { quote } else { a.name.clone() };
+        let name = self.deep_name(symbol, &a);
         let mut got = false;
         for end in years_to_find(last, true, today) {
             let label = accounts::year_label(end);
@@ -265,21 +291,103 @@ impl Service {
         if pages.iter().map(|p| p.len()).sum::<usize>() < 1_000 {
             bail!("it has no text to read");
         }
+        let (id, pages) = self.keep_report(symbol, label, filing, file, pages, pdf)?;
+        // The graphics card is for the companies followed; the others can be read on request.
+        if self.deep_followed().iter().any(|s| s == symbol) {
+            self.queue_reading(id)?;
+        }
+        self.add_year(symbol, end, label, ReadFrom { title: filing.title.clone(), url: Some(filing.url.clone()), read_on: Utc::now().format("%Y-%m-%d").to_string() }, pages).await
+    }
+
+    /// Saves a report's file and text. Returns its number, and the pages.
+    fn keep_report(&self, symbol: &str, label: &str, filing: &Filing, file: Vec<u8>, pages: Vec<String>, pdf: bool) -> Result<(i64, Vec<String>)> {
         let dir = self.home.join("data").join("reports").join(safe_name(symbol));
         std::fs::create_dir_all(&dir)?;
         let now = Utc::now().timestamp();
         let path = dir.join(format!("{label}-{now}.{}", if pdf { "pdf" } else { "html" }));
         std::fs::write(&path, &file)?;
         let title = if filing.title.starts_with(label) { filing.title.clone() } else { format!("{label}: {}", filing.title) };
-        {
-            let text = serde_json::to_string(&pages)?;
-            let mut s = self.store();
-            let id = s.add_report(symbol, &title, &path.to_string_lossy(), now, &text)?;
-            s.set_report_year(id, label)?;
-            drop(s);
-            self.queue_reading(id)?;
+        let text = serde_json::to_string(&pages)?;
+        let mut s = self.store();
+        let id = s.add_report(symbol, &title, &path.to_string_lossy(), now, &text)?;
+        s.set_report_year(id, label)?;
+        Ok((id, pages))
+    }
+
+    /// A New Zealand or Australian company with only a few years here: goes back through its older
+    /// reports, each of which prints the year before beside its own. One company on each call, and
+    /// each company once. Returns the company that gained years.
+    pub async fn sync_older_years(&self, say: impl Fn(String)) -> Option<String> {
+        let symbol = self.deep_symbols().into_iter().find(|s| {
+            (s.ends_with(".NZ") || s.ends_with(".AX")) && self.deep_saved(s).1.is_some() && matches!(self.history_file(s), Ok(None)) && self.store().blob(&format!("olderyears:{s}")).ok().flatten().is_none_or(|(at, j)| j != "done" && Utc::now().timestamp() - at >= DAY)
+        })?;
+        let r = self.older_years(&symbol, &say).await;
+        // No connection is worth another day's try; anything else was all there is.
+        let state = if r.is_ok() { "done" } else { "again" };
+        let _ = self.store().put_blob(&format!("olderyears:{symbol}"), Utc::now().timestamp(), state);
+        match r {
+            Ok(n) => (n > 0).then_some(symbol),
+            Err(e) => {
+                say(format!("{symbol}: older years could not be fetched ({e})"));
+                None
+            }
         }
-        self.add_year(symbol, end, label, ReadFrom { title: filing.title.clone(), url: Some(filing.url.clone()), read_on: Utc::now().format("%Y-%m-%d").to_string() }, pages).await
+    }
+
+    async fn older_years(&self, symbol: &str, say: &impl Fn(String)) -> Result<usize> {
+        let code = web::asx_code(symbol).unwrap_or_default();
+        let mut n = 0;
+        let mut tried: Vec<String> = Vec::new();
+        loop {
+            let (a, _, mut added) = self.base_accounts(symbol)?;
+            let a = without_thin_start(a);
+            let Some(first) = a.years.first().cloned() else { break };
+            if a.years.len() >= GO_BACK || tried.contains(&first.label) {
+                break;
+            }
+            tried.push(first.label.clone());
+            let end: NaiveDate = first.end.parse()?;
+            let name = self.deep_name(symbol, &a);
+            let mut list = Vec::new();
+            for y in end.year()..=(end + Days::new(WINDOW)).year() {
+                let (theirs, v) = web::fetch_asx(&self.client, &code, y).await?;
+                if web::same_company(&name, &theirs) {
+                    list.extend(v);
+                }
+            }
+            list.retain(|f| f.date.is_some_and(|d| d > end && d <= end + Days::new(WINDOW)) && web::rank(f) > 0);
+            list.sort_by_key(|f| std::cmp::Reverse((web::rank(f), f.pages)));
+            let before = end_before(end);
+            let label = accounts::year_label(before);
+            let year = first.label.trim_start_matches("FY").parse::<i32>()?;
+            let mut found = false;
+            for mut f in list.into_iter().take(3) {
+                say(format!("{symbol}: reading {label} from {}", f.title));
+                tokio::time::sleep(std::time::Duration::from_secs(4)).await;
+                let (file, url) = web::fetch_asx_pdf(&self.client, &f).await?;
+                f.url = url;
+                let read = tokio::task::spawn_blocking(move || pdf_pages(&file).map(|p| (p, file))).await?;
+                let Ok((pages, file)) = read else { continue };
+                let from = ReadFrom { title: format!("{}: {}", first.label, f.title), url: Some(f.url.clone()), read_on: Utc::now().format("%Y-%m-%d").to_string() };
+                let (base, name, last) = (a.clone(), label.clone(), before.to_string());
+                let text = pages.clone();
+                let new = tokio::task::spawn_blocking(move || newyear::read_back(&base, &text, year).named(&base, &name, &last, from)).await?;
+                if !new.worth_keeping() {
+                    continue;
+                }
+                self.keep_report(symbol, &first.label, &f, file, pages, true)?;
+                added.symbol = symbol.into();
+                added.take(new);
+                self.save_added(symbol, &added)?;
+                found = true;
+                n += 1;
+                break;
+            }
+            if !found {
+                break;
+            }
+        }
+        Ok(n)
     }
 
     /// Reads a year's figures from a report's pages into the company's added years.
@@ -318,8 +426,8 @@ impl Service {
         if !seen.ids.contains(&newest.accession) {
             if let Some(id) = self.save_sec_report(symbol, cik, newest).await? {
                 got = true;
-                // Only a report that has just come out is read without being asked.
-                if newest.filed.parse::<NaiveDate>().is_ok_and(|d| today <= d + Days::new(120)) {
+                // Only a report that has just come out, of a company followed, is read unasked.
+                if self.deep_followed().iter().any(|s| s == symbol) && newest.filed.parse::<NaiveDate>().is_ok_and(|d| today <= d + Days::new(120)) {
                     self.queue_reading(id)?;
                 }
             }
@@ -393,6 +501,22 @@ mod tests {
         assert_eq!(next_end(day("2032-02-29")), day("2033-02-28"));
         assert_eq!(next_end(day("2031-12-31")), day("2032-12-31"));
         assert_eq!(next_end(day("2031-06-28")), day("2032-06-28"));
+    }
+
+    #[test]
+    fn a_year_back_ends_on_the_months_last_day() {
+        for (end, before) in [("2032-02-29", "2031-02-28"), ("2033-02-28", "2032-02-29"), ("2032-12-31", "2031-12-31"), ("2032-06-28", "2031-06-28")] {
+            assert_eq!(end_before(day(end)), day(before));
+        }
+    }
+
+    #[test]
+    fn years_with_hardly_a_figure_are_not_built_on() {
+        let mut a = company();
+        assert_eq!(without_thin_start(a.clone()).years.len(), 0);
+        a.lines.insert("tax".into(), vec![None, Some(9.0e6)]);
+        let b = without_thin_start(a);
+        assert_eq!((b.years.len(), b.years[0].label.as_str(), b.get("tax", 0)), (1, "FY2031", Some(9.0e6)));
     }
 
     #[test]
@@ -475,6 +599,26 @@ mod tests {
         let pages = vec!["2032 2031\nAnother company's revenue 77.7 66.6".to_string()];
         assert!(svc.add_year("ZZQ.NZ", day("2032-03-31"), "FY2032", from, pages).await.is_err());
         assert!(!dir.join("data/history/added").exists());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn older_years_join_a_company_without_a_file() {
+        let dir = std::env::temp_dir().join(format!("mm-newrep3-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let svc = Service::open(&dir).unwrap();
+        let saved = serde_json::json!({ "accounts": company(), "sec": false, "note": null });
+        svc.store().put_blob("deep:ZZQ.NZ", 5, &saved.to_string()).unwrap();
+        let pages = ["2030 2029\nTotal revenue 201.4 188.8\nProfit after tax 20.3 17.9\nTotal assets 401.1 377.4\nTotal equity 300.2 281.6".to_string()];
+        let from = ReadFrom { title: "FY2030: Annual report".into(), url: None, read_on: "2032-05-26".into() };
+        let mut added = svc.added("ZZQ.NZ").unwrap();
+        added.symbol = "ZZQ.NZ".into();
+        added.take(newyear::read_back(&company(), &pages, 2030).named(&company(), "FY2029", "2029-03-31", from));
+        svc.save_added("ZZQ.NZ", &added).unwrap();
+        let (a, own, _) = svc.base_accounts("ZZQ.NZ").unwrap();
+        assert!(!own);
+        assert_eq!(a.years.iter().map(|y| y.label.as_str()).collect::<Vec<_>>(), ["FY2029", "FY2030", "FY2031"]);
+        assert_eq!(a.lines["revenue"], [Some(188.8e6), Some(201.4e6), Some(251.7e6)]);
         let _ = std::fs::remove_dir_all(dir);
     }
 }

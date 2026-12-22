@@ -32,6 +32,7 @@ pub mod mentioned;
 pub mod models;
 pub mod paths;
 pub mod newreports;
+pub mod related;
 pub mod reports;
 pub mod rules;
 pub mod scan;

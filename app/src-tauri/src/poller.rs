@@ -129,6 +129,10 @@ async fn deep_loop(app: AppHandle, st: Arc<AppState>) {
             let _ = app.emit("deep", ());
         }
         let a = app.clone();
+        if st.svc.sync_older_years(move |m| { let _ = a.emit("deep-status", m); }).await.is_some() {
+            let _ = app.emit("deep", ());
+        }
+        let a = app.clone();
         if st.svc.read_new_reports(move |p| { let _ = a.emit("report", p); }).await > 0 {
             let _ = app.emit("deep", ());
         }

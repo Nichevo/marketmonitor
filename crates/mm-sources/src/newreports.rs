@@ -10,6 +10,17 @@ use std::time::Duration;
 const ASX: &str = "https://www.asx.com.au";
 const MAX_BYTES: usize = 120 * 1024 * 1024;
 
+/// New Zealand companies whose code in Australia is another one.
+pub fn asx_code(symbol: &str) -> Option<String> {
+    const OTHER: &[(&str, &str)] = &[("ATM", "A2M"), ("SML", "SM1"), ("AIR", "AIZ")];
+    let (code, country) = symbol.rsplit_once('.')?;
+    match country {
+        "AX" => Some(code.into()),
+        "NZ" => Some(OTHER.iter().find(|o| o.0 == code).map_or(code, |o| o.1).into()),
+        _ => None,
+    }
+}
+
 /// One announcement.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Filing {
@@ -88,7 +99,7 @@ pub fn rank(f: &Filing) -> u8 {
     }
     if t.contains("annual report") || t.contains("annual integrated report") {
         2
-    } else if ["full year", "annual results", "preliminary final report", "results announcement", "financial statements", "financial report", "appendix 4e"].iter().any(|x| t.contains(x)) {
+    } else if ["full year", "annual results", "preliminary final report", "results announcement", "financial statements", "financial report", "appendix 4e"].iter().any(|x| t.contains(x)) || (t.contains("fy") && t.contains("results") && f.pages >= 60) {
         1
     } else {
         0
@@ -231,6 +242,7 @@ mod tests {
         let f = |title: &str, pages| rank(&Filing { id: "1".into(), date: None, title: title.into(), pages, url: String::new() });
         assert_eq!(f("Preliminary Final Report", 226), 1);
         assert_eq!(f("UPDATED FY2031 Annual Report", 118), 2);
+        assert_eq!((f("Widgets Limited FY31 Results", 278), f("Widgets Limited FY31 Results", 33), f("Widgets H1 FY31 Results", 90)), (1, 0, 0));
         for no in ["2031 Annual Meeting: notice", "Half Year Results", "Date of full year results", "Full Year Results Presentation"] {
             assert_eq!(f(no, 60), 0, "{no}");
         }

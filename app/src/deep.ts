@@ -1,6 +1,7 @@
 // DEEP: a company's accounts over ten years and more, what changed each year, its sales by division,
 // product and region, and its annual reports, which can be downloaded and read by the local model.
-// With no share given: every watched company side by side.
+// With no share given: every company covered side by side.
+// Covered are the companies followed and the ones related to them, so each has its rivals beside it.
 
 import { api, on } from "./api";
 import { esc, resolveSymbol, tone } from "./fmt";
@@ -164,7 +165,10 @@ function reportsHtml(d: DeepView, progress: ReportProgress | null): string {
 /** Years added by themselves from new reports, and a report that came out but could not be used. */
 function addedHtml(d: DeepView): string {
   const link = (r: DeepAdded["reports"][number]) => (r.url ? `<span class="link" data-web="${esc(r.url)}">${esc(r.title)}</span>` : esc(r.title));
-  const lines = d.added.map((a) => `<div><b>${esc(a.year)}</b> was added by itself from ${a.reports.map(link).join(" and ")}: ${a.figures} figures, found beside last year's. Any it was not sure of are left blank or come from Yahoo.</div>`);
+  // A year read from the report after it, where it stands beside that report's own year.
+  const older = d.added.filter((a) => a.reports.every((r) => /^FY\d+:/.test(r.title) && !r.title.startsWith(`${a.year}:`)));
+  const lines = d.added.filter((a) => !older.includes(a)).map((a) => `<div><b>${esc(a.year)}</b> was added by itself from ${a.reports.map(link).join(" and ")}: ${a.figures} figures, found beside last year's. Any it was not sure of are left blank or come from Yahoo.</div>`);
+  if (older.length) lines.push(`<div><b>${older.map((a) => esc(a.year)).join(", ")}</b> came from older annual reports by themselves: ${older.flatMap((a) => a.reports.map(link)).join("; ")}. Each year is the one printed beside the report's own, so some figures are blank.</div>`);
   if (d.problem) lines.push(`<div>${esc(d.problem)}</div>`);
   return lines.length ? `<div class="co-note dp-added${d.problem ? "" : " calm"}">${lines.join("")}</div>` : "";
 }
@@ -205,7 +209,7 @@ export async function renderDeep(el: HTMLElement, hooks: DeepHooks): Promise<voi
   listen();
   const again = () => renderDeep(el, hooks).catch((e) => hooks.setStatus(String(e)));
   el.innerHTML = `<div class="cg-page mk-page dp-page"><div class="cg-bar"><input class="dg-sym dp-sym" spellcheck="false" placeholder="SHARE" title="Type a share and press Enter" value="${esc(DP.symbol)}"/>
-    <button class="tool dp-all ${DP.symbol ? "" : "on"}" title="Every company you follow, side by side">ALL COMPANIES</button>${DP.symbol ? `<span class="sep"></span><button class="tool dp-ch">CHART</button><button class="tool dp-co">COMPANY</button><button class="tool dp-again" title="Download the accounts again">RELOAD</button>` : ""}<span class="mk-sum dp-say muted"></span></div>
+    <button class="tool dp-all ${DP.symbol ? "" : "on"}" title="Every company you follow and those related to them, side by side">ALL COMPANIES</button>${DP.symbol ? `<span class="sep"></span><button class="tool dp-ch">CHART</button><button class="tool dp-co">COMPANY</button><button class="tool dp-again" title="Download the accounts again">RELOAD</button>` : ""}<span class="mk-sum dp-say muted"></span></div>
     <div class="dp-body"><div class="empty">${DP.symbol ? `Getting ${esc(DP.symbol)}'s accounts…` : "Loading…"}</div></div><div class="cg-foot muted">${DP.symbol ? "Figures as filed with the SEC where the company files there, or from a file of its annual reports, with Yahoo for anything newer. Not advice." : "Accounts come in by themselves, a few companies at a time."}</div></div>`;
   const page = el.querySelector<HTMLElement>(".dp-page")!;
   const alive = () => page.isConnected;
@@ -214,11 +218,11 @@ export async function renderDeep(el: HTMLElement, hooks: DeepHooks): Promise<voi
   input.onkeydown = (e) => { if (e.key === "Enter") { deepSymbol(input.value.trim() ? resolveSymbol(input.value.trim(), hooks.fixed) : ""); again(); } };
   page.querySelector<HTMLButtonElement>(".dp-all")!.onclick = () => { deepSymbol(""); again(); };
   const body = page.querySelector<HTMLElement>(".dp-body")!;
-  if (DP.symbol) await one(page, body, DP.symbol, hooks, alive, say);
+  if (DP.symbol) await one(page, body, DP.symbol, hooks, alive, say, again);
   else await all(body, alive, say, again);
 }
 
-async function one(page: HTMLElement, body: HTMLElement, symbol: string, hooks: DeepHooks, alive: () => boolean, say: (m: string) => void) {
+async function one(page: HTMLElement, body: HTMLElement, symbol: string, hooks: DeepHooks, alive: () => boolean, say: (m: string) => void, again: () => void) {
   let d: DeepView;
   let reading = 0;
   const open = new Set<string>();
@@ -253,11 +257,12 @@ async function one(page: HTMLElement, body: HTMLElement, symbol: string, hooks: 
     const from = sources.length > 2 ? "its yearly reports" : sources.join(" and ");
     const splits = d.splits.map((s) => splitHtml(s, labels, d.currency)).join("");
     body.innerHTML = `<div class="dp-head"><h2>${esc(d.name || symbol)}</h2><span class="muted">${esc(symbol)} · ${labels.length} years, ${esc(labels[0])} to ${esc(labels[labels.length - 1])}${from ? ` · from ${esc(from)}` : ""} · in ${esc(d.currency)}</span></div>
-      ${d.note ? `<div class="co-note">${esc(d.note)}</div>` : ""}${addedHtml(d)}${tiles(d)}${chartsHtml(d)}
+      ${d.note ? `<div class="co-note">${esc(d.note)}</div>` : ""}${addedHtml(d)}${tiles(d)}${besideHtml(d)}${chartsHtml(d)}
       <div class="dp-two"><div class="dp-side">${changesHtml(d, open)}</div><div class="dp-side"><div class="dp-reps"></div>${splits || `<div class="co-box"><h4>SALES BY DIVISION, PRODUCT AND REGION</h4><div class="muted dp-nosplit">${d.sec ? "Looking for these in its annual reports…" : "Not held for this company."}</div></div>`}</div></div>
       ${tableHtml(d)}`;
     body.scrollTop = at;
     drawReports();
+    click(body, ".dp-beside tr[data-s]", (b) => { deepSymbol(b.dataset.s!); again(); });
     click(body, ".dp-more", (b) => { const y = b.dataset.y!; if (!open.delete(y)) open.add(y); draw(); });
     click(body, "[data-web]", (b) => { api.openWeb(b.dataset.web!).catch(() => undefined); });
     // A page number in what the model wrote opens the report itself, where the page can be read.
@@ -299,6 +304,17 @@ const COLS: [string, string, (s: DeepStretch) => Val, (x: Val, r: DeepRow) => st
   ["LOSSES", "Years with a loss", (s) => s.loss_years, (x) => String(x ?? "—"), false],
 ];
 let sort = { col: 0, up: false };
+/** Which companies the list shows. */
+let which: "all" | "followed" | "related" = "all";
+
+const cells = (r: DeepRow) => `<td class="num" title="${r.stretch ? esc(`${r.stretch.from} to ${r.stretch.to}`) : ""}">${r.stretch ? Math.round(r.stretch.years) : r.years}</td><td>${spark(r.revenue)}</td>${COLS.map(([, , f, w, c]) => { const x = r.stretch ? f(r.stretch) : null; return `<td class="num ${c ? colour(x) : x != null && x < 0 && w !== COLS[6][3] ? "down" : ""}">${w(x, r)}</td>`; }).join("")}`;
+
+/** The company with its rivals and the leaders of its industry under it. */
+function besideHtml(d: DeepView): string {
+  if (d.beside.length < 2) return "";
+  return `<div class="co-box dp-beside"><h4>BESIDE ITS RIVALS <span class="muted">growth is per year over the years shown · click one for its own page</span></h4><div class="dp-wide"><table class="t vs-table dp-list"><thead><tr><th>COMPANY</th><th class="num">YEARS</th><th>REVENUE BY YEAR</th>${COLS.map(([n, help]) => `<th class="num" title="${esc(help)}">${n}</th>`).join("")}<th>HOW RELATED</th></tr></thead><tbody>
+    ${d.beside.map((r) => (r.symbol === d.symbol ? `<tr class="own">` : `<tr data-s="${esc(r.symbol)}">`) + `<td class="dp-cn2" title="${esc(r.name)}"><b>${esc(bare(r.symbol))}</b> <span class="muted">${esc(r.name)}</span></td>${cells(r)}<td class="muted dp-why" title="${esc(r.why ?? "")}">${r.symbol === d.symbol ? "" : esc(r.why ?? (r.followed ? "You follow it" : ""))}</td></tr>`).join("")}</tbody></table></div></div>`;
+}
 
 function spark(v: Val[]): string {
   const got = v.filter((x): x is number => x != null);
@@ -312,22 +328,26 @@ async function all(body: HTMLElement, alive: () => boolean, say: (m: string) => 
   const draw = () => {
     const get = (r: DeepRow) => (r.stretch ? COLS[sort.col][2](r.stretch) : null);
     // Blanks stay at the bottom whichever way it is sorted.
-    const rows = [...d.rows].sort((a, b) => { const x = get(a), y = get(b); return x == null ? (y == null ? 0 : 1) : y == null ? -1 : sort.up ? x - y : y - x; });
-    const got = d.rows.reduce((t, r) => t + r.reports, 0), read = d.rows.reduce((t, r) => t + r.read, 0);
-    body.innerHTML = `<div class="dp-lead"><span>${d.rows.length} companies${d.waiting ? `, ${d.waiting} still to come` : ""}. Growth is per year over up to ten years. Click one for everything.</span><span class="sp"></span><span class="muted">${got ? `${read} of ${got} annual reports read` : ""}</span>
-      <button class="tool dp-getall" title="Downloads up to ten annual reports for each company that files with the SEC">DOWNLOAD ALL REPORTS</button>${got > read ? `<button class="tool dp-readall" title="Each company's latest first. This takes hours: leave the PC on. It can be stopped and carried on later">READ ALL ${got - read}</button>` : ""}${d.reading ? `<button class="tool dp-stop">STOP</button>` : ""}</div>
-      ${rows.length ? `<table class="t vs-table dp-list"><thead><tr><th>COMPANY</th><th class="num">YEARS</th><th>REVENUE BY YEAR</th>${COLS.map(([n, help], i) => `<th class="num link" data-col="${i}" title="${esc(help)}">${n}${sort.col === i ? (sort.up ? " ▲" : " ▼") : ""}</th>`).join("")}<th class="num" title="Annual reports read by the local model, of those downloaded">READ</th></tr></thead><tbody>
-      ${rows.map((r) => `<tr data-s="${esc(r.symbol)}"><td class="dp-cn2"><b>${esc(bare(r.symbol))}</b> <span class="muted">${esc(r.name)}</span></td><td class="num" title="${r.stretch ? esc(`${r.stretch.from} to ${r.stretch.to}`) : ""}">${r.stretch ? Math.round(r.stretch.years) : r.years}</td><td>${spark(r.revenue)}</td>${COLS.map(([, , f, w, c]) => { const x = r.stretch ? f(r.stretch) : null; return `<td class="num ${c ? colour(x) : x != null && x < 0 && w !== COLS[6][3] ? "down" : ""}">${w(x, r)}</td>`; }).join("")}<td class="num muted">${r.reports ? `${r.read}/${r.reports}` : "—"}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">${d.waiting ? "The accounts are being downloaded. They show here as they arrive." : "Add companies to a watchlist (F8) and their accounts show here."}</div>`}
+    const shown = d.rows.filter((r) => which === "all" || r.followed === (which === "followed"));
+    const rows = [...shown].sort((a, b) => { const x = get(a), y = get(b); return x == null ? (y == null ? 0 : 1) : y == null ? -1 : sort.up ? x - y : y - x; });
+    const followed = d.rows.filter((r) => r.followed).length;
+    const pick = (w: typeof which, label: string, n: number, help: string) => `<button class="tool dp-which ${which === w ? "on" : ""}" data-w="${w}" title="${help}">${label} ${n}</button>`;
+    const got = shown.reduce((t, r) => t + r.reports, 0), read = shown.reduce((t, r) => t + r.read, 0);
+    body.innerHTML = `<div class="dp-lead">${pick("all", "ALL", d.rows.length, "Every company covered")}${pick("followed", "FOLLOWED", followed, "The ones on your watchlists")}${pick("related", "RELATED", d.rows.length - followed, "Rivals of the ones you follow, and the leaders of their industries")}<span>${d.waiting ? `${d.waiting} still to come. ` : ""}Growth is per year over up to ten years. Click one for everything.</span><span class="sp"></span><span class="muted">${got ? `${read} of ${got} annual reports read` : ""}</span>
+      <button class="tool dp-getall" title="Downloads up to ten annual reports for each company shown that files with the SEC">DOWNLOAD REPORTS</button>${got > read ? `<button class="tool dp-readall" title="Each company's latest first. This takes hours: leave the PC on. It can be stopped and carried on later">READ ALL ${got - read}</button>` : ""}${d.reading ? `<button class="tool dp-stop">STOP</button>` : ""}</div>
+      ${rows.length ? `<table class="t vs-table dp-list"><thead><tr><th>COMPANY</th><th class="num">YEARS</th><th>REVENUE BY YEAR</th>${COLS.map(([n, help], i) => `<th class="num link" data-col="${i}" title="${esc(help)}">${n}${sort.col === i ? (sort.up ? " ▲" : " ▼") : ""}</th>`).join("")}<th class="num" title="Annual reports read by the local model, of those downloaded">READ</th><th title="The companies you follow that it is related to">RELATED TO</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr data-s="${esc(r.symbol)}"><td class="dp-cn2"><b>${esc(bare(r.symbol))}</b> <span class="muted">${esc(r.name)}</span></td>${cells(r)}<td class="num muted">${r.reports ? `${r.read}/${r.reports}` : "—"}</td><td class="muted dp-why" title="${esc(r.related_to.join(", "))}">${r.followed ? "" : esc(r.related_to.map(bare).join(", "))}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">${d.waiting ? "The accounts are being downloaded. They show here as they arrive." : "Add companies to a watchlist (F8) and their accounts show here."}</div>`}
       ${d.without.length ? `<div class="co-src muted">No accounts for ${d.without.map(esc).join(", ")}: funds, private companies, or ones too new to have a full year.</div>` : ""}`;
     body.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => (r.onclick = () => { deepSymbol(r.dataset.s!); again(); }));
     body.querySelectorAll<HTMLElement>("th[data-col]").forEach((h) => (h.onclick = () => { const col = Number(h.dataset.col); sort = { col, up: sort.col === col ? !sort.up : false }; draw(); }));
+    body.querySelectorAll<HTMLElement>(".dp-which").forEach((b) => (b.onclick = () => { which = b.dataset.w as typeof which; draw(); }));
     const ra = body.querySelector<HTMLButtonElement>(".dp-readall");
-    if (ra) ra.onclick = () => { ra.disabled = true; say("Starting the local model…"); api.deepRead(d.rows.map((r) => r.symbol)).then(load).catch((e) => say(String(e))); };
+    if (ra) ra.onclick = () => { ra.disabled = true; say("Starting the local model…"); api.deepRead(rows.map((r) => r.symbol)).then(load).catch((e) => say(String(e))); };
     const st = body.querySelector<HTMLButtonElement>(".dp-stop");
     if (st) st.onclick = () => { api.deepStop().catch(() => undefined); say("Stopping after the part being read"); };
     body.querySelector<HTMLButtonElement>(".dp-getall")!.onclick = async () => {
       let n = 0;
-      for (const r of d.rows) {
+      for (const r of rows) {
         if (!alive()) return;
         say(`Downloading ${r.symbol}'s annual reports…`);
         try { n += await api.deepReports(r.symbol); }

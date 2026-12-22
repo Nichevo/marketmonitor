@@ -186,21 +186,38 @@ impl Store {
         Ok(())
     }
 
-    /// Folds 5-minute bars older than `before` into hourly bars, to keep the file small.
-    pub fn fold_intraday(&mut self, before: i64) -> Result<usize> {
-        let symbols: Vec<String> = {
-            let mut st = self.con.prepare("SELECT DISTINCT symbol FROM bars WHERE interval = '5m' AND t < ?1")?;
-            let rows = st.query_map([before], |r| r.get(0))?;
+    /// Every symbol with bars. Hops from one symbol to the next through the key: reading every
+    /// row would take many seconds with thousands of shares saved.
+    pub fn bar_symbols(&self) -> Result<Vec<String>> {
+        let mut st = self.con.prepare(
+            "WITH RECURSIVE s(x) AS (SELECT MIN(symbol) FROM bars
+                UNION ALL SELECT (SELECT MIN(symbol) FROM bars WHERE symbol > x) FROM s WHERE x IS NOT NULL)
+             SELECT x FROM s WHERE x IS NOT NULL",
+        )?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Folds one symbol's 5-minute bars older than `before` into hourly bars, to keep the file
+    /// small.
+    pub fn fold_intraday(&mut self, symbol: &str, before: i64) -> Result<usize> {
+        let old: Vec<Bar> = {
+            let mut st = self.con.prepare_cached("SELECT t, o, h, l, c, v FROM bars WHERE symbol = ?1 AND interval = '5m' AND t < ?2 ORDER BY t")?;
+            let rows = st.query_map(params![symbol, before], |r| Ok(Bar { t: r.get(0)?, o: r.get(1)?, h: r.get(2)?, l: r.get(3)?, c: r.get(4)?, v: r.get(5)? }))?;
             rows.collect::<std::result::Result<_, _>>()?
         };
-        let mut n = 0;
-        for s in symbols {
-            let old: Vec<Bar> = self.bars(&s, "5m", None)?.into_iter().filter(|b| b.t < before).collect();
-            let hourly = mm_core::bars::fold(&old, 3600);
-            self.put_bars(&s, "60m", &hourly)?;
-            n += self.con.execute("DELETE FROM bars WHERE symbol = ?1 AND interval = '5m' AND t < ?2", params![s, before])?;
+        if old.is_empty() {
+            return Ok(0);
         }
-        Ok(n)
+        self.put_bars(symbol, "60m", &mm_core::bars::fold(&old, 3600))?;
+        Ok(self.con.execute("DELETE FROM bars WHERE symbol = ?1 AND interval = '5m' AND t < ?2", params![symbol, before])?)
+    }
+
+    /// Every download noted: (symbol, interval, when, whether the full history is here).
+    pub fn all_fetched(&self) -> Result<Vec<(String, String, i64, bool)>> {
+        let mut st = self.con.prepare("SELECT symbol, interval, fetched_at, complete FROM history")?;
+        let rows = st.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get::<_, i64>(3)? != 0)))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// Average daily volume over the last `days` daily bars.
@@ -454,11 +471,20 @@ impl Store {
         self.read_events("SELECT json FROM events WHERE symbol != '' AND json LIKE '%\"kind\":\"results\"%' ORDER BY date", [])
     }
 
-    /// Symbols with stored bars of an interval, with how many.
-    pub fn history_symbols(&self, interval: &str) -> Result<Vec<(String, usize)>> {
-        let mut st = self.con.prepare("SELECT symbol, COUNT(*) FROM bars WHERE interval = ?1 GROUP BY symbol")?;
-        let r = st.query_map([interval], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize)))?.collect::<std::result::Result<_, _>>()?;
-        Ok(r)
+    /// Every share in a Congress report, the latest traded first.
+    pub fn congress_symbols(&self) -> Result<Vec<String>> {
+        self.symbols("SELECT symbol FROM congress GROUP BY symbol ORDER BY MAX(traded) DESC, symbol")
+    }
+
+    /// Every symbol with a saved news story, and every company with a date in the calendar.
+    pub fn news_symbols(&self) -> Result<Vec<String>> {
+        self.symbols("SELECT symbol FROM stories UNION SELECT symbol FROM events ORDER BY symbol")
+    }
+
+    fn symbols(&self, sql: &str) -> Result<Vec<String>> {
+        let mut st = self.con.prepare(sql)?;
+        let rows = st.query_map([], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
     /// Saves news stories seen for a symbol (JSON), keyed by story id.
@@ -647,7 +673,10 @@ mod tests {
         let mut s = Store::open_in_memory().unwrap();
         let five: Vec<Bar> = (0..24).map(|i| bar(i * 300, i as f64)).collect();
         s.put_bars("AAA", "5m", &five).unwrap();
-        let removed = s.fold_intraday(3600).unwrap();
+        s.put_bars("BBB", "1d", &five).unwrap();
+        assert_eq!(s.bar_symbols().unwrap(), ["AAA", "BBB"]);
+        assert_eq!(s.fold_intraday("BBB", 3600).unwrap(), 0);
+        let removed = s.fold_intraday("AAA", 3600).unwrap();
         assert_eq!(removed, 12);
         assert_eq!(s.bars("AAA", "5m", None).unwrap().len(), 12);
         let h = s.bars("AAA", "60m", None).unwrap();
@@ -660,6 +689,7 @@ mod tests {
     fn watchlists_and_items() {
         let mut s = Store::open_in_memory().unwrap();
         assert!(s.first_run().unwrap());
+        assert!(s.bar_symbols().unwrap().is_empty());
         let id = s.create_watchlist("Main").unwrap();
         let n = s.add_items(id, &["nvda".into(), "TPE:2330".into(), "private".into(), "NVDA".into(), "Sample Ltd".into()]).unwrap();
         // NVDA twice counts once; "Sample Ltd" is not a valid symbol, so it is kept as an unlisted label.

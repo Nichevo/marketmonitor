@@ -216,9 +216,12 @@ function onQuotes() {
   renderTape();
   const all = [...S.quotes.values()];
   const newest = Math.max(0, ...all.map((q) => q.updated_at));
-  const failing = all.filter((q) => q.error);
+  // Only what is followed: a delisted share opened from the Congress list isn't a problem to fix.
+  const followed = new Set([...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])].map((m) => m.symbol).concat(allWatched()));
+  const live = all.filter((q) => followed.has(q.symbol));
+  const failing = live.filter((q) => q.error);
   const upd = $(".status .upd");
-  upd.textContent = failing.length ? `⚠ ${failing.length}/${all.length} prices failing (${failing[0].error}) · checked ${ago(newest)}` : `prices ${ago(newest)}`;
+  upd.textContent = failing.length ? `⚠ ${failing.length}/${live.length} prices failing (${failing[0].error}) · checked ${ago(newest)}` : `prices ${ago(newest)}`;
   upd.className = failing.length ? "upd err" : "upd";
   upd.title = failing.map((q) => `${q.symbol}: ${q.error}`).join("\n");
   clearTimeout(sparkTimer);
@@ -863,7 +866,7 @@ async function loadSymbol(sym: string, fit: boolean) {
     loadEvents(sym);
     const np = document.querySelector<HTMLElement>("#p-news");
     if (np) renderNewsPane(np, sym, openSymbol);
-    setStatus(chart.bars.length ? `${sym} · ${chart.bars.length} bars of ${chart.bar_label}` : `No prices for ${sym} yet. Check the symbol (try SEARCH ${sym}).`);
+    setStatus(chart.bars.length ? `${sym} · ${chart.bars.length} bars of ${chart.bar_label}` : `No prices found for ${sym}. Check the symbol (try SEARCH ${sym}).`);
   } catch (e) {
     setStatus(`Could not load ${sym}: ${e}`);
   }

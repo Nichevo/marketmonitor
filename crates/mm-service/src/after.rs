@@ -149,11 +149,11 @@ impl Service {
     pub async fn sync_after_prices(&self) -> usize {
         let mut n = 0;
         for sym in self.after_waiting().into_iter().take(PRICES_PER_PASS) {
-            if self.ensure_daily(&sym).await.unwrap_or(false) {
-                n += 1;
-            } else {
-                // Not on Yahoo (delisted, renamed): note it so it isn't asked again soon.
-                let _ = self.store().mark_fetched(&sym, "1d", Utc::now().timestamp(), false);
+            match self.ensure_daily(&sym).await {
+                Ok(got) => n += usize::from(got),
+                // Offline or refused: the rest would fail too. Try again next pass.
+                Err(e) if !crate::mentioned::not_there(&e) => break,
+                Err(_) => {}
             }
             tokio::time::sleep(std::time::Duration::from_millis(700)).await;
         }
@@ -347,15 +347,17 @@ impl Service {
             }
         }
 
-        // Chart signals through each share's history (watched shares and markets, plus every
-        // share with daily prices), over the last 15 years.
+        // Chart signals through each share's history (watched shares, the three main markets and
+        // every share Congress traded), over the last 15 years.
         let since = now - SIGNAL_YEARS * 365 * 86400;
-        let hist = self.store().history_symbols("1d").unwrap_or_default();
-        for (sym, n) in hist {
-            if n < 260 || sym.starts_with('^') && !["^GSPC", "^NZ50", "^AXJO"].contains(&sym.as_str()) {
+        for sym in self.after_symbols() {
+            if sym.starts_with('^') && !["^GSPC", "^NZ50", "^AXJO"].contains(&sym.as_str()) {
                 continue;
             }
             let b = get(&sym);
+            if b.len() < 260 {
+                continue;
+            }
             for (i, name) in signals(&b) {
                 if b[i].t < since {
                     continue;

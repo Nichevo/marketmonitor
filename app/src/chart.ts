@@ -272,7 +272,7 @@ export class Studio {
     const d = this.data;
     if (!d || !d.bars.length) {
       this.main = this.chart.addSeries(LineSeries, { color: C.navy });
-      this.legend.innerHTML = d ? `<span class="muted">No prices yet for ${esc(d.symbol)}. They download in the background; try again in a moment.</span>` : "";
+      this.legend.innerHTML = d ? `<span class="muted">No prices found for ${esc(d.symbol)}. Yahoo may not have it (delisted or renamed), or didn't answer just now.</span>` : "";
       return;
     }
     const intra = this.intraday();

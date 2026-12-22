@@ -30,6 +30,19 @@ pub enum SourceError {
     NoData(String),
 }
 
+impl SourceError {
+    /// The source answered and has nothing for this symbol (delisted, renamed, or an interval it
+    /// doesn't keep), so asking again soon is pointless. Anything else (no network, too many
+    /// requests) is worth another try.
+    pub fn is_final(&self) -> bool {
+        match self {
+            SourceError::BadSymbol(_) | SourceError::NoData(_) => true,
+            SourceError::Status { status, .. } => matches!(status, 400 | 404 | 422),
+            SourceError::Network(_) | SourceError::Parse(_) => false,
+        }
+    }
+}
+
 pub type Result<T> = std::result::Result<T, SourceError>;
 
 /// The HTTP client every source shares: rustls, gzip, a 20-second timeout and a plain browser

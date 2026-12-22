@@ -32,6 +32,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Market health** (`HEALTH`): whether most companies or only a few are behind a rise or fall. The share
   of companies above their 50- and 200-day averages over two years, the index against the average
   company, and new highs and lows, for every market and sector.
+- **Swarm** (`SWARM`, or `SWARM S&P 500`): the Sectors page as a chart. A row for each sector and a dot
+  for each company, placed by its move, sized by its weight, with watched shares ringed.
 - **Sector rotation** (`ROT`): sectors placed by how they did against their market over a longer stretch
   and lately: leading, slipping, lagging or catching up, with their path over the last weeks.
 - **Idea finder** (`FIND NZX, yield > 5, above 200d`): every company in the sixteen markets that fits

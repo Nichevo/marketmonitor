@@ -9,7 +9,7 @@ import { destroyEconomy, renderEconomy } from "./economy";
 import { renderCompany } from "./company";
 import { renderCongress, renderCongressBox } from "./congress";
 import { renderAfter } from "./after";
-import { PERIODS, pickMarket, renderMarketPage, renderSectorPage, type MarketPage } from "./markets";
+import { M, PERIODS, save as saveMarket, pickMarket, renderMarketPage, renderSectorPage, type MarketPage } from "./markets";
 import { askFinder, renderFindPage, renderHealthPage, renderRotationPage } from "./health";
 import { digSymbol, renderAlerts, renderMove, renderPeers, renderPeople, renderWhy, startAlert, D, type DigPage } from "./dig";
 import { destroyG2, g2Open, g2Pane, g2State, g2Style, mountG2, setG2 } from "./chart2";
@@ -1109,6 +1109,7 @@ function renderHelp(el: HTMLElement) {
     ["CONG / CONG NVDA / CONG smith", "US Congress members' share trades: all, one share, or one member"],
     ["MKT / MKT S&P 500", "The companies in a market: weight, change over a period, and how much each added to the index's move"],
     ["SECT / SECT NZX 50", "Sectors: totals up or down over a period, the companies in each, and private companies beside them"],
+    ["SWARM / SWARM S&P 500", "Every company as a dot, by sector and by how far it moved; bigger dots weigh more in the index"],
     ["HEALTH / HEALTH NZX 50", "Whether most companies or only a few are behind a market's rise or fall, over two years, for every market"],
     ["ROT / ROT S&P 500", "Sector rotation: which sectors are gaining or losing ground on their market"],
     ["FIND NZX, yield > 5, above 200d", "Idea finder: every company in the 16 markets that fits. FIND alone opens it with ready-made ideas"],
@@ -1217,6 +1218,7 @@ async function run(raw: string) {
       case "CONG": case "CONGRESS": case "POL": congArg = arg.trim(); return show("cong");
       case "MKT": case "MARKET": case "MARKETS": case "MEMBERS": return U.trim() ? openMarket(arg.trim()) : show("mkt");
       case "SECT": case "SECTOR": case "SECTORS": case "PRIVATE": return U.trim() ? openMarket(arg.trim(), "sect") : show("sect");
+      case "SWARM": case "BEESWARM": M.swarm = true; saveMarket(); return U.trim() ? openMarket(arg.trim(), "sect") : show("sect");
       case "HEALTH": case "BREADTH": return U.trim() ? openMarket(arg.trim(), "health") : show("health");
       case "ROT": case "ROTATION": return U.trim() ? openMarket(arg.trim(), "rot") : show("rot");
       case "FIND": case "IDEAS": case "SCREEN": askFinder(arg); return show("find");

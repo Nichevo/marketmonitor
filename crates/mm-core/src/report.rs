@@ -68,6 +68,36 @@ pub fn chunks(pages: &[String], max_chars: usize) -> Vec<Chunk> {
     out
 }
 
+/// The pages of a US annual report worth a careful read: what the business does and how
+/// management explains the year. The accounts and the long legal parts are blanked, so page
+/// numbers stay right. A report whose parts can't be found is returned whole.
+pub fn main_part(pages: &[String]) -> Vec<String> {
+    let heading = |line: &str| -> Option<String> {
+        let l = line.trim().to_lowercase();
+        let rest = l.strip_prefix("item").filter(|_| l.len() < 160)?.trim_start();
+        let n: String = rest.chars().take_while(|c| c.is_ascii_alphanumeric()).collect();
+        n.starts_with(|c: char| c.is_ascii_digit()).then_some(n)
+    };
+    let found: Vec<Vec<String>> = pages.iter().map(|p| p.lines().filter_map(heading).collect()).collect();
+    // A page naming many items is the table of contents.
+    let from = found.iter().take(12).rposition(|h| h.len() >= 6).map_or(0, |i| i + 1);
+    let page_of = |item: &str, after: usize| (after..pages.len()).find(|i| found[*i].iter().any(|h| h == item));
+    let range = |start: &str, end: &[&str]| -> Option<(usize, usize)> {
+        let s = page_of(start, from)?;
+        let e = end.iter().filter_map(|x| page_of(x, s)).min()?;
+        (e > s).then_some((s, e))
+    };
+    // 10-K: business, then management's discussion. 20-F: the company, then its review.
+    let parts = match (range("1", &["1a", "1b", "2"]), range("7", &["8"])) {
+        (Some(a), Some(b)) => vec![a, b],
+        _ => match range("4", &["6"]) {
+            Some(a) => vec![a],
+            None => return pages.to_vec(),
+        },
+    };
+    pages.iter().enumerate().map(|(i, p)| if parts.iter().any(|(s, e)| i >= *s && i <= *e) { p.clone() } else { String::new() }).collect()
+}
+
 fn floor_char(s: &str, mut i: usize) -> usize {
     while i > 0 && !s.is_char_boundary(i) {
         i -= 1;
@@ -240,6 +270,26 @@ mod tests {
         assert!(c.iter().all(|x| x.text.len() <= 70), "{c:?}");
         assert!(c.iter().filter(|x| x.first == 4).count() >= 2);
         assert_eq!(c.iter().map(|x| x.text.matches('c').count()).sum::<usize>(), 120);
+    }
+
+    #[test]
+    fn the_parts_worth_reading() {
+        let p = |s: &str| s.to_string();
+        let report = vec![
+            p("Annual report\nItem 1. Business 3\nItem 1A. Risk Factors 9\nItem 2. Properties\nItem 3. Legal\nItem 7. Management's Discussion 20\nItem 8. Accounts 40"),
+            p("Item 1. Business\nWe make widgets"),
+            p("More about widgets"),
+            p("Item 1A. Risk Factors\nMany"),
+            p("Even more risks"),
+            p("ITEM 7. MANAGEMENT'S DISCUSSION\nRevenue rose"),
+            p("Item 8. Financial Statements"),
+            p("Notes"),
+        ];
+        let m = main_part(&report);
+        assert_eq!(m.iter().map(|x| !x.is_empty()).collect::<Vec<_>>(), [false, true, true, true, false, true, true, false]);
+        assert_eq!(chunks(&m, 10_000)[0].first, 2);
+        let other = vec![p("Chair's letter"), p("Results")];
+        assert_eq!(main_part(&other), other);
     }
 
     #[test]

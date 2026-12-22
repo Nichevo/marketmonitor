@@ -2,7 +2,7 @@
 // random walks from a fixed seed. The desktop app never uses this file.
 
 import { COUNTRIES_SHAPES } from "./worldmap";
-import type { Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
+import type { DeepList, DeepUnit, DeepView, Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 
 const MARKETS = [
   ["^NZ50", "NZX 50", "Asia-Pacific"], ["^AXJO", "ASX 200", "Asia-Pacific"], ["^N225", "Nikkei 225", "Asia-Pacific"],
@@ -323,6 +323,12 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "correlations": return demoCorr(a.query);
     case "mix": return demoMix(a.query);
     case "vs_market": return demoVs(a.query);
+    case "deep": return demoDeep(a.symbol);
+    case "deep_parts": return false;
+    case "deep_reports": fire("deep-status", "Made-up reports for the browser demo"); return 0;
+    case "deep_read": fire("deep-read", "Reading reports works in the desktop app"); return;
+    case "deep_stop": return;
+    case "deep_list": return demoDeepList();
     case "reports": return [DEMO_REPORT];
     case "report": return { row: DEMO_REPORT, summary: DEMO_SUMMARY };
     case "report_page": return `Page ${a.page} of the demo report.\nRevenue was 35.5 billion, up from 30.2 billion.\nMade-up text for the browser demo.`;
@@ -678,6 +684,65 @@ const DEMO_SUMMARY = {
   risks: [{ text: "Export rules could limit sales to one region", page: 47, checked: true }, { text: "Customer concentration: top five are 61% of sales", page: 52, checked: false }],
   tone: "confident, a little cautious",
 };
+
+/** Fourteen made-up years for a made-up company. `n` changes its size and shape. */
+function demoDeep(symbol: string, n = 0): DeepView {
+  const grow = [0.06, 0.09, -0.04, 0.12, 0.15, 0.08, 0.02, -0.07, 0.21, 0.18, 0.11, 0.05, 0.18];
+  const years = Array.from({ length: 14 }, (_, i) => ({ label: `FY${2013 + i}`, end: `${2013 + i}-06-30`, source: i === 13 ? "Yahoo" : "SEC", url: null }));
+  const revenue = [9.8e9 / (1 + n)];
+  grow.forEach((g, i) => revenue.push(revenue[i] * (1 + g - n * 0.012)));
+  const each = (f: (r: number, i: number) => number) => revenue.map(f);
+  const margin = (i: number) => 0.14 + i * 0.009 - (i === 7 ? 0.05 : 0) - n * 0.02;
+  const op = each((r, i) => r * margin(i)), net = op.map((x) => x * 0.77), free = each((r, i) => r * (margin(i) * 0.8 - (i === 8 ? 0.06 : 0)));
+  const shares = each((_, i) => 2.2e9 * (1 - i * 0.008));
+  const line = (key: string, label: string, group: string, unit: DeepUnit, values: (number | null)[], about: string | null = null) => ({ key, label, group, unit, about, values });
+  const change = (v: number[]) => v.map((x, i) => (i && v[i - 1] > 0 ? x / v[i - 1] - 1 : null));
+  const rows = [
+    line("revenue", "Revenue", "Sales and profit", "money", revenue), line("revenue_growth", "Revenue growth", "Sales and profit", "percent", change(revenue), "On the year before"),
+    line("operating_profit", "Operating profit", "Sales and profit", "money", op, "Before interest and tax"), line("net_profit", "Net profit", "Sales and profit", "money", net),
+    line("operating_margin", "Operating margin", "Margins", "percent", each((_, i) => margin(i))),
+    line("research", "Research and development", "Where the money goes", "money", each((r, i) => r * (0.08 + i * 0.002))),
+    line("free_cash", "Free cash flow", "Cash", "money", free, "Cash from the business less capital spending"),
+    line("net_cash", "Net cash", "What it owns and owes", "money", each((r, i) => r * (-0.2 + i * 0.029)), "Cash and short investments less debt"),
+    line("eps", "Earnings per share", "For each share", "each", net.map((x, i) => x / shares[i]), "On today's share count after splits"),
+    line("dividend", "Dividend per share", "For each share", "each", each((_, i) => 0.3 + i * 0.051)), line("shares", "Shares", "For each share", "shares", shares),
+    line("return_on_capital", "Return on capital", "How well it uses money", "percent", each((_, i) => margin(i) * 0.9), "Operating profit after tax against equity plus debt"),
+    line("staff", "Staff", "People", "count", each((_, i) => 21000 + i * 1450 - (i === 7 ? 2600 : 0))),
+  ];
+  const parts = (names: string[], from: number[], drift: number[]) => {
+    const mix = revenue.map((_, i) => { const w = from.map((x, k) => Math.max(0.01, x + drift[k] * i)); const t = w.reduce((p, q) => p + q, 0); return w.map((x) => x / t); });
+    return names.map((name, k) => ({ name, values: revenue.map((r, i) => (i < 4 ? null : r * mix[i][k])) }));
+  };
+  const span = (a: number, b: number) => ({
+    from: years[a].label, to: years[b].label, years: b - a, revenue_growth: (revenue[b] / revenue[a]) ** (1 / (b - a)) - 1, eps_growth: ((net[b] / shares[b]) / (net[a] / shares[a])) ** (1 / (b - a)) - 1,
+    operating_margin_then: margin(a), operating_margin_now: margin(b), free_cash_margin_now: free[b] / revenue[b], return_on_capital: margin(b) * 0.9, shares_change: shares[b] / shares[a] - 1, net_cash: revenue[b] * 0.177, loss_years: 0, down_years: n > 2 ? 3 : 1,
+  });
+  const s = symbol.toUpperCase();
+  return {
+    symbol: s, name: `${s} (made-up figures)`, currency: "USD", years, rows,
+    findings: [
+      { year: "FY2026", tone: "good", weight: 3, text: "Revenue rose 18% to $28.2B, the fastest since FY2023." }, { year: "FY2026", tone: "good", weight: 2, text: "Operating margin reached 25.7%, the highest of the 14 years." },
+      { year: "FY2023", tone: "good", weight: 3, text: "Revenue rose 18% after a jump of 21% the year before." }, { year: "FY2021", tone: "bad", weight: 2, text: "Revenue fell 7% and free cash flow fell 17%: capital spending almost doubled." },
+      { year: "FY2020", tone: "bad", weight: 4, text: "Operating margin dropped 4.1 points to 15.3%." }, { year: "FY2020", tone: "note", weight: 1, text: "Staff fell by 1,150." },
+      { year: "FY2016", tone: "note", weight: 1, text: "Net debt became net cash the year after." },
+    ],
+    splits: [
+      { title: "Sales by division", unit: null, parts: parts(["Machines", "Service and parts", "Software"], [0.72, 0.22, 0.06], [-0.012, 0.004, 0.014]) },
+      { title: "Sales by region", unit: null, parts: parts(["North America", "Europe", "Asia Pacific", "Other"], [0.48, 0.27, 0.2, 0.05], [-0.006, -0.004, 0.013, 0]) },
+    ],
+    notes: [{ year: "FY2020", kind: "change", text: "Closed two older factories and moved the work to a new site.", source: "FY2020 annual report", page: 12 }],
+    reports: years.slice(-6).map((y, i) => ({ id: 1, year: y.label, title: `${y.label} annual report`, pages: 96 + i * 4, read_at: i > 3 ? 1797801000 : null, summary: i > 3 ? DEMO_SUMMARY : null })),
+    ten: span(3, 13), five: span(8, 13), share_splits: ["2 for 1 in FY2019"], sec: true, fetched_at: 1797800000, note: null,
+  };
+}
+
+function demoDeepList(): DeepList {
+  const rows = ["EXA", "EXB", "EXC.NZ", "EXD", "EXE", "EXF.AX"].map((s, i) => {
+    const d = demoDeep(s, i);
+    return { symbol: s, name: `Example company ${i + 1}`, currency: "USD", years: 14, stretch: d.ten, revenue: d.rows[0].values, reports: i % 3 ? 10 : 6, read: i % 3 ? 0 : 2 };
+  });
+  return { rows, waiting: 2, without: ["EXFUND"], reading: false };
+}
 
 // Made-up company details for the watchlist columns in the browser demo.
 // ── Made-up model readings for the browser demo ───────────────────────────

@@ -86,7 +86,7 @@ function points(title: string, list: ReportPoint[]): string {
   return `<h5>${esc(title)}</h5><ul>${list.map((x) => `<li>${esc(x.text)}${pageLink(x.page, x.checked)}</li>`).join("")}</ul>`;
 }
 
-function summaryHtml(s: ReportSummary): string {
+export function summaryHtml(s: ReportSummary): string {
   const figs = s.figures.length
     ? `<table class="t rp-fig"><thead><tr><th>FIGURE</th><th class="num">THIS PERIOD</th><th class="num">BEFORE</th><th class="num">CHANGE</th><th>PAGE</th></tr></thead><tbody>
       ${s.figures.map((f) => `<tr><td>${esc(f.measure)}</td><td class="num"><b>${esc(f.this)}</b></td><td class="num muted">${esc(f.last)}</td><td class="num">${esc(f.change)}</td><td>${pageLink(f.page, f.checked)}</td></tr>`).join("")}</tbody></table>`

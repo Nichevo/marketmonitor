@@ -2379,6 +2379,7 @@ dependencies = [
  "chrono",
  "chrono-tz",
  "mm-core",
+ "quick-xml",
  "regex",
  "reqwest 0.12.28",
  "serde",

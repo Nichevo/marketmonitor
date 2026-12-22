@@ -15,6 +15,7 @@ import { renderValuePage } from "./valuemap";
 import { renderRacePage } from "./race";
 import { renderMine } from "./mine";
 import { renderDays } from "./days";
+import { DP, deepSymbol, renderDeep } from "./deep";
 import { askFinder, renderFindPage, renderHealthPage, renderRotationPage } from "./health";
 import { MARKET, digSymbol, renderAlerts, renderMove, renderPeers, renderPeople, renderWhy, startAlert, D, type DigPage } from "./dig";
 import { destroyG2, g2Open, g2Pane, g2State, g2Style, mountG2, setG2 } from "./chart2";
@@ -28,7 +29,7 @@ import type { WatchInfo } from "./types";
 import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, setYearBars, sortValue, sorted, yearBars, yearWords } from "./watchcols";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | MarketPage | DigPage;
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | MarketPage | DigPage;
 
 const S = {
   info: null as AppInfo | null,
@@ -361,6 +362,14 @@ function openDig(typed: string, page: DigPage) {
   show(page);
 }
 
+/** Years of one company's accounts and reports; with nothing typed, for the share on the chart. */
+function openDeep(typed: string) {
+  const sym = typed.trim() ? resolveSymbol(typed.trim(), fixedSymbols()) : S.symbol;
+  if (typed.trim() && MARKET.test(sym)) return setStatus(`${label(sym)} is not a company. Type a share, such as DEEP NVDA, or DEEP ALL.`);
+  deepSymbol(MARKET.test(sym) ? "" : sym);
+  show("deep");
+}
+
 /** What CONG was typed with (a ticker or a member's name), for the next Congress page. */
 let congArg = "";
 
@@ -378,9 +387,9 @@ let ecoView: EcoView | undefined;
  *  index, the share last looked into. */
 function openScreens() {
   closeMenu();
-  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: "MINE" };
+  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: "MINE", deep: DP.symbol ? "DEEP" : "DEEP ALL" };
   const company = (s: string) => !MARKET.test(resolveSymbol(s, fixedSymbols()));
-  const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.symbol;
+  const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.view === "deep" && DP.symbol ? DP.symbol : S.symbol;
   // The Economy and list pages keep which view they are on in localStorage.
   const eco = () => { try { return JSON.parse(localStorage.getItem("mm.eco") ?? "{}").view ?? "brief"; } catch { return "brief"; } };
   const now = S.view === "eco" ? (eco() === "map" ? "MAP" : `ECON ${eco().toUpperCase()}`) : S.view === "risk" ? (localStorage.getItem("mm.risk.tab") ?? "corr").toUpperCase() : here[S.view] ?? "";
@@ -408,9 +417,10 @@ function show(v: View) {
   else if (v === "settings") renderSettings(el);
   else if (v === "cal") renderCalendar(el, { openSymbol, setStatus });
   else if (v === "news") renderNewsView(el, S.symbol, openSymbol);
-  else if (v === "co") renderCompany(el, coSymbol || S.symbol, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
+  else if (v === "co") renderCompany(el, coSymbol || S.symbol, { openSymbol, setStatus, openDeep }).catch((e) => setStatus(String(e)));
   else if (v === "cong") { renderCongress(el, { openSymbol, setStatus }, congArg).catch((e) => setStatus(String(e))); congArg = ""; }
   else if (v === "mine") renderMine(el, { openSymbol, setStatus, openWhy: (s, p) => { D.period = p; localStorage.setItem("mm.dig.period", p); openDig(s, "why"); } }).catch((e) => setStatus(String(e)));
+  else if (v === "deep") renderDeep(el, { openSymbol, setStatus, openCompany, fixed: fixedSymbols() }).catch((e) => setStatus(String(e)));
   else if (v === "after") renderAfter(el, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
   else if (v === "risk") { renderRisk(el, { openSymbol, setStatus }, riskLists(), S.list, riskTab).catch((e) => setStatus(String(e))); riskTab = undefined; }
   else if (v === "mkt") renderMarketPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
@@ -595,7 +605,7 @@ async function contextMenu(e: MouseEvent) {
   const items: ([string, () => void] | null)[] = [];
   if (sym) {
     items.push([`Open chart`, () => openSymbol(sym)]);
-    if (!/[\^=]|-USD$|\.NYB$/.test(sym)) items.push([`Company details`, () => openCompany(sym)], [`Why did it move?`, () => openDig(sym, "why")], [`Closest rivals`, () => openDig(sym, "peers")], [`Insiders and analysts`, () => openDig(sym, "people")], [`Expected move`, () => openDig(sym, "move")]);
+    if (!/[\^=]|-USD$|\.NYB$/.test(sym)) items.push([`Company details`, () => openCompany(sym)], [`Ten years in detail`, () => openDeep(sym)], [`Why did it move?`, () => openDig(sym, "why")], [`Closest rivals`, () => openDig(sym, "peers")], [`Insiders and analysts`, () => openDig(sym, "people")], [`Expected move`, () => openDig(sym, "move")]);
     if (/^\^|^(ES|NQ)=F$|^000300\.SS$/.test(sym) && sym !== "^VIX") items.push([`Companies in this market`, () => openMarket(sym)]);
     items.push([`Year by day`, () => openDig(sym, "days")]);
     const pinned = S.pins.find((p) => p.symbol === sym);
@@ -1192,6 +1202,7 @@ function renderHelp(el: HTMLElement) {
     ["ROT / ROT S&P 500", "Sector rotation: which sectors are gaining or losing ground on their market"],
     ["FIND NZX, yield > 5, above 200d", "Idea finder: every company in the 16 markets that fits. FIND alone opens it with ready-made ideas"],
     ["WHY NVDA / WHY NVDA 1M", "Why did it move? How much was the market, its sector and itself, with results, ratings and news from then"],
+    ["DEEP NVDA / DEEP ALL", "Ten years and more of a company's accounts, what changed each year, sales by division and region, and its annual reports; ALL puts every company you follow side by side"],
     ["PEERS NVDA", "A company beside its closest rivals, private ones included"],
     ["INS NVDA", "Insiders' buying and selling, and analysts' rating changes"],
     ["MOVE NVDA", "How far option prices say a US share could move, and on its next results"],
@@ -1220,6 +1231,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>Market models.</b> All worked out on this PC from saved daily prices. The REGIME box reads each market as calm, normal or stressed with a hidden Markov model fitted on about ten years of daily moves (markets set in Settings), with the last year as a coloured strip. Watchlist columns VOL (how jumpy a share is now, EWMA) and STRETCH (how far the price sits from its own six-month mean in usual spreads, Ornstein-Uhlenbeck; * when it has been trending rather than pulled back), and VS MKT 1M / 1Y (lead over the market in percentage points); COLS has Risk and Vs market presets. The chart's KALMAN line is a smooth trend with less lag than a moving average; VS MKT draws the S&amp;P 500 (or the home market) starting at the share's price at the left edge, so above the line means ahead of the market since then. VS lists every share against the market; CORR shows correlations now, a year ago and usually; MIX suggests mixes. Suggestions from past prices, not advice; prices only, no dividends.</p>
     <p><b>Markets (MKT) and sectors (SECT).</b> Pick a market and a period from a day to five years. MKT lists every company in the index with its weight, change and the percentage points it added to or took off the index, and what pushed the market up or pulled it down most, as bars that build up to the index's move (by company or by sector) or as a list; click a sector to narrow the list. SECT adds up each sector: its move, what its companies are worth and gained or lost, risers and fallers, best and worst; click a sector for its companies, with private companies in the same line of business underneath. The bottom grid compares sectors across markets. Also: MKT on the chart studio, or right-click an index. Index makers don't publish full weights for free, so the biggest companies' weights come from index funds and the rest are estimated from company size. Private companies' prices are Yahoo's estimates from private share sales and funding rounds: about a hundred companies, mostly in the US, none in New Zealand.</p>
     <p><b>My shares (MINE).</b> Copy your holdings table from a spreadsheet, headings included, and paste it in. Shares with a ticker and units are priced live in NZ dollars; funds and cash keep the value pasted. Each gain is split into the market's part (the index's move times how closely the share follows it), the sector's, the company's own, and the exchange rate. Click a share for its own split, double-click for its chart. MIX marks a company, sector, currency or platform over your limit. HIDE AMOUNTS leaves only percentages. Past periods assume you held today's units throughout, and leave out dividends. Holdings are kept only in this PC's database; EDIT can delete them.</p>
+    <p><b>Ten years in detail (DEEP).</b> The accounts of every company you follow come in by themselves: up to 15 years from the SEC for companies that file there, or from a file in data\\history made from a company's annual reports, with Yahoo's four years filling any gap. DOWNLOAD 10 YEARS fetches the annual reports themselves (put a contact email in F9 first: the SEC asks for one), and READ has the model on this PC go through each and compare it with the year before. That is slow, some minutes a report, and can be stopped and carried on later.</p>
     <p><b>One share looked into (WHY, PEERS, INS, MOVE).</b> WHY splits a move into the market's part (the index's move times how strongly the share followed it over a year), its sector's part and its own, and lists what happened around then; things near a move are not proof they caused it. PEERS puts a company beside the ones in its industry nearest in size. INS shows insiders' trades and analysts' changes; Yahoo has these mainly for US shares. MOVE reads US option prices: how far the market thinks a share could go, never which way.</p>
     <p><b>Health (HEALTH), rotation (ROT) and ideas (FIND).</b> HEALTH calls a move broad when at least 6 in 10 companies went the same way and the average company made most of it, and narrow when fewer than half did. ROT places each sector by how it did against its market over a longer stretch (left to right) and lately (down to up). FIND reads conditions separated by commas: a market, a sector, <code>yield &gt; 5</code>, <code>fpe &lt; 15</code>, <code>1Y &gt; 20</code>, <code>above 200d</code>, <code>buy</code>, <code>sort yield</code>; press WORDS for all of them.</p>
     <p><b>What happened next (AFTER).</b> Pick a kind of event and see what the share typically did over the next week, month, 3 months, 6 months and year, against its market (S&amp;P 500 for US shares, NZX 50 for NZ, ASX 200 for Australia). Events: US Congress members' buys and sells (from the day they were reported, and from the member's own trade date, broken down by member, party, chamber, size); company results that beat or missed; US company announcements by type (SEC 8-K: results, bosses changing, takeovers, major agreements, restatements...); chart signals (RSI, moving-average crosses, 52-week highs and lows); and news stories by kind. Every figure shows how many cases it rests on; under 30, or when the result could easily be chance, it is faded and says so. Prices for every share involved download in the background (daily only). US announcements come from the SEC; set <code>sec_contact</code> in Settings to an email the SEC can reach if it refuses (it asks programs to name a contact), or <code>sec</code> to <code>off</code>. Past patterns, not predictions.</p>
@@ -1316,6 +1328,9 @@ async function run(raw: string) {
         if (PERIODS.includes(per)) { D.period = per; localStorage.setItem("mm.dig.period", per); }
         return openDig(PERIODS.includes(per) ? sym : arg, "why");
       }
+      case "DEEP": case "ACCOUNTS": case "HISTORY":
+        if (U.trim() === "ALL") { deepSymbol(""); return show("deep"); }
+        return openDeep(arg);
       case "PEERS": case "PEER": case "RIVALS": return openDig(arg, "peers");
       case "INS": case "INSIDERS": case "INSIDER": case "ANALYSTS": return openDig(arg, "people");
       case "MOVE": case "OPT": case "OPTIONS": return openDig(arg, "move");

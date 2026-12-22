@@ -44,11 +44,14 @@ pub struct ReportRow {
     pub summary: Option<String>,
     pub model: Option<String>,
     pub read_at: Option<i64>,
+    /// The financial year an annual report covers ("FY2031"), when known.
+    #[serde(default)]
+    pub year: Option<String>,
 }
 
 impl ReportRow {
     fn from_row(r: &rusqlite::Row) -> rusqlite::Result<Self> {
-        Ok(Self { id: r.get(0)?, symbol: r.get(1)?, title: r.get(2)?, file: r.get(3)?, added_at: r.get(4)?, pages: r.get(5)?, summary: r.get(6)?, model: r.get(7)?, read_at: r.get(8)? })
+        Ok(Self { id: r.get(0)?, symbol: r.get(1)?, title: r.get(2)?, file: r.get(3)?, added_at: r.get(4)?, pages: r.get(5)?, summary: r.get(6)?, model: r.get(7)?, read_at: r.get(8)?, year: r.get(9)? })
     }
 }
 
@@ -130,6 +133,10 @@ impl Store {
              CREATE TABLE IF NOT EXISTS stories(symbol TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, json TEXT NOT NULL,
                 PRIMARY KEY(symbol, id)) WITHOUT ROWID;",
         )?;
+        // Added later: databases from before it lack the column.
+        if con.prepare("SELECT year FROM reports LIMIT 0").is_err() {
+            con.execute("ALTER TABLE reports ADD COLUMN year TEXT", [])?;
+        }
         con.pragma_update(None, "foreign_keys", "ON")?;
         con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema', ?1)", [SCHEMA_VERSION.to_string()])?;
         Ok(Self { con })
@@ -516,9 +523,15 @@ impl Store {
         Ok(self.con.last_insert_rowid())
     }
 
+    /// Notes which financial year a report covers.
+    pub fn set_report_year(&mut self, id: i64, year: &str) -> Result<()> {
+        self.con.execute("UPDATE reports SET year = ?2 WHERE id = ?1", params![id, year])?;
+        Ok(())
+    }
+
     /// A company's reports, newest first, without their text.
     pub fn reports(&self, symbol: &str) -> Result<Vec<ReportRow>> {
-        let mut st = self.con.prepare("SELECT id, symbol, title, file, added_at, json_array_length(pages), summary, model, read_at FROM reports WHERE symbol = ?1 ORDER BY added_at DESC")?;
+        let mut st = self.con.prepare("SELECT id, symbol, title, file, added_at, json_array_length(pages), summary, model, read_at, year FROM reports WHERE symbol = ?1 ORDER BY added_at DESC")?;
         let rows = st.query_map([symbol], ReportRow::from_row)?;
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
@@ -526,7 +539,7 @@ impl Store {
     pub fn report(&self, id: i64) -> Result<Option<ReportRow>> {
         Ok(self
             .con
-            .query_row("SELECT id, symbol, title, file, added_at, json_array_length(pages), summary, model, read_at FROM reports WHERE id = ?1", [id], ReportRow::from_row)
+            .query_row("SELECT id, symbol, title, file, added_at, json_array_length(pages), summary, model, read_at, year FROM reports WHERE id = ?1", [id], ReportRow::from_row)
             .optional()?)
     }
 
@@ -627,6 +640,8 @@ mod tests {
         assert_eq!(r[0].pages, 2);
         assert!(r[0].summary.is_none());
         s.set_report_summary(id, "{}", "m", 20).unwrap();
+        s.set_report_year(id, "FY2031").unwrap();
+        assert_eq!(s.report(id).unwrap().unwrap().year.as_deref(), Some("FY2031"));
         assert_eq!(s.report(id).unwrap().unwrap().read_at, Some(20));
         assert_eq!(s.report_pages(id).unwrap().unwrap(), r#"["page one","page two"]"#);
         s.delete_report(id).unwrap();

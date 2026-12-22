@@ -20,6 +20,25 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 /// One report is read at a time.
 static READING: AtomicBool = AtomicBool::new(false);
+/// Set to stop the report being read, and any waiting, at the next step.
+static STOP: AtomicBool = AtomicBool::new(false);
+
+/// Asks the reader to stop after the part it is on.
+pub fn stop_reading() {
+    STOP.store(true, Ordering::SeqCst);
+}
+
+pub(crate) fn clear_stop() {
+    STOP.store(false, Ordering::SeqCst);
+}
+
+pub(crate) fn stopped() -> bool {
+    STOP.load(Ordering::SeqCst)
+}
+
+pub(crate) fn is_reading() -> bool {
+    READING.load(Ordering::SeqCst)
+}
 
 const CHUNK_CHARS: usize = 14_000;
 const MAX_BYTES: u64 = 120 * 1024 * 1024;
@@ -60,7 +79,7 @@ pub fn title_from_file(path: &Path) -> String {
     if t.is_empty() { "Report".into() } else { t.chars().take(80).collect() }
 }
 
-fn safe_name(s: &str) -> String {
+pub(crate) fn safe_name(s: &str) -> String {
     s.chars().map(|c| if c.is_ascii_alphanumeric() || c == '.' || c == '-' { c } else { '_' }).take(60).collect()
 }
 
@@ -253,7 +272,8 @@ impl Service {
         }
         let _busy = Busy;
         let row = self.store().report(id)?.ok_or_else(|| anyhow!("no such report"))?;
-        let pages = self.pages(id)?;
+        // Annual reports from the SEC run to hundreds of pages: read the parts that explain the year.
+        let pages = if row.file.ends_with(".txt") { report::main_part(&self.pages(id)?) } else { self.pages(id)? };
         let base = self.ollama_base()?;
         let model = self.report_model(&base).await?;
         let company = self.store().quote(&row.symbol).ok().flatten().and_then(|q| q.name).unwrap_or_else(|| row.symbol.clone());
@@ -264,6 +284,9 @@ impl Service {
         let say = |step: usize, note: String| progress(Progress { id, step, of, note, done: false, error: None });
         let mut facts: Vec<Value> = vec![];
         for (i, c) in parts.iter().enumerate() {
+            if stopped() {
+                bail!("stopped");
+            }
             say(i, format!("Reading pages {}-{} with {model}", c.first, c.last));
             let body = ollama::chat_body(&model, SYSTEM, &map_prompt(&company, c, parts.len(), i + 1), &facts_schema(), 16_384);
             match ollama::chat_json(&self.client, &base, &body).await {
@@ -285,7 +308,12 @@ impl Service {
             .reports(&row.symbol)?
             .into_iter()
             .filter(|r| r.id != id && r.summary.is_some())
-            .max_by_key(|r| r.read_at)
+            // With years known, the one before this; otherwise the last one read.
+            .filter(|r| match (&row.year, &r.year) {
+                (Some(y), Some(o)) => o < y,
+                _ => true,
+            })
+            .max_by_key(|r| (r.year.clone(), r.read_at))
             .and_then(|r| serde_json::from_str(r.summary.as_deref().unwrap_or("")).ok());
         say(parts.len(), "Writing the summary".into());
         let body = ollama::chat_body(&model, SYSTEM, &reduce_prompt(&company, &row.title, &facts, previous.as_ref()), &summary_schema(), 24_576);

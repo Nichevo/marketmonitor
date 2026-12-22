@@ -12,6 +12,7 @@ pub mod ollama;
 pub mod people;
 pub mod profile;
 pub mod sec;
+pub mod sec_reports;
 pub mod worldmodel;
 pub mod stooq;
 pub mod yahoo;

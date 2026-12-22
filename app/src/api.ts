@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { DeepList, DeepView, HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -64,6 +64,12 @@ export const api = {
   mix: (query: MixQuery) => call<MixView>("mix", { query }),
   vsMarket: (query: { symbols: string[]; period?: number; own_market?: boolean }) => call<VsView>("vs_market", { query }),
   forecast: (inputs: ForecastInputs) => call<Forecast>("forecast", { inputs }),
+  deep: (symbol: string, refresh = false) => call<DeepView>("deep", { symbol, refresh }),
+  deepParts: (symbol: string) => call<boolean>("deep_parts", { symbol }),
+  deepReports: (symbol: string) => call<number>("deep_reports", { symbol }),
+  deepRead: (symbols: string[]) => call<void>("deep_read", { symbols }),
+  deepStop: () => call<void>("deep_stop"),
+  deepList: () => call<DeepList>("deep_list"),
   reports: (symbol: string) => call<ReportRow[]>("reports", { symbol }),
   addReport: (symbol: string, path: string) => call<ReportRow>("add_report", { symbol, path }),
   report: (id: number) => call<ReportDetail>("report", { id }),

@@ -453,3 +453,23 @@ export interface AlertsView {
   rules: AlertRule[]; log: { at: number; kind: string; symbol: string; title: string; body: string }[]; prefs: AlertPrefs;
   own: [string, string | null, number][]; lists: [number, string][]; paused_until: number; quiet: boolean; waiting: number;
 }
+
+/** One company's accounts over many years (DEEP). Percentages are fractions: 0.18 is 18%. */
+export type DeepUnit = "money" | "each" | "shares" | "count" | "percent" | "times" | "days";
+export interface DeepYear { label: string; end: string; source: string; url: string | null }
+export interface DeepLine { key: string; label: string; group: string; unit: DeepUnit; about: string | null; values: (number | null)[] }
+export interface DeepFinding { year: string; tone: "good" | "bad" | "note"; weight: number; text: string }
+export interface DeepSplit { title: string; unit: DeepUnit | null; parts: { name: string; values: (number | null)[] }[] }
+export interface DeepNote { year: string; kind: string; text: string; source: string | null; page: number | null }
+export interface DeepReport { id: number; year: string | null; title: string; pages: number; read_at: number | null; summary: ReportSummary | null }
+export interface DeepStretch {
+  from: string; to: string; years: number; revenue_growth: number | null; eps_growth: number | null;
+  operating_margin_then: number | null; operating_margin_now: number | null; free_cash_margin_now: number | null;
+  return_on_capital: number | null; shares_change: number | null; net_cash: number | null; loss_years: number; down_years: number;
+}
+export interface DeepView {
+  symbol: string; name: string; currency: string; years: DeepYear[]; rows: DeepLine[]; findings: DeepFinding[]; splits: DeepSplit[]; notes: DeepNote[];
+  reports: DeepReport[]; ten: DeepStretch | null; five: DeepStretch | null; share_splits: string[]; sec: boolean; fetched_at: number | null; note: string | null;
+}
+export interface DeepRow { symbol: string; name: string; currency: string; years: number; stretch: DeepStretch | null; revenue: (number | null)[]; reports: number; read: number }
+export interface DeepList { rows: DeepRow[]; waiting: number; without: string[]; reading: boolean }

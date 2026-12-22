@@ -558,6 +558,12 @@ impl Store {
         Ok(self.con.query_row("SELECT at, json FROM blobs WHERE key = ?1", [key], |r| Ok((r.get(0)?, r.get(1)?))).optional()?)
     }
 
+    /// Forgets a saved answer.
+    pub fn delete_blob(&mut self, key: &str) -> Result<()> {
+        self.con.execute("DELETE FROM blobs WHERE key = ?1", [key])?;
+        Ok(())
+    }
+
     // ── Economic series ─────────────────────────────────────────────────────
 
     /// Replaces a saved economic series (figures get revised, so the whole series is kept fresh).

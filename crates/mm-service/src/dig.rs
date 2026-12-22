@@ -235,7 +235,7 @@ fn rank(kind: &str) -> usize {
     ["results", "split", "rating", "dividend", "company", "report", "economy", "insider"].iter().position(|k| *k == kind).unwrap_or(9)
 }
 
-fn tidy(mut r: Vec<Reason>, most: usize) -> Vec<Reason> {
+pub(crate) fn tidy(mut r: Vec<Reason>, most: usize) -> Vec<Reason> {
     r.sort_by(|a, b| rank(a.kind).cmp(&rank(b.kind)).then(b.date.cmp(&a.date)));
     // Two feeds can date the same dividend a day apart; the one with the amount says more.
     let paid: Vec<NaiveDate> = r.iter().filter(|x| x.kind == "dividend" && x.text.contains('(')).map(|x| x.date).collect();
@@ -247,7 +247,7 @@ fn tidy(mut r: Vec<Reason>, most: usize) -> Vec<Reason> {
 }
 
 /// The rest of a company's sector over a period, without the company itself.
-fn sector_without(s: &Saved, symbol: &str, name: &str, sector: &str, p: usize) -> (Option<f64>, usize) {
+pub(crate) fn sector_without(s: &Saved, symbol: &str, name: &str, sector: &str, p: usize) -> (Option<f64>, usize) {
     let mut rest = s.clone();
     rest.members.retain(|m| m.q.symbol != symbol && m.q.name != name);
     let Some(def) = DEFS.iter().find(|d| d.symbol == s.index.q.symbol) else { return (None, 0) };
@@ -353,6 +353,16 @@ impl Service {
         (p.unwrap_or_default(), at, e)
     }
 
+    /// Everything on file that could have moved a company's shares, unsorted.
+    pub(crate) async fn reasons_for(&self, symbol: &str) -> Vec<Reason> {
+        let (people, _, _) = self.people_of(symbol).await;
+        let events = self.store().events_for(symbol).unwrap_or_default();
+        let mut own: Vec<Reason> = events.iter().filter_map(event_reason).collect();
+        own.extend(people.ratings.iter().filter_map(rating_reason));
+        own.extend(people.trades.iter().filter_map(trade_reason));
+        own
+    }
+
     fn saved_people(&self, symbol: &str) -> Option<People> {
         let (_, j) = self.store().blob(&format!("people:{symbol}")).ok().flatten()?;
         serde_json::from_str(&j).ok()
@@ -404,11 +414,7 @@ impl Service {
         let usual = usual_day(&closes);
         let days = if p == 0 { 1.0 } else { ((last - from_t) as f64 / DAY as f64 * 5.0 / 7.0).max(1.0) };
 
-        let (people, _, _) = self.people_of(&symbol).await;
-        let events = self.store().events_for(&symbol).unwrap_or_default();
-        let mut own: Vec<Reason> = events.iter().filter_map(event_reason).collect();
-        own.extend(people.ratings.iter().filter_map(rating_reason));
-        own.extend(people.trades.iter().filter_map(trade_reason));
+        let own = self.reasons_for(&symbol).await;
         let country = country_of_symbol(&symbol);
         let within = |r: &Reason| r.date >= from && r.date <= to;
         let mut reasons: Vec<Reason> = own.iter().filter(|r| within(r)).cloned().collect();

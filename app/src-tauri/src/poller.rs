@@ -4,7 +4,7 @@
 
 use crate::AppState;
 use chrono::Utc;
-use std::sync::atomic::Ordering;
+use mm_service::alerts::Delivery;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -47,11 +47,18 @@ async fn economy_loop(app: AppHandle, st: Arc<AppState>) {
     }
 }
 
-/// Shows alerts as notifications and in the window. A handful at most pop up at once; all of
-/// them are in the list on the ALERT page.
-fn tell(app: &AppHandle, alerts: &[mm_service::alerts::Alert]) {
-    for a in alerts.iter().take(5) {
-        let _ = app.notification().builder().title(&a.title).body(&a.body).show();
+/// Shows alerts as Windows pop-ups and in the window, as chosen on the ALERT page. All of them
+/// are in the list there too.
+pub fn tell(app: &AppHandle, d: &Delivery, sound: bool) {
+    for a in &d.popup {
+        let mut n = app.notification().builder().title(&a.title).body(&a.body);
+        if sound {
+            // Windows' own sound; without one the pop-up is silent.
+            n = n.sound("Default");
+        }
+        let _ = n.show();
+    }
+    for a in &d.app {
         let _ = app.emit("alert", a);
     }
 }
@@ -64,9 +71,8 @@ async fn markets_loop(app: AppHandle, st: Arc<AppState>) {
     loop {
         st.svc.sync_markets().await;
         st.svc.sync_people().await;
-        if Utc::now().timestamp() >= st.alerts_paused_until.load(Ordering::SeqCst) {
-            tell(&app, &st.svc.slow_alerts().await);
-        }
+        let alerts = st.svc.slow_alerts().await;
+        tell(&app, &st.svc.deliver(alerts), st.svc.alert_prefs().sound);
         tokio::time::sleep(Duration::from_secs(30 * 60)).await;
     }
 }
@@ -129,11 +135,10 @@ async fn quotes_loop(app: AppHandle, st: Arc<AppState>) {
             if !due.is_empty() {
                 let quotes = svc.refresh(&due).await;
                 let _ = app.emit("quotes", &quotes);
-                if Utc::now().timestamp() >= st.alerts_paused_until.load(Ordering::SeqCst) {
-                    tell(&app, &svc.price_alerts(&quotes));
-                }
+                tell(&app, &svc.deliver(svc.price_alerts(&quotes)), svc.alert_prefs().sound);
             }
         }
+        tell(&app, &svc.waited(), svc.alert_prefs().sound);
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(5)) => {}
             _ = st.poke.notified() => {

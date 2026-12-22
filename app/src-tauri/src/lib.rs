@@ -6,14 +6,11 @@ mod poller;
 mod windows;
 
 use mm_service::Service;
-use std::sync::atomic::AtomicI64;
 use std::sync::Arc;
 use tauri::{Manager, WindowEvent};
 
 pub struct AppState {
     pub svc: Arc<Service>,
-    /// Unix time until which move alerts are paused.
-    pub alerts_paused_until: AtomicI64,
     /// Wakes the poller early ("refresh now").
     pub poke: tokio::sync::Notify,
     /// Set while the app is quitting from the tray, so closing the window really closes.
@@ -26,7 +23,6 @@ pub fn run() {
     svc.first_run_setup().expect("could not set up the first watchlist");
     let state = Arc::new(AppState {
         svc,
-        alerts_paused_until: AtomicI64::new(0),
         poke: tokio::sync::Notify::new(),
         quitting: std::sync::atomic::AtomicBool::new(false),
     });
@@ -80,6 +76,9 @@ pub fn run() {
             commands::add_alert,
             commands::change_alert,
             commands::clear_alert_log,
+            commands::save_alert_prefs,
+            commands::own_alert,
+            commands::test_alert,
             commands::correlations,
             commands::mix,
             commands::vs_market,

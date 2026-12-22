@@ -33,6 +33,8 @@ type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "e
 const S = {
   info: null as AppInfo | null,
   lists: [] as Watchlist[],
+  /** Shares with their own alert step; 0 = muted. */
+  ownAlerts: new Map<string, number>(),
   list: Number(localStorage.getItem("mm.list") ?? 0),
   quotes: new Map<string, Quote>(),
   sparks: {} as Record<string, [number, number][]>,
@@ -65,6 +67,29 @@ function setStatus(msg: string) {
   S.status = msg;
   const el = document.querySelector(".status .msg");
   if (el) el.textContent = msg;
+}
+
+async function loadOwnAlerts() {
+  S.ownAlerts = new Map((await api.alertsView()).own.map(([s, , x]) => [s, x]));
+}
+
+/** Mutes a share (0), or puts it back with the rest (null). */
+async function ownAlert(sym: string, step: number | null) {
+  setStatus(await api.ownAlert(sym, step));
+  if (S.view === "alerts") show("alerts");
+}
+
+/** Alerts stack up in the corner and stay long enough to read; click one for its chart. */
+function alertToast(a: Alert) {
+  let box = document.querySelector<HTMLElement>(".alerts-box");
+  if (!box) document.body.appendChild((box = document.createElement("div"))).className = "alerts-box";
+  const t = document.createElement("div");
+  t.className = "alert-note";
+  t.innerHTML = `<button title="Close">✕</button><b>${esc(a.title)}</b><div>${esc(a.body)}</div>`;
+  t.onclick = (e) => { t.remove(); if (!(e.target as HTMLElement).closest("button")) a.symbol ? openSymbol(a.symbol) : show("alerts"); };
+  box.append(t);
+  while (box.children.length > 6) box.firstElementChild!.remove();
+  setTimeout(() => t.remove(), 15_000);
 }
 
 function toast(msg: string) {
@@ -157,9 +182,9 @@ export async function startTerminal(root: HTMLElement) {
     if (sym === S.symbol) loadSymbol(S.symbol, false);
   });
   on<string>("status", (m) => setStatus(m));
-  on<Alert>("alert", (a) => toast(`${a.title} · ${a.body}`));
+  on<Alert>("alert", alertToast);
   on("pins-changed", async () => (S.pins = await api.pins()));
-  on("settings-changed", async () => { S.settings = await api.settings(); applyTape(); renderNewsTape(); });
+  on("settings-changed", async () => { S.settings = await api.settings(); applyTape(); renderNewsTape(); if (S.view === "alerts") show("alerts"); });
   // New calendar data: redraw the calendar page, or the chart's markers.
   on("economy", () => { if (S.view === "eco") show("eco"); });
   on("watch-info", async () => { await loadWatchInfo(); renderWatchlist(); });
@@ -562,6 +587,7 @@ async function contextMenu(e: MouseEvent) {
   if (!host) return;
   e.preventDefault();
   closeMenu();
+  await loadOwnAlerts();
   const sym = host.dataset.s ?? "";
   // A row of the watchlist pane can be removed (unlisted companies have no symbol).
   const itemId = host.closest("#p-watch") && host.dataset.i ? Number(host.dataset.i) : null;
@@ -577,6 +603,8 @@ async function contextMenu(e: MouseEvent) {
       ? [`Unpin from side panel`, async () => { await api.removePin(pinned.id); S.pins = await api.pins(); setStatus(`Unpinned ${sym}`); }]
       : [`Pin to side panel`, async () => { await api.addPin("chart", sym, "1D"); S.pins = await api.pins(); setStatus(`Pinned ${sym}. F7 opens the panel.`); }]);
     items.push([`Alert at a price…`, () => { startAlert(`${sym} > `); show("alerts"); }]);
+    if (S.ownAlerts.has(sym)) items.push([S.ownAlerts.get(sym) ? `Alerts: drop its own ${S.ownAlerts.get(sym)}% step` : `Unmute alerts`, () => ownAlert(sym, null)]);
+    if (S.ownAlerts.get(sym) !== 0) items.push([`Mute alerts for this share`, () => ownAlert(sym, 0)]);
     items.push(null);
     for (const w of S.lists) {
       const has = w.items.some((i) => i.symbol === sym);
@@ -1084,9 +1112,7 @@ function renderSettings(el: HTMLElement) {
       <label>Refresh closed markets every <input type="number" min="60" step="60" data-k="closed_secs" value="${esc(s.closed_secs)}"> seconds</label>
     </div>
     <div class="box"><h4>Alerts</h4>
-      <label>Notify when a watchlist share moves <input type="number" min="0" step="0.5" data-k="alert_step_pct" value="${esc(s.alert_step_pct)}"> % in a day (0 = off; again at each further step)</label>
-      <label><span class="muted">Price levels, results due, insiders and ratings, sectors breaking away: on the ALERT page</span></label>
-      <label><button class="tool" id="pause1">Pause alerts 1 hour</button><button class="tool" id="pause0">Resume alerts</button></label>
+      <label><button class="tool" id="alertpage">Choose alerts</button><span class="muted">what to be told about, for which shares, pop-ups or not, quiet hours, pausing (ALERTS)</span></label>
     </div>
     <div class="box"><h4>Window</h4>
       <label>Workspace blocks: drag a title bar to move one, or pick its place in the BLOCKS menu; drag the edges between them to resize; ▁ shrinks one to its title; double-click a title to fill the workspace (Esc to put it back). <button class="tool" id="reset-layout">Reset layout</button></label>
@@ -1126,9 +1152,8 @@ function renderSettings(el: HTMLElement) {
     if (i.dataset.k === "news_tape") renderNewsTape();
     setStatus(`Saved ${i.dataset.k}`);
   }));
-  $("#pause1").onclick = () => { api.pauseAlerts(60); setStatus("Alerts paused for an hour"); };
+  $("#alertpage").onclick = () => show("alerts");
   $("#reset-layout").onclick = () => { resetLayout(); setStatus("Workspace layout reset"); };
-  $("#pause0").onclick = () => { api.pauseAlerts(0); setStatus("Alerts on"); };
   $("#openpin").onclick = () => api.openPinned();
   $("#closepin").onclick = () => api.closePinned();
   $("#quitapp").onclick = () => api.quit();
@@ -1170,7 +1195,8 @@ function renderHelp(el: HTMLElement) {
     ["PEERS NVDA", "A company beside its closest rivals, private ones included"],
     ["INS NVDA", "Insiders' buying and selling, and analysts' rating changes"],
     ["MOVE NVDA", "How far option prices say a US share could move, and on its next results"],
-    ["ALERT NVDA > 200 / ALERTS", "Be told when a price is reached; ALERTS shows levels, other alerts and the ones so far"],
+    ["ALERT NVDA > 200 / ALERTS", "Be told when a price is reached; ALERTS sets everything else to be told about, how and when"],
+    ["ALERT NVDA 8% / MUTE NVDA / UNMUTE NVDA", "Give a share its own daily move to be told about, or silence it"],
     ["MINE", "Your own shares: worth, gains, what drove them, against the market, and how much sits in one place"],
     ["AFTER", "What happened next: what shares did after each kind of event, against their market"],
     ["VS", "Every share in the list against the S&P 500 (or its home market) over 1W to 5Y: bars, lines and a table"],
@@ -1201,7 +1227,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>Events and news on charts.</b> EVENTS marks results (R, square), dividends (D), splits (S), annual and quarterly reports (AR, Q) above the bars, and the big releases and rate decisions for the share's own market (OCR, FED, CPI, GDP, JOBS) below them. NEWS marks Newsdesk stories (N; bigger for market-moving news). Point at a bar to read what happened. The strip under the price lists what is coming up.</p>
     <p><b>News.</b> From Newsdesk on this PC. The NEWS pane under the chart lists stories about your watchlist companies, Newsdesk's markets and finance stories, and the share on screen; F11 shows all three side by side. Click a headline to open the story in Newsdesk, a ticker to chart it. ★ marks market-moving stories; the number is how many outlets covered it.</p>
     <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top.</p>
-    <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, and again at 6%, 9%… Change the step in Settings or pause from the tray.</p>
+    <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, and again at 6%, 9%… The ALERT page (ALERTS) sets how each kind tells you: a Windows pop-up, a note in MarketMonitor only, just a line on the list, or not at all. It also picks the watchlists that count, quiet hours, and what each kind needs to go off. <code>ALERT NVDA 8%</code> gives a share its own step and <code>MUTE NVDA</code> silences it (price levels set for it still go off); both are on the right-click menu or the ALERT page. Alerts that come while paused or in quiet hours are summed up in one afterwards. Pause from the ALERT page or the tray.</p>
   </div></section></div>`;
 }
 
@@ -1300,6 +1326,9 @@ async function run(raw: string) {
         startAlert(`${U} > `);
         return show("alerts");
       }
+      case "MUTE": case "UNMUTE":
+        if (!arg) return show("alerts");
+        return ownAlert(arg, word === "MUTE" ? 0 : null);
       case "AFTER": case "NEXT": case "STATS": return show("after");
       case "CORR": case "RISK": riskTab = "corr"; return show("risk");
       case "MIX": case "MIXES": case "BL": riskTab = "mix"; return show("risk");

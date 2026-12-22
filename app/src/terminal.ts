@@ -17,7 +17,7 @@ import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, d
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
 import type { WatchInfo } from "./types";
-import { blocks, resetLayout, setupLayout, showBlock } from "./layout";
+import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, sortValue, sorted } from "./watchcols";
 
 type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mkt" | "sect";
@@ -353,7 +353,7 @@ function renderWork(el: HTMLElement) {
     <div class="col mid" style="grid-area:g">
     <section class="pane grow" id="p-studio">
       <header><span class="code">G1</span><span class="title">CHART STUDIO</span><span class="sp"></span>
-        <button id="st-blocks" title="Turn workspace blocks on and off (BLOCKS)">BLOCKS</button><button id="st-g2" class="${g2State().on ? "on" : ""}" title="A second chart under this one (G2)">G2</button><button id="st-mk" title="The companies in this market, or in the market this share belongs to (MKT)">MKT</button><button id="st-co" title="Company details: what it does, value, figures by year, dates (DES)">CO</button><button id="st-pin" title="Pin this chart to the side panel (F6)">PIN</button><button id="st-reload" title="Download this history again">RELOAD</button></header>
+        <button id="st-blocks" title="Turn workspace blocks on and off, and move them (BLOCKS)">BLOCKS</button><button id="st-g2" class="${g2State().on ? "on" : ""}" title="A second chart under this one (G2)">G2</button><button id="st-mk" title="The companies in this market, or in the market this share belongs to (MKT)">MKT</button><button id="st-co" title="Company details: what it does, value, figures by year, dates (DES)">CO</button><button id="st-pin" title="Pin this chart to the side panel (F6)">PIN</button><button id="st-reload" title="Download this history again">RELOAD</button></header>
       <div class="studio-head"></div>
       <div class="ev-strip"></div>
       <div class="toolbar">
@@ -612,31 +612,42 @@ function renderWatchlist() {
   bindRows(p);
 }
 
-/** The COLS menu: tick columns for the current list, or pick a ready-made set. */
-/** Tick boxes to turn workspace blocks on and off. */
+/** The BLOCKS menu: turn workspace blocks on and off, and choose where each one sits. */
 function blocksMenu(ev: MouseEvent) {
   ev.stopPropagation();
   document.querySelector(".blocks-menu")?.remove();
   const m = document.createElement("div");
   m.className = "ctx cols-menu blocks-menu";
   const draw = () => {
-    m.innerHTML = `<div class="muted">Blocks on the workspace</div>
-      ${blocks().map((b) => `<label><input type="checkbox" data-b="${b.id}"${b.on ? " checked" : ""}> <b>${esc(b.code)}</b> ${esc(b.title)}</label>`).join("")}
-      <label><input type="checkbox" data-g2${g2State().on ? " checked" : ""}> <b>G2</b> CHART 2</label>
-      <div class="muted">Blocks you turn off give their room to the others. <button data-all>ALL ON</button></div>`;
+    const row = (b: { id: string; code: string; title: string; on: boolean }, area: Area, i: number, n: number) => {
+      const fixed = b.id === "p-studio", g2 = b.id === "p-g2";
+      return `<div class="bl-row"><label><input type="checkbox" ${g2 ? "data-g2" : `data-b="${b.id}"`}${b.on ? " checked" : ""}${fixed ? " disabled" : ""}> <b>${esc(b.code)}</b> ${esc(b.title)}</label>
+        <button data-mv="${b.id}" data-by="-1" title="${area === "b" ? "Move left" : "Move up"}"${i === 0 ? " disabled" : ""}>${area === "b" ? "◂" : "▴"}</button><button data-mv="${b.id}" data-by="1" title="${area === "b" ? "Move right" : "Move down"}"${i === n - 1 ? " disabled" : ""}>${area === "b" ? "▸" : "▾"}</button>
+        <select data-at="${b.id}" title="Where this block sits"${fixed ? " disabled" : ""}>${AREAS.map(([a, name]) => `<option value="${a}"${a === area ? " selected" : ""}>${name}</option>`).join("")}</select></div>`;
+    };
+    m.innerHTML = `<div class="muted">Tick to show. Move with the arrows and the list, or drag a block's title bar.</div>
+      ${blocks().map((g) => `<div class="bl-h">${esc(g.name.toUpperCase())}</div>${g.blocks.map((b, i) => row(b, g.area, i, g.blocks.length)).join("") || `<div class="muted">empty</div>`}`).join("")}
+      ${g2State().on ? "" : `<label><input type="checkbox" data-g2> <b>G2</b> CHART 2</label>`}
+      <hr><label><input type="checkbox" data-wide${isWide() ? " checked" : ""}> Bottom row runs the full width</label>
+      <div class="bl-foot"><button data-all>ALL ON</button><button data-std title="Every block back where it started; sizes and which are on stay">STANDARD PLACES</button></div>`;
     m.querySelectorAll<HTMLInputElement>("input[data-b]").forEach((i) => (i.onchange = () => showBlock(i.dataset.b!, i.checked)));
+    m.querySelectorAll<HTMLButtonElement>("button[data-mv]").forEach((b) => (b.onclick = () => { nudgeBlock(b.dataset.mv!, b.dataset.by === "1" ? 1 : -1); draw(); }));
+    m.querySelectorAll<HTMLSelectElement>("select[data-at]").forEach((i) => (i.onchange = () => { placeBlock(i.dataset.at!, i.value as Area); draw(); }));
     m.querySelector<HTMLInputElement>("input[data-g2]")!.onchange = () => { m.remove(); toggleG2(); };
-    m.querySelector<HTMLButtonElement>("button[data-all]")!.onclick = () => { blocks().forEach((b) => showBlock(b.id, true)); draw(); };
+    m.querySelector<HTMLInputElement>("input[data-wide]")!.onchange = (e) => setBottomWide((e.target as HTMLInputElement).checked);
+    m.querySelector<HTMLButtonElement>("button[data-all]")!.onclick = () => { blocks().flatMap((g) => g.blocks).forEach((b) => showBlock(b.id, true)); draw(); };
+    m.querySelector<HTMLButtonElement>("button[data-std]")!.onclick = () => { standardPlaces(); draw(); };
   };
   draw();
   const r = (ev.target as HTMLElement).getBoundingClientRect();
-  m.style.left = `${Math.max(4, r.right - 300)}px`;
+  m.style.left = `${Math.max(4, r.right - 380)}px`;
   m.style.top = `${r.bottom + 2}px`;
   document.body.appendChild(m);
   m.onclick = (e) => e.stopPropagation();
   setTimeout(() => document.addEventListener("click", () => m.remove(), { once: true }), 0);
 }
 
+/** The COLS menu: tick columns for the current list, or pick a ready-made set. */
 function colsMenu(ev: MouseEvent) {
   ev.stopPropagation();
   const w = current();
@@ -1004,7 +1015,7 @@ function renderSettings(el: HTMLElement) {
       <label><button class="tool" id="pause1">Pause alerts 1 hour</button><button class="tool" id="pause0">Resume alerts</button></label>
     </div>
     <div class="box"><h4>Window</h4>
-      <label>Workspace blocks: drag the edges between them to resize; ▁ shrinks one to its title; double-click a title to fill the workspace (Esc to put it back). <button class="tool" id="reset-layout">Reset layout</button></label>
+      <label>Workspace blocks: drag a title bar to move one, or pick its place in the BLOCKS menu; drag the edges between them to resize; ▁ shrinks one to its title; double-click a title to fill the workspace (Esc to put it back). <button class="tool" id="reset-layout">Reset layout</button></label>
       <label>Ticker tape size <select data-k="tape_size">${["small", "medium", "large", "huge"].map((v) => `<option ${(s.tape_size || "medium") === v ? "selected" : ""}>${v}</option>`).join("")}</select>
         <input type="checkbox" data-k="news_tape" ${s.news_tape !== "0" ? "checked" : ""}> news ticker under it
         speed <select data-k="tape_speed">${["very slow", "slow", "medium", "fast"].map((v) => `<option ${(s.tape_speed || "slow") === v ? "selected" : ""}>${v}</option>`).join("")}</select> <span class="muted">hover the tape to pause it</span></label>
@@ -1074,7 +1085,7 @@ function renderHelp(el: HTMLElement) {
     ["VS", "Every share in the list against the S&P 500 (or its home market) over 1W to 5Y: bars, lines and a table"],
     ["CORR", "How the shares in a list move together, and how that has changed (DCC-GARCH correlations)"],
     ["MIX", "Suggested mixes of the shares in a list: equal, by market value, least risk, Black-Litterman with your views"],
-    ["BLOCKS", "Turn workspace blocks on and off (also the BLOCKS button on the chart studio)"],
+    ["BLOCKS", "Turn workspace blocks on and off and choose where each sits: left, middle, bottom or right (also the BLOCKS button on the chart studio). Or drag a block by its title bar"],
     ["G2", "A second chart under the chart studio; G2 NVDA opens NVDA in it"],
     ["KALMAN, VSM", "Chart lines: Kalman trend; the S&P 500 drawn from the share's price at the left edge"],
     ["DES / DES FPH.NZ", "Company details for the chart on screen or a symbol (also CO on the chart, or right-click)"],

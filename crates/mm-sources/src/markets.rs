@@ -18,7 +18,7 @@ pub const SPARK_MAX: usize = 20;
 /// Symbols per quotes call (Yahoo takes at least 500; this keeps the address short).
 pub const QUOTE_MAX: usize = 200;
 
-const QUOTE_FIELDS: &str = "longName,shortName,sector,industry,marketCap,regularMarketPrice,regularMarketPreviousClose,regularMarketTime,trailingPE,forwardPE,dividendYield,fiftyTwoWeekHigh,fiftyTwoWeekLow,twoHundredDayAverage,averageAnalystRating,regularMarketVolume,averageDailyVolume3Month,fiftyDayAverage,priceToBook,earningsTimestampStart";
+const QUOTE_FIELDS: &str = "longName,shortName,sector,industry,marketCap,regularMarketPrice,regularMarketPreviousClose,regularMarketTime,trailingPE,forwardPE,dividendYield,fiftyTwoWeekHigh,fiftyTwoWeekLow,twoHundredDayAverage,averageAnalystRating,regularMarketVolume,averageDailyVolume3Month,fiftyDayAverage,priceToBook,earningsTimestampStart,epsCurrentYear,financialCurrency";
 
 /// A share's price and size, from the many-at-once quotes call.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -50,6 +50,12 @@ pub struct ShareQuote {
     /// When the next results are due (or the last ones came out, once they have).
     #[serde(default)]
     pub results_at: Option<i64>,
+    /// Profit a share analysts expect this financial year, usually in `reports_in`.
+    #[serde(default)]
+    pub eps_this_year: Option<f64>,
+    /// The currency of the company's accounts.
+    #[serde(default)]
+    pub reports_in: Option<String>,
 }
 
 /// A private company: Yahoo's estimated share price (from private share sales and funding
@@ -128,6 +134,8 @@ pub fn parse_quotes(text: &str) -> Result<Vec<ShareQuote>> {
                 avg50: positive("fiftyDayAverage"),
                 price_to_book: positive("priceToBook"),
                 results_at: q["earningsTimestampStart"].as_i64(),
+                eps_this_year: n("epsCurrentYear"),
+                reports_in: text_of(&q["financialCurrency"]),
             })
         })
         .collect())
@@ -302,11 +310,12 @@ mod tests {
 
     #[test]
     fn reads_quotes() {
-        let q = parse_quotes(r#"{"quoteResponse":{"result":[{"symbol":"ZZZQ.L","longName":"Example plc","sector":"Energy","industry":"Oil","currency":"GBp","regularMarketPrice":200.0,"regularMarketPreviousClose":190.0,"marketCap":5000,"dividendYield":4.5,"trailingPE":-3.0},{"symbol":"ZZZR","shortName":"Other"}],"error":null}}"#).unwrap();
+        let q = parse_quotes(r#"{"quoteResponse":{"result":[{"symbol":"ZZZQ.L","longName":"Example plc","sector":"Energy","industry":"Oil","currency":"GBp","regularMarketPrice":200.0,"regularMarketPreviousClose":190.0,"marketCap":5000,"dividendYield":4.5,"trailingPE":-3.0,"epsCurrentYear":0.4,"financialCurrency":"USD"},{"symbol":"ZZZR","shortName":"Other"}],"error":null}}"#).unwrap();
         assert_eq!(q[0].name, "Example plc");
         assert_eq!((q[0].price, q[0].prev_close, q[0].market_cap), (Some(200.0), Some(190.0), Some(5000.0)));
         assert!((q[0].dividend_yield.unwrap() - 0.045).abs() < 1e-12);
         assert_eq!(q[0].pe, None);
+        assert_eq!((q[0].eps_this_year, q[0].reports_in.as_deref()), (Some(0.4), Some("USD")));
         assert_eq!((q[1].name.as_str(), q[1].price), ("Other", None));
         assert!(parse_quotes(r#"{"finance":{"error":{"code":"Unauthorized"}}}"#).is_err());
     }

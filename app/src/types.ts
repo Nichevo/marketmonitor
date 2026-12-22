@@ -345,7 +345,9 @@ export interface MemberRow {
   price: number | null; change: number | null; weight: number; weight_known: boolean; contribution: number | null;
   value: number | null; elsewhere: boolean; pe: number | null; forward_pe: number | null;
   /** Profit a share expected next financial year against the last 12 months. */
-  growth: number | null; dividend_yield: number | null;
+  growth: number | null;
+  /** The same against the profit expected this financial year. */
+  growth_year: number | null; dividend_yield: number | null;
   place52: number | null; vs200: number | null; rating: string | null;
 }
 export interface MarketView {

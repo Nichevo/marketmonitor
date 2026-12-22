@@ -10,6 +10,7 @@ use crate::scan::{self, ScanRow};
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use futures::stream::{self, StreamExt};
+use mm_core::bars::SAME_DAY;
 use mm_core::hours::{exchange_of, is_open};
 use mm_core::longview::{self, LongStats};
 use mm_core::trend::{self, TrendRead};
@@ -107,7 +108,8 @@ pub fn with_today(symbol: &str, mut daily: Vec<Bar>, m5: &[Bar]) -> Vec<Bar> {
     let ex = exchange_of(symbol);
     let date = |t: i64| DateTime::<Utc>::from_timestamp(t, 0).unwrap_or_default().with_timezone(&ex.tz).date_naive();
     match daily.last() {
-        Some(l) if date(l.t) == date(today.t) => {
+        // Currencies' daily bars start before midnight in New York, so dates alone don't match them.
+        Some(l) if date(l.t) == date(today.t) || (0..SAME_DAY).contains(&(today.t - l.t)) => {
             let n = daily.len() - 1;
             daily[n] = Bar { t: l.t, ..today };
         }
@@ -560,6 +562,11 @@ mod tests {
         // Without today's daily bar yet, it is added.
         let d = with_today("FPH.NZ", daily[..1].to_vec(), &m5);
         assert_eq!(d.len(), 2);
+        // Currencies: the daily bar starts at midnight UTC, New York's date changes at 05:00 UTC.
+        let midnight = 1764806400;
+        let m5: Vec<Bar> = (0..10).map(|i| Bar::new(midnight + 5 * 3600 + i * 300, 2.0, 2.0, 2.0, 2.0, 0.0)).collect();
+        let d = with_today("NZDUSD=X", vec![Bar::new(midnight, 1.0, 1.0, 1.0, 1.0, 0.0)], &m5);
+        assert_eq!((d.len(), d[0].t, d[0].c), (1, midnight, 2.0));
     }
 
     #[test]

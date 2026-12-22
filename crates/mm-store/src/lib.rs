@@ -157,11 +157,18 @@ impl Store {
         Ok(bars.len())
     }
 
-    /// Bars in time order, optionally only from `since` (Unix seconds).
+    /// Bars in time order, optionally only from `since` (Unix seconds). Daily and monthly bars come
+    /// back one a day or month: live bars saved along the way are left out (see
+    /// [`mm_core::bars::one_a_day`]).
     pub fn bars(&self, symbol: &str, interval: &str, since: Option<i64>) -> Result<Vec<Bar>> {
         let mut st = self.con.prepare_cached("SELECT t, o, h, l, c, v FROM bars WHERE symbol = ?1 AND interval = ?2 AND t >= ?3 ORDER BY t")?;
         let rows = st.query_map(params![symbol, interval, since.unwrap_or(i64::MIN)], |r| Ok(Bar { t: r.get(0)?, o: r.get(1)?, h: r.get(2)?, l: r.get(3)?, c: r.get(4)?, v: r.get(5)? }))?;
-        Ok(rows.collect::<std::result::Result<_, _>>()?)
+        let bars: Vec<Bar> = rows.collect::<std::result::Result<_, _>>()?;
+        Ok(match interval {
+            "1d" => mm_core::bars::one_a_day(&bars),
+            "1mo" => mm_core::bars::one_a_month(&bars),
+            _ => bars,
+        })
     }
 
     pub fn last_bar_time(&self, symbol: &str, interval: &str) -> Result<Option<i64>> {
@@ -227,10 +234,11 @@ impl Store {
         Ok(rows.collect::<std::result::Result<_, _>>()?)
     }
 
-    /// Average daily volume over the last `days` daily bars.
+    /// Average daily volume over the last `days` daily bars (live bars, off the 5-minute marks, left
+    /// out).
     pub fn average_volume(&self, symbol: &str, days: i64) -> Result<Option<f64>> {
         Ok(self.con.query_row(
-            "SELECT AVG(v) FROM (SELECT v FROM bars WHERE symbol = ?1 AND interval = '1d' AND v > 0 ORDER BY t DESC LIMIT ?2)",
+            "SELECT AVG(v) FROM (SELECT v FROM bars WHERE symbol = ?1 AND interval = '1d' AND v > 0 AND t % 300 = 0 ORDER BY t DESC LIMIT ?2)",
             params![symbol, days],
             |r| r.get(0),
         )?)
@@ -669,13 +677,17 @@ mod tests {
     #[test]
     fn bars_round_trip_and_replace() {
         let mut s = Store::open_in_memory().unwrap();
-        s.put_bars("AAA", "1d", &[bar(1, 1.0), bar(2, 2.0)]).unwrap();
-        s.put_bars("AAA", "1d", &[bar(2, 2.5), bar(3, 3.0)]).unwrap();
+        let day = 86_400;
+        s.put_bars("AAA", "1d", &[bar(day, 1.0), bar(2 * day, 2.0)]).unwrap();
+        s.put_bars("AAA", "1d", &[bar(2 * day, 2.5), bar(3 * day, 3.0)]).unwrap();
         let b = s.bars("AAA", "1d", None).unwrap();
         assert_eq!(b.iter().map(|x| x.c).collect::<Vec<_>>(), vec![1.0, 2.5, 3.0]);
-        assert_eq!(s.bars("AAA", "1d", Some(2)).unwrap().len(), 2);
-        assert_eq!(s.last_bar_time("AAA", "1d").unwrap(), Some(3));
+        assert_eq!(s.bars("AAA", "1d", Some(2 * day)).unwrap().len(), 2);
+        assert_eq!(s.last_bar_time("AAA", "1d").unwrap(), Some(3 * day));
         assert_eq!(s.last_bar_time("BBB", "1d").unwrap(), None);
+        // A live bar saved beside the real one doesn't come back as a second bar for the day.
+        s.put_bars("AAA", "1d", &[bar(3 * day + 25_217, 9.0)]).unwrap();
+        assert_eq!(s.bars("AAA", "1d", None).unwrap().last().unwrap().c, 3.0);
     }
 
     #[test]
@@ -789,7 +801,7 @@ mod tests {
     #[test]
     fn average_volume() {
         let mut s = Store::open_in_memory().unwrap();
-        let bars: Vec<Bar> = (0..30).map(|i| Bar::new(i, 1.0, 1.0, 1.0, 1.0, if i < 10 { 0.0 } else { (i - 9) as f64 })).collect();
+        let bars: Vec<Bar> = (0..30).map(|i| Bar::new(i * 86_400, 1.0, 1.0, 1.0, 1.0, if i < 10 { 0.0 } else { (i - 9) as f64 })).collect();
         s.put_bars("AAA", "1d", &bars).unwrap();
         // Last 5 bars have volumes 16..20.
         assert_eq!(s.average_volume("AAA", 5).unwrap(), Some(18.0));

@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -55,6 +55,8 @@ export const api = {
   openReportFile: (id: number) => call<void>("open_report_file", { id }),
   reportModels: () => call<ReportModels>("report_models"),
   economy: (country: string) => call<EconomyPage>("economy", { country }),
+  economyBrief: (country: string) => call<EconBrief>("economy_brief", { country }),
+  economyCompare: () => call<CompareRow[]>("economy_compare"),
   econHistory: (key: string) => call<EconHistory>("econ_history", { key }),
   chartEvents: (symbol: string, years: number) => call<CalEvent[]>("chart_events", { symbol, years }),
   news: (symbol: string, days: number) => call<News>("news", { symbol, days }),

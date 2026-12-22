@@ -48,6 +48,8 @@ pub fn run() {
             commands::chart,
             commands::calendar_month,
             commands::economy,
+            commands::economy_brief,
+            commands::economy_compare,
             commands::company,
             commands::forecast,
             commands::watch_info,

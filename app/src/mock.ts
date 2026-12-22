@@ -35,7 +35,7 @@ let pins: Pin[] = [
   { id: 3, kind: "chart", symbol: "NZDUSD=X", range: "5D" },
   { id: 4, kind: "chart", symbol: "DEMO1", range: "1M" },
 ];
-const settings: Record<string, string> = { quote_secs: "30", closed_secs: "900", alert_step_pct: "3", close_to_tray: "1", pinned_on_top: "1", chart_style: "candles", layout: "", tape_size: "medium", tape_speed: "slow", news_tape: "1", pinned_movers: "1" };
+const settings: Record<string, string> = { quote_secs: "30", closed_secs: "900", close_to_tray: "1", pinned_on_top: "1", chart_style: "candles", layout: "", tape_size: "medium", tape_speed: "slow", news_tape: "1", pinned_movers: "1" };
 
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -253,7 +253,7 @@ function allSymbols() {
 
 export async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
   switch (cmd) {
-    case "app_info": return { version: "demo", home: "(demo data, not real prices)", markets: MARKETS, macro_board: MACRO, alerts_paused_until: 0 };
+    case "app_info": return { version: "demo", home: "(demo data, not real prices)", markets: MARKETS, macro_board: MACRO };
     case "watchlists": return structuredClone(watch);
     case "create_watchlist": { const id = Date.now(); watch.push({ id, name: a.name, items: [] }); return id; }
     case "rename_watchlist": watch.find((w) => w.id === a.id)!.name = a.name; return;
@@ -310,6 +310,14 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "add_alert": return demoAddAlert(a.text);
     case "change_alert": if (a.again) demoAlerts.rules.find((x) => x.id === a.id)!.fired = null; else demoAlerts.rules = demoAlerts.rules.filter((x) => x.id !== a.id); return;
     case "clear_alert_log": demoAlerts.log = []; return;
+    case "save_alert_prefs": demoPrefs = structuredClone(a.prefs); return;
+    case "own_alert": {
+      const s = a.symbol.toUpperCase();
+      if (a.step == null) delete demoPrefs.own[s]; else demoPrefs.own[s] = a.step;
+      return a.step == null ? `${s} is back with the other shares` : a.step ? `You'll be told when ${s} moves ${a.step}% in a day` : `${s} is muted. Price levels set for it still go off`;
+    }
+    case "test_alert": listeners.get("alert")?.forEach((f) => f({ kind: "test", symbol: "", title: "Test alert", body: "This is what an alert looks like" })); return;
+    case "pause_alerts": demoPaused = a.how === "off" ? 0 : a.how === "on" ? 1e12 : Math.floor(Date.now() / 1000) + 60 * (Number(a.how) || 600); return;
     case "find_ideas": return demoFind(a.question);
     case "sector_grid": return MK_NAMES.map((m) => { const v = demoMarket(m.symbol, a.period); return { symbol: m.symbol, label: m.label, change: v.index_change, sectors: v.sectors.map((s) => [s.sector, s.change]), quotes_at: v.quotes_at }; });
     case "correlations": return demoCorr(a.query);
@@ -1077,13 +1085,21 @@ const demoAlerts: { rules: { id: number; symbol: string; over: boolean; level: n
     { at: NOW - 9000, kind: "move", symbol: "DEMO2", title: "Demo company 2 +6.2% today", body: "Now 84.10 USD" },
     { at: NOW - 40000, kind: "results", symbol: "DEMO3", title: "Demo company 3 reports tomorrow", body: "DEMO3, expected EPS 1.20" },
     { at: NOW - 90000, kind: "level", symbol: "^NZ50", title: "NZX 50 reached 12800", body: "Now 12804.11 NZD" },
-    { at: NOW - 130000, kind: "people", symbol: "DEMO7", title: "Demo company 7: insider buying", body: "C. Demo (director) bought 420k worth" },
+    { at: NOW - 130000, kind: "insider", symbol: "DEMO7", title: "Demo company 7: insider buying", body: "C. Demo (director) bought 420k worth" },
   ],
 };
+let demoPrefs: import("./types").AlertPrefs = {
+  how: { rating: "list", sector: "app" }, step_pct: 3, direction: "both", again: true, results_days: 1, insider_min: 100000, ratings: "both", sector_gap: 2, sector_markets: "NZX 50, S&P 500",
+  lists: null, held: false, own: { DEMO2: 8, DEMO7: 0 }, quiet: true, quiet_from: "22:00", quiet_to: "07:00", quiet_weekend: false, levels_through: true, most: 3, sound: false,
+};
+let demoPaused = 0;
 function demoAlertsView(): import("./types").AlertsView {
-  return { log: demoAlerts.log, rules: demoAlerts.rules.map((x) => { const q = quote(x.symbol); return { ...x, name: q.name!, price: q.price!, away: x.level / q.price! - 1 }; }) };
+  const own = Object.entries(demoPrefs.own).map(([s, x]) => [s, quote(s).name!, x] as [string, string, number]);
+  return { log: demoAlerts.log, prefs: structuredClone(demoPrefs), own, lists: watch.map((w) => [w.id, w.name]), paused_until: demoPaused, quiet: false, waiting: 0, rules: demoAlerts.rules.map((x) => { const q = quote(x.symbol); return { ...x, name: q.name!, price: q.price!, away: x.level / q.price! - 1 }; }) };
 }
 function demoAddAlert(text: string): string {
+  const own = /^(\S+)\s+([\d.]+)\s*%$/.exec(text.trim());
+  if (own) { demoPrefs.own[own[1].toUpperCase()] = Number(own[2]); return `You'll be told when ${own[1].toUpperCase()} moves ${own[2]}% in a day`; }
   const m = /^(\S+?)\s*([<>])\s*\$?([\d.,]+)\s*(.*)$/.exec(text);
   if (!m) throw "Type a share, a side and a price: ALERT NVDA > 200";
   demoAlerts.rules.unshift({ id: Date.now(), symbol: m[1].toUpperCase(), over: m[2] === ">", level: Number(m[3].replace(/,/g, "")), note: m[4], made: NOW, fired: null });

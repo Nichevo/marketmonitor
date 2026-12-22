@@ -3,7 +3,7 @@
 //! hourly for two years, 5-minute for 60 days); after that only the bars since the last one
 //! saved are fetched.
 
-use crate::alerts::{Alert, Alerts};
+use crate::alerts::Alert;
 use crate::charts::{self, ChartData, Range};
 use crate::defaults::{self, benchmark_for, MACRO, MARKETS};
 use crate::scan::{self, ScanRow};
@@ -46,7 +46,8 @@ pub struct Service {
     store: Mutex<Store>,
     pub(crate) client: reqwest::Client,
     pub home: PathBuf,
-    alerts: Mutex<Alerts>,
+    /// Alerts held back by a pause or quiet hours.
+    pub(crate) waiting: Mutex<Vec<Alert>>,
     refreshed: Mutex<HashMap<String, i64>>,
     /// Yahoo cookie + crumb for company dates, made when first needed.
     pub(crate) session: Mutex<Option<std::sync::Arc<mm_sources::company::Session>>>,
@@ -197,7 +198,7 @@ impl Service {
     }
 
     pub fn with_store(store: Store, home: PathBuf) -> Self {
-        Self { store: Mutex::new(store), client: mm_sources::client(), home, alerts: Mutex::new(Alerts::default()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()), holdings_lock: tokio::sync::Mutex::new(()), downloading: Mutex::new(HashMap::new()), opened: Mutex::new(Vec::new()) }
+        Self { store: Mutex::new(store), client: mm_sources::client(), home, waiting: Mutex::new(Vec::new()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()), holdings_lock: tokio::sync::Mutex::new(()), downloading: Mutex::new(HashMap::new()), opened: Mutex::new(Vec::new()) }
     }
 
     /// The store, for the window's simple reads and writes. Never hold it across an await.
@@ -520,15 +521,6 @@ impl Service {
         let m5 = s.bars(symbol, "5m", Some(Utc::now().timestamp() - 5 * 86400))?;
         let c = charts::build(symbol, Range::D1, &m5, &[], Utc::now());
         Ok(c.bars.iter().map(|b| (b.t, b.c)).collect())
-    }
-
-    /// Move alerts for fresh quotes of watched (not fixed) symbols.
-    pub fn check_alerts(&self, quotes: &[Quote]) -> Vec<Alert> {
-        let step = self.setting_f64("alert_step_pct", 3.0);
-        let watched = self.store().watched_symbols().unwrap_or_default();
-        let mine: Vec<Quote> = quotes.iter().filter(|q| watched.contains(&q.symbol)).cloned().collect();
-        let names: HashMap<String, String> = mine.iter().map(|q| (q.symbol.clone(), q.name.clone().unwrap_or_else(|| q.symbol.clone()))).collect();
-        self.alerts.lock().unwrap_or_else(|e| e.into_inner()).check(&mine, step, |s| names.get(s).cloned().unwrap_or_else(|| s.to_string()))
     }
 }
 

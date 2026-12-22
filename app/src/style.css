@@ -182,6 +182,9 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .pin .ranges { display: flex; gap: 2px; margin-top: 2px; }
 .pin .ranges button { border: 0; background: transparent; cursor: pointer; font-size: 10px; color: var(--muted); padding: 0 3px; }
 .pin .ranges button.on { color: var(--navy); font-weight: 700; text-decoration: underline; }
+.alerts-box { position: fixed; right: 12px; bottom: 90px; z-index: 101; display: flex; flex-direction: column; gap: 6px; width: 340px; }
+.alert-note { background: var(--navy); color: #fff; padding: 7px 10px; cursor: pointer; box-shadow: 0 2px 8px rgb(0 0 0 / 0.25); }
+.alert-note button { float: right; background: none; border: 0; color: #fff; cursor: pointer; font: inherit; }
 .toast { position: fixed; right: 12px; bottom: 54px; background: var(--navy); color: #fff; padding: 6px 12px; z-index: 100; max-width: 420px; }
 .modal { position: fixed; inset: 0; background: rgba(20, 23, 26, 0.25); display: flex; align-items: flex-start; justify-content: center; padding-top: 90px; z-index: 80; }
 .modal > div { background: var(--panel); border: 1px solid var(--navy); width: 560px; max-height: 70vh; display: flex; flex-direction: column; }
@@ -688,7 +691,7 @@ body.mv-on, body.mv-on * { cursor: grabbing !important; }
 
 /* One share looked into, and alerts */
 .dg-sym { width: 92px; height: 20px; border: 1px solid var(--navy); padding: 0 5px; font: inherit; font-weight: 700; text-transform: uppercase; }
-.dg-new { width: 330px; height: 20px; border: 1px solid var(--navy); padding: 0 5px; font: inherit; }
+.dg-new { width: 370px; height: 20px; border: 1px solid var(--navy); padding: 0 5px; font: inherit; }
 .dg-page .mk-tabs { margin-left: 4px; }
 .dg-stack { grid-template-rows: minmax(0, 1.7fr) minmax(0, 1fr); }
 table.t td.dg-wrap { white-space: normal; line-height: 1.45; }
@@ -699,6 +702,15 @@ table.t td.dg-wrap .hl-tag { font-size: 10px; }
 .dg-views i { color: #fff; font-style: normal; font-size: 10px; text-align: center; line-height: 16px; overflow: hidden; }
 .dg-buy { background: rgba(10, 122, 61, 0.08); }
 .dg-set { padding: 6px 8px; }
+.dg-kinds td { padding: 3px 6px; }
+.dg-kinds input[type="number"] { width: 62px; }
+.dg-kinds input[data-p="insider_min"] { width: 104px; }
+.dg-kinds [data-p="sector_markets"] { width: 150px; }
+.dg-kinds label { white-space: nowrap; }
+.dg-lists, .dg-row { display: flex; flex-wrap: wrap; gap: 2px 12px; align-items: center; }
+.dg-row { gap: 2px 8px; }
+.dg-row input[type="number"] { width: 52px; }
+.settings .dg-row label, .dg-lists label { gap: 5px; }
 .hl-svg .up { fill: var(--up); }
 .hl-svg .down { fill: var(--down); }
 @media (max-width: 1880px) { .fkeys button { padding: 0 6px; } }

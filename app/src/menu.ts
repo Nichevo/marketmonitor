@@ -16,7 +16,7 @@ export const SCREENS: { title: string; items: Screen[] }[] = [
     { name: "Graph wall", what: "A small chart of everything you follow", cmd: "WALL", key: "F3", words: "graphs" },
     { name: "News", what: "Your companies, the markets, this share", cmd: "NEWS", key: "F11", words: "stories headlines newsdesk" },
     { name: "Calendar", what: "Rate decisions, data releases, results, holidays", cmd: "CAL", key: "F10", words: "economic rates dates dividends" },
-    { name: "Alerts", what: "Price levels to be told about, and past alerts", cmd: "ALERTS", words: "notify notification" },
+    { name: "Alerts", what: "What to be told about and how, quiet hours, price levels, past alerts", cmd: "ALERTS", words: "notify notification popup mute pause quiet sound" },
   ] },
   { title: "One share", items: [
     { name: "Chart", what: "Price history with trend lines and signals", cmd: "", share: "any", words: "studio graph price" },

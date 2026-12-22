@@ -230,6 +230,11 @@ impl Service {
         Some((at, serde_json::from_str(&j).ok()?))
     }
 
+    /// Tickers of the shares held.
+    pub(crate) fn held_symbols(&self) -> Vec<String> {
+        self.holdings().map(|(_, r)| r.into_iter().map(|r| r.ticker).filter(|t| !t.is_empty()).collect()).unwrap_or_default()
+    }
+
     /// A limit from Settings, in percent there and as a fraction here.
     fn limit(&self, key: &str, default: f64) -> f64 {
         self.store().setting(key).ok().flatten().and_then(|v| v.trim().parse::<f64>().ok()).filter(|x| *x > 0.0 && *x <= 100.0).unwrap_or(default) / 100.0

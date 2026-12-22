@@ -2,18 +2,18 @@
 //! rating changes, and a sector pulling away from its market. Every alert is also kept in a
 //! list, so one missed on screen can be read later (page ALERT).
 
-use crate::alerts::Alert;
+use crate::alerts::{deliver, moves, together, trading_day, Alert, Delivery, Prefs, Told};
 use crate::calendar::has_company_dates;
 use crate::defaults::resolve;
 use crate::markets::{analyse, change_of, def_for, OTHER};
 use crate::Service;
 use anyhow::{anyhow, Result};
-use chrono::{Duration, Utc};
+use chrono::{Duration, Local, NaiveTime, TimeZone, Utc};
 use mm_core::calendar::nz_date;
 use mm_core::hours::{exchange_of, is_open};
 use mm_store::Quote;
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const DAY: i64 = 86_400;
 const LOG_MOST: usize = 200;
@@ -37,7 +37,8 @@ pub struct Rule {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Logged {
     pub at: i64,
-    /// "move", "level", "results", "people" or "sector".
+    /// One of [`crate::alerts::KINDS`] ("people" in lists from before insiders and ratings were
+    /// told apart).
     pub kind: String,
     pub symbol: String,
     pub title: String,
@@ -58,6 +59,28 @@ pub struct RuleRow {
 pub struct AlertsView {
     pub rules: Vec<RuleRow>,
     pub log: Vec<Logged>,
+    pub prefs: Prefs,
+    /// Shares with their own step (0 = muted), with their names.
+    pub own: Vec<(String, Option<String>, f64)>,
+    /// The watchlists to choose from.
+    pub lists: Vec<(i64, String)>,
+    pub paused_until: i64,
+    /// Quiet hours are on right now.
+    pub quiet: bool,
+    /// Alerts waiting for a pause or quiet hours to end.
+    pub waiting: usize,
+}
+
+/// Paused until started again.
+pub const PAUSED: i64 = i64::MAX / 2;
+/// "Until morning" ends at this hour.
+const MORNING: u32 = 8;
+
+/// Reads "NVDA 8%" as a share's own step for move alerts.
+fn parse_step(text: &str) -> Option<(String, f64)> {
+    let (name, n) = text.trim().strip_suffix('%')?.trim_end().rsplit_once(' ')?;
+    let step = n.parse().ok().filter(|x: &f64| x.is_finite() && *x > 0.0)?;
+    Some((name.trim().to_uppercase(), step)).filter(|(s, _)| !s.is_empty())
 }
 
 /// Reads "NVDA > 200 trim here", "FPH.NZ below 30" or "NVDA 200" (the side then follows from
@@ -89,6 +112,7 @@ fn crossed(rules: &mut [Rule], quotes: &[Quote], now: i64) -> Vec<Alert> {
             r.fired = Some(now);
             let name = q.name.clone().unwrap_or_else(|| r.symbol.clone());
             out.push(Alert {
+                kind: "level".into(),
                 symbol: r.symbol.clone(),
                 title: format!("{name} {} {}", if r.over { "reached" } else { "fell to" }, r.level),
                 body: format!("Now {p:.2} {}{}", q.currency.clone().unwrap_or_default(), if r.note.is_empty() { String::new() } else { format!(". {}", r.note) }),
@@ -116,6 +140,9 @@ impl Service {
 
     /// Sets a level alert from what was typed. Returns it in words.
     pub fn add_alert(&self, text: &str) -> Result<String> {
+        if let Some((name, step)) = parse_step(text) {
+            return self.set_own_step(&name, Some(step));
+        }
         let (symbol, over, level, note) = parse_rule(text).ok_or_else(|| anyhow!("Type a share, a side and a price: ALERT NVDA > 200"))?;
         let symbol = resolve(&symbol);
         if symbol.contains(' ') {
@@ -142,11 +169,13 @@ impl Service {
         self.save_json("alert:rules", &rules);
     }
 
-    /// Shares with a level alert waiting, so their prices are followed even when they are on no
-    /// watchlist.
+    /// Shares with a level alert waiting or a step of their own (and those held, when they
+    /// count), so their prices are followed even when they are on no watchlist.
     pub(crate) fn alert_symbols(&self) -> Vec<String> {
         let rules: Vec<Rule> = self.saved_json("alert:rules");
-        rules.into_iter().filter(|r| r.fired.is_none()).map(|r| r.symbol).collect()
+        let p = self.alert_prefs();
+        let held = if p.held { self.held_symbols() } else { Vec::new() };
+        rules.into_iter().filter(|r| r.fired.is_none()).map(|r| r.symbol).chain(p.own.into_iter().filter(|(_, x)| *x > 0.0).map(|(s, _)| s)).chain(held).collect()
     }
 
     pub fn alerts_view(&self) -> AlertsView {
@@ -162,7 +191,109 @@ impl Service {
         rules.sort_by(|a, b| a.rule.fired.is_some().cmp(&b.rule.fired.is_some()).then(a.away.unwrap_or(9.0).abs().total_cmp(&b.away.unwrap_or(9.0).abs())));
         let mut log: Vec<Logged> = self.saved_json("alert:log");
         log.reverse();
-        AlertsView { rules, log }
+        let prefs = self.alert_prefs();
+        let name = |s: &str| self.store().quote(s).ok().flatten().and_then(|q| q.name);
+        let own = prefs.own.iter().map(|(s, x)| (s.clone(), name(s), *x)).collect();
+        let lists = self.store().watchlists().unwrap_or_default().into_iter().map(|w| (w.id, w.name)).collect();
+        let waiting = self.waiting.lock().unwrap_or_else(|e| e.into_inner()).len();
+        AlertsView { rules, log, own, lists, paused_until: self.paused_until(), quiet: prefs.quiet_at(Local::now().naive_local()), waiting, prefs }
+    }
+
+    /// The choices on the ALERT page. The step comes from the older setting until they are saved.
+    pub fn alert_prefs(&self) -> Prefs {
+        self.saved_json::<Option<Prefs>>("alert:prefs").unwrap_or_else(|| Prefs { step_pct: self.setting_f64("alert_step_pct", 3.0), ..Default::default() }).tidy()
+    }
+
+    pub fn save_alert_prefs(&self, p: Prefs) {
+        self.save_json("alert:prefs", &Some(p.tidy()));
+    }
+
+    /// Gives a share its own step for move alerts, mutes it (0), or puts it back with the rest
+    /// (`None`). Returns it in words.
+    pub fn set_own_step(&self, symbol: &str, step: Option<f64>) -> Result<String> {
+        let symbol = resolve(&symbol.trim().to_uppercase());
+        if symbol.is_empty() || symbol.contains(' ') {
+            return Err(anyhow!("{symbol} isn't a name I know. Use its ticker, such as NVDA or FPH.NZ"));
+        }
+        let mut p = self.alert_prefs();
+        let said = match step {
+            Some(x) if x > 0.0 && x.is_finite() => {
+                p.own.insert(symbol.clone(), x);
+                format!("You'll be told when {symbol} moves {x}% in a day{}", if p.on("move") { "" } else { ", once moves in a day are turned on" })
+            }
+            Some(_) => {
+                p.own.insert(symbol.clone(), 0.0);
+                format!("{symbol} is muted. Price levels set for it still go off")
+            }
+            None => {
+                p.own.remove(&symbol);
+                format!("{symbol} is back with the other shares")
+            }
+        };
+        self.save_alert_prefs(p);
+        Ok(said)
+    }
+
+    pub fn paused_until(&self) -> i64 {
+        self.store().setting("alerts_paused_until").ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(0)
+    }
+
+    /// Pauses alerts for some minutes, "morning" (8 am by this PC's clock) or "on" (until
+    /// started again); anything else starts them again. Kept when the app restarts.
+    pub fn pause_alerts(&self, how: &str) -> Result<()> {
+        let now = Local::now();
+        let until = match how {
+            "on" => PAUSED,
+            "morning" => {
+                let t = NaiveTime::from_hms_opt(MORNING, 0, 0).unwrap_or_default();
+                let day = now.date_naive() + Duration::days(i64::from(now.time() >= t));
+                Local.from_local_datetime(&day.and_time(t)).earliest().map_or(now.timestamp() + DAY / 2, |d| d.timestamp())
+            }
+            m => m.parse::<i64>().ok().filter(|m| (1..=525_600).contains(m)).map_or(0, |m| now.timestamp() + m * 60),
+        };
+        self.store().set_setting("alerts_paused_until", &until.to_string())
+    }
+
+    fn holding_back(&self, p: &Prefs) -> (bool, bool) {
+        (p.quiet_at(Local::now().naive_local()), Utc::now().timestamp() < self.paused_until())
+    }
+
+    /// Sorts alerts into pop-ups and notes in the window. While paused or in quiet hours they
+    /// wait, to be summed up by [`Self::waited`].
+    pub fn deliver(&self, alerts: Vec<Alert>) -> Delivery {
+        let p = self.alert_prefs();
+        let (quiet, paused) = self.holding_back(&p);
+        let d = deliver(alerts, &p, quiet, paused);
+        self.waiting.lock().unwrap_or_else(|e| e.into_inner()).extend(d.wait.iter().cloned());
+        d
+    }
+
+    /// Once a pause or quiet hours end: one alert for all that waited.
+    pub fn waited(&self) -> Delivery {
+        if self.waiting.lock().unwrap_or_else(|e| e.into_inner()).is_empty() {
+            return Delivery::default();
+        }
+        let p = self.alert_prefs();
+        if self.holding_back(&p) != (false, false) {
+            return Delivery::default();
+        }
+        let all = std::mem::take(&mut *self.waiting.lock().unwrap_or_else(|e| e.into_inner()));
+        let one = together(&all, format!("{} alert{} while it was quiet", all.len(), if all.len() == 1 { "" } else { "s" }));
+        let popup = all.iter().any(|a| p.how(&a.kind) == "popup");
+        Delivery { popup: if popup { vec![one.clone()] } else { Vec::new() }, app: vec![one], wait: Vec::new() }
+    }
+
+    /// The shares that count for alerts: on the chosen watchlists, held if asked for, not muted.
+    fn alert_scope(&self, p: &Prefs) -> BTreeSet<String> {
+        let mut out: BTreeSet<String> = match &p.lists {
+            None => self.store().watched_symbols().unwrap_or_default().into_iter().collect(),
+            Some(ids) => self.store().watchlists().unwrap_or_default().into_iter().filter(|w| ids.contains(&w.id)).flat_map(|w| w.items).map(|i| i.symbol).filter(|s| !s.is_empty()).collect(),
+        };
+        if p.held {
+            out.extend(self.held_symbols());
+        }
+        out.retain(|s| !p.muted(s));
+        out
     }
 
     pub fn clear_alert_log(&self) {
@@ -170,13 +301,13 @@ impl Service {
     }
 
     /// Keeps alerts for the list.
-    fn log_alerts(&self, kind: &str, alerts: &[Alert]) {
+    fn log_alerts(&self, alerts: &[Alert]) {
         if alerts.is_empty() {
             return;
         }
         let mut log: Vec<Logged> = self.saved_json("alert:log");
         let at = Utc::now().timestamp();
-        log.extend(alerts.iter().map(|a| Logged { at, kind: kind.into(), symbol: a.symbol.clone(), title: a.title.clone(), body: a.body.clone() }));
+        log.extend(alerts.iter().map(|a| Logged { at, kind: a.kind.clone(), symbol: a.symbol.clone(), title: a.title.clone(), body: a.body.clone() }));
         let extra = log.len().saturating_sub(LOG_MOST);
         log.drain(..extra);
         self.save_json("alert:log", &log);
@@ -184,19 +315,29 @@ impl Service {
 
     /// Everything fresh prices set off: the day's moves and price levels.
     pub fn price_alerts(&self, quotes: &[Quote]) -> Vec<Alert> {
-        let moves = self.check_alerts(quotes);
-        self.log_alerts("move", &moves);
-        let mut rules: Vec<Rule> = self.saved_json("alert:rules");
-        let levels = crossed(&mut rules, quotes, Utc::now().timestamp());
-        if !levels.is_empty() {
-            self.save_json("alert:rules", &rules);
-            self.log_alerts("level", &levels);
+        let p = self.alert_prefs();
+        let mut out = Vec::new();
+        if p.on("move") {
+            let scope = self.alert_scope(&p);
+            // A share given its own step counts whichever watchlists do.
+            let mine: Vec<Quote> = quotes.iter().filter(|q| scope.contains(&q.symbol) || p.own.contains_key(&q.symbol)).cloned().collect();
+            // Kept in the database, so restarting the app doesn't tell them all again.
+            let mut told: HashMap<String, Told> = self.saved_json("alert:moves");
+            out = moves(&mut told, &mine, &p);
+            if !out.is_empty() {
+                self.save_json("alert:moves", &told);
+            }
         }
-        moves.into_iter().chain(levels).collect()
-    }
-
-    fn alert_on(&self, key: &str) -> bool {
-        self.store().setting(key).ok().flatten().is_none_or(|v| v != "0")
+        if p.on("level") {
+            let mut rules: Vec<Rule> = self.saved_json("alert:rules");
+            let levels = crossed(&mut rules, quotes, Utc::now().timestamp());
+            if !levels.is_empty() {
+                self.save_json("alert:rules", &rules);
+                out.extend(levels);
+            }
+        }
+        self.log_alerts(&out);
+        out
     }
 
     /// The alerts that don't hang on one price: checked every half hour. Each is given once.
@@ -205,32 +346,36 @@ impl Service {
         let mut seen: BTreeMap<String, i64> = self.saved_json("alert:seen");
         seen.retain(|_, at| now - *at < 30 * DAY);
         let mut out = Vec::new();
-        let mut once = |kind: &str, key: String, a: Alert| {
-            if seen.insert(format!("{kind}|{key}"), now).is_none() {
-                out.push((kind.to_string(), a));
+        let mut once = |key: String, a: Alert| {
+            if seen.insert(key, now).is_none() {
+                out.push(a);
             }
         };
+        let p = self.alert_prefs();
+        let scope = self.alert_scope(&p);
         let name = |s: &str| self.store().quote(s).ok().flatten().and_then(|q| q.name).unwrap_or_else(|| s.to_string());
 
-        if self.alert_on("alert_results") {
-            let watched = self.store().watched_symbols().unwrap_or_default();
-            let tomorrow = nz_date(now) + Duration::days(1);
-            for s in watched.iter().filter(|s| has_company_dates(s)) {
-                let Some(e) = self.next_results(s).filter(|e| e.date <= tomorrow) else { continue };
-                let when = if e.date == tomorrow { "tomorrow" } else { "today" };
+        if p.on("results") {
+            let today = nz_date(now);
+            for s in scope.iter().filter(|s| has_company_dates(s)) {
+                let Some(e) = self.next_results(s).filter(|e| e.date <= today + Duration::days(p.results_days.into())) else { continue };
+                let when = match (e.date - today).num_days() {
+                    0 => "today".to_string(),
+                    1 => "tomorrow".to_string(),
+                    _ => e.date.format("on %a %-d %b").to_string(),
+                };
                 let body = format!("{s}{}{}", e.forecast.as_ref().map(|f| format!(", expected {f}")).unwrap_or_default(), if e.confirmed { "" } else { ". The date is an estimate" });
-                once("results", format!("{s}|{}", e.date), Alert { symbol: s.clone(), title: format!("{} reports {when}", name(s)), body });
+                once(format!("results|{s}|{}", e.date), Alert { kind: "results".into(), symbol: s.clone(), title: format!("{} reports {when}", name(s)), body });
             }
         }
-        if self.alert_on("alert_people") {
-            for (s, r) in self.people_news(now - 5 * DAY) {
-                once("people", format!("{s}|{}", r.text), Alert { title: format!("{}: {}", name(&s), if r.kind == "insider" { "insider buying" } else { "rating change" }), body: r.text, symbol: s });
+        if p.on("insider") || p.on("rating") {
+            for (s, r) in self.people_news(now - 5 * DAY, &scope, &p) {
+                once(format!("people|{s}|{}", r.text), Alert { kind: r.kind.into(), title: format!("{}: {}", name(&s), if r.kind == "insider" { "insider buying" } else { "rating change" }), body: r.text, symbol: s });
             }
         }
-        let gap = self.setting_f64("alert_sector_gap", 2.0) / 100.0;
-        if gap > 0.0 {
-            let markets = self.store().setting("alert_sector_markets").ok().flatten().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "^NZ50, ^GSPC".into());
-            for def in markets.split(',').filter_map(|m| def_for(&resolve(m))) {
+        let gap = p.sector_gap / 100.0;
+        if p.on("sector") && gap > 0.0 {
+            for def in p.sector_markets.split(',').filter_map(|m| def_for(&resolve(m))) {
                 if !is_open(&exchange_of(def.symbol), Utc::now()) {
                     continue;
                 }
@@ -240,18 +385,15 @@ impl Service {
                 for (sector, c) in apart(m, &b.sectors, gap) {
                     let side = if c > m { "ahead of" } else { "behind" };
                     once(
-                        "sector",
-                        format!("{}|{sector}|{side}|{}", def.symbol, now / DAY),
-                        Alert { symbol: def.symbol.into(), title: format!("{sector} is pulling {} the {}", if c > m { "ahead of" } else { "behind" }, def.label), body: format!("{sector} {:+.1}% today, the {} {:+.1}%", c * 100.0, def.label, m * 100.0) },
+                        format!("sector|{}|{sector}|{side}|{}", def.symbol, trading_day(def.symbol, now)),
+                        Alert { kind: "sector".into(), symbol: def.symbol.into(), title: format!("{sector} is pulling {} the {}", if c > m { "ahead of" } else { "behind" }, def.label), body: format!("{sector} {:+.1}% today, the {} {:+.1}%", c * 100.0, def.label, m * 100.0) },
                     );
                 }
             }
         }
-        for (kind, a) in &out {
-            self.log_alerts(kind, std::slice::from_ref(a));
-        }
+        self.log_alerts(&out);
         self.save_json("alert:seen", &seen);
-        out.into_iter().map(|x| x.1).collect()
+        out
     }
 }
 
@@ -314,18 +456,88 @@ mod tests {
             let mut st = s.store();
             let id = st.create_watchlist("Example").unwrap();
             st.add_items(id, &["ZZZQ".to_string()]).unwrap();
-            st.set_setting("alert_sector_gap", "0").unwrap();
             let date = nz_date(now) + Duration::days(1);
             st.put_events(&[Event { date, at: None, country: "US".into(), title: "Results (expected)".into(), kind: Kind::Results, impact: 3, actual: None, forecast: Some("EPS 1.00".into()), previous: None, symbol: Some("ZZZQ".into()), source: "yahoo".into(), confirmed: false }]).unwrap();
             let trade = |kind: &str, value| InsiderTrade { at: now - DAY, who: "A. Example".into(), role: "Director".into(), kind: kind.into(), shares: Some(10.0), value: Some(value) };
             let people = People { trades: vec![trade("buy", 250_000.0), trade("buy", 5_000.0), trade("sell", 900_000.0)], ..Default::default() };
             st.put_blob("people:ZZZQ", now, &serde_json::to_string(&people).unwrap()).unwrap();
         }
+        s.save_alert_prefs(Prefs { sector_gap: 0.0, ..Default::default() });
         let a = s.slow_alerts().await;
         assert_eq!(a.iter().map(|x| x.title.as_str()).collect::<Vec<_>>(), ["ZZZQ reports tomorrow", "ZZZQ: insider buying"]);
         assert!(a[1].body.contains("bought 250k"));
         assert!(s.slow_alerts().await.is_empty());
         assert_eq!(s.alerts_view().log.len(), 2);
+    }
+
+    #[tokio::test]
+    async fn only_the_chosen_shares_and_kinds() {
+        let s = svc();
+        let now = Utc::now().timestamp();
+        let (a, b) = {
+            let mut st = s.store();
+            let a = st.create_watchlist("One").unwrap();
+            let b = st.create_watchlist("Two").unwrap();
+            st.add_items(a, &["ZZZQ".to_string()]).unwrap();
+            st.add_items(b, &["ZZZR".to_string()]).unwrap();
+            let people = People { trades: vec![InsiderTrade { at: now - DAY, who: "A. Example".into(), role: "Director".into(), kind: "buy".into(), shares: None, value: Some(40_000.0) }], ..Default::default() };
+            st.put_blob("people:ZZZQ", now, &serde_json::to_string(&people).unwrap()).unwrap();
+            (a, b)
+        };
+        let q = |sym: &str| Quote { symbol: sym.into(), price: Some(110.0), prev_close: Some(100.0), market_time: Some(now), ..Default::default() };
+        let both = [q("ZZZQ"), q("ZZZR")];
+        let only = |l: i64| Prefs { lists: Some(vec![l]), sector_gap: 0.0, insider_min: 25_000.0, ..Default::default() };
+        s.save_alert_prefs(only(b));
+        assert_eq!(s.price_alerts(&both).iter().map(|x| x.symbol.as_str()).collect::<Vec<_>>(), ["ZZZR"]);
+        assert!(s.slow_alerts().await.is_empty());
+        // Its own step brings a share in from outside the chosen lists; muting takes one out.
+        s.add_alert("zzzq 8%").unwrap();
+        s.save_alert_prefs(Prefs { own: s.alert_prefs().own, ..only(b) });
+        assert_eq!(s.alert_symbols(), ["ZZZQ"]);
+        assert_eq!(s.price_alerts(&both)[0].symbol, "ZZZQ");
+        s.save_alert_prefs(only(a));
+        s.set_own_step("ZZZQ", Some(0.0)).unwrap();
+        assert!(s.slow_alerts().await.is_empty());
+        s.set_own_step("ZZZQ", None).unwrap();
+        // The smaller purchase counts now that the least is 25k.
+        assert_eq!(s.slow_alerts().await[0].kind, "insider");
+        // Off is not even listed.
+        s.clear_alert_log();
+        s.save_alert_prefs(Prefs { how: [("move".to_string(), "off".to_string())].into(), ..only(a) });
+        assert!(s.price_alerts(&[Quote { price: Some(150.0), ..q("ZZZQ") }]).is_empty() && s.alerts_view().log.is_empty());
+    }
+
+    #[test]
+    fn a_pause_holds_alerts_then_sums_them_up() {
+        let s = svc();
+        s.save_alert_prefs(Prefs::default());
+        s.add_alert("ZZZQ > 10").unwrap();
+        s.pause_alerts("60").unwrap();
+        let d = s.deliver(s.price_alerts(&[quote(11.0)]));
+        assert!(d.popup.is_empty() && d.app.is_empty());
+        let v = s.alerts_view();
+        assert_eq!((v.log.len(), v.waiting), (1, 1));
+        assert_eq!(s.waited(), Delivery::default());
+        s.pause_alerts("off").unwrap();
+        let d = s.waited();
+        assert_eq!((d.popup[0].title.as_str(), d.popup[0].body.as_str()), ("1 alert while it was quiet", "Example reached 10"));
+        assert_eq!(s.waited(), Delivery::default());
+        s.pause_alerts("morning").unwrap();
+        let left = s.paused_until() - Utc::now().timestamp();
+        assert!(left > 0 && left <= DAY + 3600);
+    }
+
+    #[test]
+    fn a_restart_doesnt_repeat_moves() {
+        let dir = std::env::temp_dir().join(format!("mm-alerts-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let q = [Quote { symbol: "ZZZQ".into(), price: Some(104.0), prev_close: Some(100.0), market_time: Some(Utc::now().timestamp()), ..Default::default() }];
+        for want in [1, 0] {
+            let s = Service::open(&dir).unwrap();
+            s.set_own_step("ZZZQ", Some(3.0)).unwrap();
+            assert_eq!(s.price_alerts(&q).len(), want);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { HoldingRow, SharesEvents, SharesView, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -97,7 +97,12 @@ export const api = {
   togglePinned: () => call<boolean>("toggle_pinned"),
   quit: () => call<void>("quit_app"),
   pinnedOnTop: (on: boolean) => call<void>("pinned_on_top", { on }),
-  pauseAlerts: (minutes: number) => call<void>("pause_alerts", { minutes }),
+  /** Minutes, "morning", "on" (until resumed) or "off" (alerts on again). */
+  pauseAlerts: (how: string) => call<void>("pause_alerts", { how }),
+  saveAlertPrefs: (prefs: AlertPrefs) => call<void>("save_alert_prefs", { prefs }),
+  /** A share's own step for moves; 0 mutes it, null puts it back with the rest. */
+  ownAlert: (symbol: string, step: number | null) => call<string>("own_alert", { symbol, step }),
+  testAlert: () => call<void>("test_alert"),
   settings: () => call<Record<string, string>>("settings"),
   setSetting: (key: string, value: string) => call<void>("set_setting", { key, value }),
   refreshNow: () => call<void>("refresh_now"),

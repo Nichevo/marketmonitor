@@ -5,7 +5,7 @@
 import { api } from "./api";
 import { ago, dateStr, esc, pct, price, resolveSymbol, tone } from "./fmt";
 import { PERIODS, PERIOD_WORDS, bar, bare, keep, money, p1, pts, share, t1 } from "./markets";
-import type { AlertsView, Fixed, MoveView, PeersView, PeopleView, PeerRow, Reason, WhyView } from "./types";
+import type { AlertPrefs, AlertsView, Fixed, MoveView, PeersView, PeopleView, PeerRow, Reason, WhyView } from "./types";
 
 export type DigPage = "why" | "peers" | "people" | "move" | "days" | "alerts";
 export type DigHooks = { openSymbol: (s: string) => void; setStatus: (m: string) => void; show: (page: DigPage) => void; openCompany: (s: string) => void; fixed: Fixed[] };
@@ -283,37 +283,85 @@ export async function renderMove(el: HTMLElement, hooks: DigHooks) {
 
 // ── Alerts ───────────────────────────────────────────────────────────────
 
-const KINDS: Record<string, string> = { move: "MOVE", level: "PRICE", results: "RESULTS", people: "PEOPLE", sector: "SECTOR" };
+const KINDS: Record<string, string> = { move: "MOVE", level: "PRICE", results: "RESULTS", insider: "INSIDER", rating: "RATING", people: "PEOPLE", sector: "SECTOR" };
+const HOWS: [string, string][] = [["popup", "Windows pop-up"], ["app", "In MarketMonitor only"], ["list", "Just add to the list"], ["off", "Off"]];
 let typed = "";
 /** Words to start the next alert with (ALERT NVDA). */
 export const startAlert = (t: string) => { typed = t; };
+const clock = (t: number) => new Date(t * 1000).toLocaleString("en-NZ", { weekday: "short", hour: "numeric", minute: "2-digit" });
+/** "Paused until Tue, 8:00 am", or nothing when alerts are on. */
+export const pausedWords = (until: number) => (until * 1000 <= Date.now() ? "" : until > Date.now() / 1000 + 400 * 86400 ? "Paused until you resume" : `Paused until ${clock(until)}`);
 
 export async function renderAlerts(el: HTMLElement, hooks: DigHooks) {
-  const s = await api.settings();
-  const on = (k: string) => (s[k] !== "0" ? "checked" : "");
-  el.innerHTML = `<div class="cg-page mk-page dg-page dg-alerts"><div class="cg-bar"><b>ALERT ME WHEN</b><input class="dg-new" spellcheck="false" placeholder="NVDA > 200   or   FPH.NZ < 30 have a look" value="${esc(typed)}"/><button class="tool on dg-add">ADD</button><span class="muted">a share or market, > or &lt;, a price, and a note if you like</span></div>
+  el.innerHTML = `<div class="cg-page mk-page dg-page dg-alerts"><div class="cg-bar"><b>ALERT ME WHEN</b><input class="dg-new" spellcheck="false" placeholder="NVDA > 200  or  FPH.NZ < 30 a note  or  NVDA 8%" title="A share or market, > or <, a price, and a note if you like. With a % instead: that share's own daily move." value="${esc(typed)}"/><button class="tool on dg-add">ADD</button>
+      <span class="sep"></span><span class="dg-pause"></span></div>
     <div class="mk-body mk-half"><div class="mk-col">
-      ${pane("LV", "PRICE LEVELS", "each goes off once, then waits to be set again", "")}
-      ${pane("AL", "WHAT ELSE TO BE TOLD ABOUT", "for watched shares", `<div class="settings dg-set">
-        <label>Moves of <input type="number" min="0" step="0.5" data-k="alert_step_pct" value="${esc(s.alert_step_pct ?? "3")}"> % in a day <span class="muted">0 = off; again at each further step</span></label>
-        <label><input type="checkbox" data-k="alert_results" ${on("alert_results")}> Results due today or tomorrow</label>
-        <label><input type="checkbox" data-k="alert_people" ${on("alert_people")}> Insiders buying 100k or more, and analysts raising or cutting a rating</label>
-        <label>A sector <input type="number" min="0" step="0.5" data-k="alert_sector_gap" value="${esc(s.alert_sector_gap ?? "2")}"> points ahead of or behind its market in a day <span class="muted">0 = off</span></label>
-        <label>in these markets <input type="text" style="width:220px" data-k="alert_sector_markets" value="${esc(s.alert_sector_markets || "NZX 50, S&P 500")}"> <span class="muted">names or symbols, with commas</span></label></div>`, "mk-fit")}</div>
-      ${pane("LG", "ALERTS SO FAR", `<button class="tool dg-clear">CLEAR</button>`, "")}</div>
-    <div class="cg-foot muted">Price levels and moves are checked each time prices refresh (Settings, F9), so a level crossed and uncrossed between two refreshes can be missed. The rest are checked every half hour. MarketMonitor has to be running; closing the window keeps it in the tray.</div></div>`;
+      ${pane("TL", "WHAT TO TELL ME ABOUT", "", "", "mk-fit")}
+      ${pane("LV", "PRICE LEVELS", "each goes off once, then waits to be set again", "")}</div>
+      <div class="mk-col">
+      ${pane("WH", "WHEN AND HOW", "", "", "mk-fit")}
+      ${pane("OW", "SHARES WITH THEIR OWN SETTING", "right-click any share to add one", "", "mk-fit")}
+      ${pane("LG", "ALERTS SO FAR", `<button class="tool dg-clear">CLEAR</button>`, "")}</div></div>
+    <div class="cg-foot muted">Price levels and moves are checked each time prices refresh (Settings, F9), so a level crossed and uncrossed between two refreshes can be missed. The rest are checked every half hour. MarketMonitor has to be running; closing the window keeps it in the tray. Windows' own Do not disturb can also hide pop-ups.</div></div>`;
   typed = "";
-  const [lv, , lg] = [...el.querySelectorAll<HTMLElement>(".pane > .body")];
-  const input = el.querySelector<HTMLInputElement>(".dg-new")!;
+  const [tl, lv, wh, ow, lg] = [...el.querySelectorAll<HTMLElement>(".pane > .body")];
+  const input = el.querySelector<HTMLInputElement>(".dg-new")!, pause = el.querySelector<HTMLElement>(".dg-pause")!;
   const act = async (f: () => Promise<unknown>) => { try { const r = await f(); if (typeof r === "string") hooks.setStatus(r); input.classList.remove("bad"); } catch (e) { hooks.setStatus(String(e)); return false; } await draw(); return true; };
   const add = async () => { if (input.value.trim() && (await act(() => api.addAlert(input.value.trim())))) input.value = ""; };
   input.onkeydown = (e) => { if (e.key === "Enter") add(); };
   el.querySelector<HTMLButtonElement>(".dg-add")!.onclick = add;
   el.querySelector<HTMLButtonElement>(".dg-clear")!.onclick = () => act(() => api.clearAlertLog());
-  el.querySelectorAll<HTMLInputElement>("input[data-k]").forEach((i) => (i.onchange = async () => { await api.setSetting(i.dataset.k!, i.type === "checkbox" ? (i.checked ? "1" : "0") : i.value); hooks.setStatus("Saved"); }));
+
+  /** Changes one choice on top of what is saved now, so nothing set elsewhere is lost. */
+  const change = (f: (p: AlertPrefs, v: AlertsView) => void) => act(async () => { const v = await api.alertsView(), p = v.prefs; f(p, v); await api.saveAlertPrefs(p); return "Saved"; });
+  const num = (k: string, v: number, step: number, max: number) => `<input type="number" min="0" max="${max}" step="${step}" data-p="${k}" value="${v}">`;
+  const pick = (k: string, v: string, of: [string, string][]) => `<select data-p="${k}">${of.map(([x, w]) => `<option value="${x}" ${x === v ? "selected" : ""}>${w}</option>`).join("")}</select>`;
+  const tick = (k: string, v: boolean, words: string, title = "") => `<label title="${title}"><input type="checkbox" data-p="${k}" ${v ? "checked" : ""}> ${words}</label>`;
+  const wire = (box: HTMLElement) => box.querySelectorAll<HTMLInputElement | HTMLSelectElement>("[data-p]").forEach((i) => (i.onchange = () => {
+    const k = i.dataset.p!;
+    if (i instanceof HTMLInputElement && i.type === "number" && (i.value === "" || !i.checkValidity())) { hooks.setStatus(`Type a number from ${i.min} to ${i.max}`); return; }
+    change((p, v) => {
+      if (k.startsWith("how:")) p.how[k.slice(4)] = i.value;
+      else if (k === "all") p.lists = (i as HTMLInputElement).checked ? null : v.lists.map(([id]) => id);
+      else if (k.startsWith("list:")) { const id = Number(k.slice(5)); p.lists = (p.lists ?? []).filter((x) => x !== id).concat((i as HTMLInputElement).checked ? [id] : []); }
+      else Object.assign(p, { [k]: i instanceof HTMLInputElement && i.type === "checkbox" ? i.checked : i instanceof HTMLInputElement && i.type === "number" ? Number(i.value) : i.value });
+    });
+  }));
+
   const draw = async () => {
     const v: AlertsView = await api.alertsView();
     if (!lv.isConnected) return;
+    const p = v.prefs;
+    const until = pausedWords(v.paused_until);
+    pause.innerHTML = until ? `<b class="err">${until}</b> <button class="tool on" data-pause="off">RESUME</button>` : `<span class="muted">Pause all</span> <button class="tool" data-pause="60">1 HOUR</button><button class="tool" data-pause="240">4 HOURS</button><button class="tool" data-pause="morning">UNTIL 8 AM</button><button class="tool" data-pause="on">UNTIL I RESUME</button>`;
+    pause.innerHTML += `${v.quiet && !until ? ` <b>Quiet now</b>` : ""}${v.waiting ? ` <span class="muted">${v.waiting} waiting</span>` : ""}`;
+    pause.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => act(() => api.pauseAlerts(b.dataset.pause!))));
+
+    const kind = (k: string, words: string, more: string) => { const how = p.how[k] ?? "popup"; return `<tr class="${how === "off" ? "muted" : ""}"><td>${pick(`how:${k}`, how, HOWS)}</td><td class="dg-wrap"><b>${words}</b> <span>${more}</span></td></tr>`; };
+    const names = v.lists.filter(([id]) => p.lists?.includes(id)).length;
+    tl.innerHTML = `<table class="t dg-kinds"><tbody>
+      ${kind("move", "Moves in a day", `${pick("direction", p.direction, [["both", "up or down"], ["up", "up only"], ["down", "down only"]])} by ${num("step_pct", p.step_pct, 0.5, 100)} % <label title="At 3%: again at 6%, 9% and so on. Off: only the first time each day."><input type="checkbox" data-p="again" ${p.again ? "checked" : ""}> and again at each further step</label>`)}
+      ${kind("level", "Price levels", `<span class="muted">the ones set below</span>`)}
+      ${kind("results", "Results due", `within ${num("results_days", p.results_days, 1, 30)} days <span class="muted">0 = on the day</span>`)}
+      ${kind("insider", "Insiders buying", `${num("insider_min", p.insider_min, 50000, 1e12)} or more <span class="muted">in the share's currency</span>`)}
+      ${kind("rating", "Analysts changing a rating", pick("ratings", p.ratings, [["both", "raised or cut"], ["up", "raised only"], ["down", "cut only"]]))}
+      ${kind("sector", "A sector breaking away", `by ${num("sector_gap", p.sector_gap, 0.5, 100)} points from its market in a day, in <input type="text" data-p="sector_markets" value="${esc(p.sector_markets)}" title="Names or symbols, with commas">`)}
+      </tbody></table><div class="settings dg-set dg-lists"><b>For shares on</b> ${tick("all", !p.lists, "all watchlists")}${p.lists ? v.lists.map(([id, n]) => tick(`list:${id}`, p.lists!.includes(id), esc(n))).join("") : ""}${tick("held", p.held, "and My shares", "Shares pasted into the My shares page. Results, insiders and ratings are only read for shares that are also on a watchlist.")}
+      ${p.lists && !names && !p.held ? `<span class="err">No shares chosen: only price levels, sectors and shares with their own step will tell you anything.</span>` : ""}</div>`;
+    wire(tl);
+
+    wh.innerHTML = `<div class="settings dg-set">
+      <div class="dg-row">${tick("quiet", p.quiet, "Quiet from")}<input type="time" data-p="quiet_from" value="${esc(p.quiet_from)}"> to <input type="time" data-p="quiet_to" value="${esc(p.quiet_to)}">${tick("quiet_weekend", p.quiet_weekend, "and all weekend", "Saturday and Sunday by this PC's clock. In New Zealand, New York's Friday trading falls on Saturday morning.")}</div>
+      ${tick("levels_through", p.levels_through, "Price levels still tell me in quiet hours")}
+      <div class="dg-row">When more than ${`<input type="number" min="1" max="20" step="1" data-p="most" value="${p.most}">`} come at once, show them as one</div>
+      <div class="dg-row">${tick("sound", p.sound, "Pop-ups make a sound")}<button class="tool dg-test">SEND A TEST</button></div>
+      <div class="muted">What comes while paused or quiet goes on the list, and is summed up in one alert afterwards.</div></div>`;
+    wire(wh);
+    wh.querySelector<HTMLButtonElement>(".dg-test")!.onclick = () => act(async () => { await api.testAlert(); return "Test sent. No pop-up? Check Windows Settings, System, Notifications."; });
+
+    ow.innerHTML = v.own.length ? `<table class="t"><tbody>${v.own.map(([s, n, x]) => `<tr data-s="${esc(s)}"><td><b>${esc(bare(s))}</b></td><td class="name">${esc(n ?? "")}</td><td>${x ? `moves of ${x}%` : "muted, apart from price levels"}</td><td class="num"><button class="tool" data-own="${esc(s)}" title="Back with the other shares">✕</button></td></tr>`).join("")}</tbody></table>` : `<div class="empty">None. Type <b>NVDA 8%</b> above for a share's own step, or right-click a share to mute it.</div>`;
+    ow.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => act(() => api.ownAlert(b.dataset.own!, null))));
+
     lv.innerHTML = v.rules.length ? `<table class="t"><thead><tr><th>SYM</th><th>COMPANY</th><th>WHEN</th><th class="num">NOW</th><th class="num" title="How far the price has to go">TO GO</th><th>NOTE</th><th></th></tr></thead><tbody>${v.rules.map((r) => `<tr class="${r.fired ? "muted" : ""}" data-s="${esc(r.symbol)}"><td><b>${esc(bare(r.symbol))}</b></td><td class="name">${esc(r.name ?? "")}</td><td>${r.over ? "at or above" : "at or below"} <b>${price(r.level)}</b></td><td class="num">${price(r.price)}</td><td class="num">${r.fired ? `went off ${ago(r.fired)}` : r.away == null ? "—" : pct(r.away * 100, 1)}</td><td class="dg-wrap">${esc(r.note)}</td><td class="num">${r.fired ? `<button class="tool" data-again="${r.id}" title="Set it again">AGAIN</button>` : ""}<button class="tool" data-x="${r.id}" title="Remove">✕</button></td></tr>`).join("")}</tbody></table>` : `<div class="empty">None set. Type one above, or right-click a share anywhere and pick "Alert at a price".</div>`;
     lv.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => act(() => api.changeAlert(Number(b.dataset.x ?? b.dataset.again), b.dataset.again != null))));
     lg.innerHTML = v.log.length ? `<table class="t"><tbody>${v.log.map((l) => `<tr class="click" data-s="${esc(l.symbol)}"><td class="muted">${ago(l.at)}</td><td><span class="hl-tag hl-mid">${KINDS[l.kind] ?? esc(l.kind)}</span></td><td class="dg-wrap"><b>${esc(l.title)}</b> <span class="muted">${esc(l.body)}</span></td></tr>`).join("")}</tbody></table>` : `<div class="empty">No alerts yet.</div>`;

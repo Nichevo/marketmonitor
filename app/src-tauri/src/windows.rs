@@ -130,11 +130,13 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
     let pinned = MenuItem::with_id(app, "pinned", "Show / hide pinned panel", true, None::<&str>)?;
     let ontop = CheckMenuItem::with_id(app, "ontop", "Pinned panel always on top", true, on_top_setting(app), None::<&str>)?;
     let refresh = MenuItem::with_id(app, "refresh", "Refresh prices now", true, None::<&str>)?;
-    let pause = MenuItem::with_id(app, "pause", "Pause alerts for 1 hour", true, None::<&str>)?;
+    let pause = MenuItem::with_id(app, "pause:60", "Pause alerts for 1 hour", true, None::<&str>)?;
+    let morning = MenuItem::with_id(app, "pause:morning", "Pause alerts until 8 am", true, None::<&str>)?;
+    let resume = MenuItem::with_id(app, "pause:off", "Resume alerts", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let sep2 = PredefinedMenuItem::separator(app)?;
-    let menu = Menu::with_items(app, &[&open, &pinned, &ontop, &sep, &refresh, &pause, &sep2, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &pinned, &ontop, &sep, &refresh, &pause, &morning, &resume, &sep2, &quit])?;
 
     app.manage(OnTopItem(ontop.clone()));
     let mut tray = TrayIconBuilder::with_id("main").tooltip("MarketMonitor").menu(&menu).show_menu_on_left_click(false);
@@ -157,15 +159,16 @@ pub fn build_tray(app: &AppHandle) -> tauri::Result<()> {
                 set_pinned_on_top(app, on);
             }
             "refresh" => st.poke.notify_one(),
-            "pause" => {
-                st.alerts_paused_until.store(chrono::Utc::now().timestamp() + 3600, Ordering::SeqCst);
-                let _ = app.emit("settings-changed", ());
-            }
             "quit" => {
                 st.quitting.store(true, Ordering::SeqCst);
                 app.exit(0);
             }
-            _ => {}
+            id => {
+                if let Some(how) = id.strip_prefix("pause:") {
+                    let _ = st.svc.pause_alerts(how);
+                    let _ = app.emit("settings-changed", ());
+                }
+            }
         }
     })
     .on_tray_icon_event(|tray, event| {

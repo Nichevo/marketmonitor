@@ -2,6 +2,7 @@
 //! compares with its closest rivals, what insiders and analysts did, and how far option prices
 //! say it could go.
 
+use crate::alerts::Prefs;
 use crate::calendar::has_company_dates;
 use crate::defaults::{benchmark_for, label_for, resolve};
 use crate::finder::facts;
@@ -21,7 +22,7 @@ use mm_sources::newsdesk::Story;
 use mm_sources::people::{InsiderTrade, People, RatingChange};
 use mm_sources::profile::Profile;
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 const DAY: i64 = 86_400;
 /// Fewer other companies than this in a sector say little about the sector.
@@ -221,7 +222,12 @@ fn rating_reason(r: &RatingChange) -> Option<Reason> {
 }
 
 fn trade_reason(t: &InsiderTrade) -> Option<Reason> {
-    let v = t.value.filter(|v| *v >= 100_000.0)?;
+    trade_worth(t, 100_000.0)
+}
+
+/// An insider's purchase or sale in words, when it is worth at least `least`.
+fn trade_worth(t: &InsiderTrade, least: f64) -> Option<Reason> {
+    let v = t.value.filter(|v| *v > 0.0 && *v >= least)?;
     let did = match t.kind.as_str() {
         "buy" => "bought",
         "sell" => "sold",
@@ -616,15 +622,19 @@ impl Service {
         self.store().events_for(symbol).ok()?.into_iter().filter(|e| e.kind == Kind::Results && e.actual.is_none() && e.date >= today).min_by_key(|e| e.date)
     }
 
-    /// New insider buying and rating changes among watched companies since `since`, in words.
-    pub(crate) fn people_news(&self, since: i64) -> Vec<(String, Reason)> {
-        let watched = self.store().watched_symbols().unwrap_or_default();
+    /// New insider buying and rating changes among `shares` since `since`, in words, as chosen.
+    pub(crate) fn people_news(&self, since: i64, shares: &BTreeSet<String>, p: &Prefs) -> Vec<(String, Reason)> {
         let mut out = Vec::new();
-        for s in watched {
-            let Some(p) = self.saved_people(&s) else { continue };
+        for s in shares {
+            let Some(x) = self.saved_people(s) else { continue };
             // Selling happens for many reasons; buying usually for one.
-            out.extend(p.trades.iter().filter(|t| t.at >= since && t.kind == "buy").filter_map(trade_reason).map(|r| (s.clone(), r)));
-            out.extend(p.ratings.iter().filter(|r| r.at >= since && ["up", "down"].contains(&r.action.as_str())).filter_map(rating_reason).map(|r| (s.clone(), r)));
+            if p.on("insider") {
+                out.extend(x.trades.iter().filter(|t| t.at >= since && t.kind == "buy").filter_map(|t| trade_worth(t, p.insider_min)).map(|r| (s.clone(), r)));
+            }
+            if p.on("rating") {
+                let wanted = |a: &str| ["up", "down"].contains(&a) && (p.ratings == "both" || p.ratings == a);
+                out.extend(x.ratings.iter().filter(|r| r.at >= since && wanted(&r.action)).filter_map(rating_reason).map(|r| (s.clone(), r)));
+            }
         }
         out
     }

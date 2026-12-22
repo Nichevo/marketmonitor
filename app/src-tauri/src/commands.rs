@@ -2,6 +2,7 @@
 
 use crate::{windows, AppState};
 use mm_core::calendar::Event;
+use mm_service::alerts::{Alert, Delivery, Prefs};
 use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
 use mm_service::company::CompanyPage;
@@ -36,7 +37,6 @@ pub struct AppInfo {
     home: String,
     markets: &'static [Fixed],
     macro_board: &'static [Fixed],
-    alerts_paused_until: i64,
 }
 
 #[tauri::command]
@@ -46,7 +46,6 @@ pub async fn app_info(st: St<'_>) -> Res<AppInfo> {
         home: st.svc.home.display().to_string(),
         markets: MARKETS,
         macro_board: MACRO,
-        alerts_paused_until: st.alerts_paused_until.load(Ordering::SeqCst),
     })
 }
 
@@ -322,6 +321,27 @@ pub async fn clear_alert_log(st: St<'_>) -> Res<()> {
     Ok(())
 }
 
+/// Saves the choices on the ALERT page.
+#[tauri::command]
+pub async fn save_alert_prefs(st: St<'_>, prefs: Prefs) -> Res<()> {
+    st.svc.save_alert_prefs(prefs);
+    Ok(())
+}
+
+/// Gives a share its own step for move alerts, mutes it (0), or puts it back with the rest.
+#[tauri::command]
+pub async fn own_alert(st: St<'_>, symbol: String, step: Option<f64>) -> Res<String> {
+    st.svc.set_own_step(&symbol, step).map_err(e)
+}
+
+/// Shows an example alert right away, whatever is chosen, to see what one looks like.
+#[tauri::command]
+pub async fn test_alert(app: AppHandle, st: St<'_>) -> Res<()> {
+    let a = Alert { kind: "test".into(), symbol: String::new(), title: "Test alert".into(), body: "This is what an alert looks like".into() };
+    crate::poller::tell(&app, &Delivery { popup: vec![a.clone()], app: vec![a], ..Default::default() }, st.svc.alert_prefs().sound);
+    Ok(())
+}
+
 /// Calm / normal / stressed readings for the regime markets (workspace box).
 #[tauri::command]
 pub async fn regimes(st: St<'_>) -> Res<Vec<mm_service::models::RegimeRead>> {
@@ -591,9 +611,8 @@ pub async fn pinned_on_top(app: AppHandle, on: bool) -> Res<()> {
 }
 
 #[tauri::command]
-pub async fn pause_alerts(app: AppHandle, st: St<'_>, minutes: i64) -> Res<()> {
-    let until = if minutes <= 0 { 0 } else { chrono::Utc::now().timestamp() + minutes * 60 };
-    st.alerts_paused_until.store(until, Ordering::SeqCst);
+pub async fn pause_alerts(app: AppHandle, st: St<'_>, how: String) -> Res<()> {
+    st.svc.pause_alerts(&how).map_err(e)?;
     let _ = app.emit("settings-changed", ());
     Ok(())
 }
@@ -604,7 +623,6 @@ pub async fn pause_alerts(app: AppHandle, st: St<'_>, minutes: i64) -> Res<()> {
 const SETTINGS: &[(&str, &str)] = &[
     ("quote_secs", "30"),
     ("closed_secs", "900"),
-    ("alert_step_pct", "3"),
     ("close_to_tray", "1"),
     ("pinned_on_top", "1"),
     ("chart_style", "candles"),
@@ -628,6 +646,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("sec_contact", ""),
     ("regime_symbols", "^GSPC,^IXIC,^NZ50,^AXJO,^FTSE,^GDAXI,^N225,^HSI,^KS11,GC=F,BZ=F,NZDUSD=X,BTC-USD"),
     ("vs_market", "sp500"),
+    ("members:^NZ50", ""),
     ("limit_company", "10"),
     ("limit_group", "25"),
 ];
@@ -685,4 +704,23 @@ pub async fn clear_downloads(st: St<'_>) -> Res<()> {
 pub async fn redownload(st: St<'_>, symbol: String) -> Res<()> {
     st.svc.store().forget_symbol(&symbol).map_err(e)?;
     st.svc.ensure_history(&symbol).await.map(|_| ()).map_err(e)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A box on a screen whose setting isn't listed here looks fine but never saves.
+    #[test]
+    fn every_setting_on_a_screen_can_be_saved() {
+        let screens = [include_str!("../../src/terminal.ts"), include_str!("../../src/dig.ts")].concat();
+        let mut found = 0;
+        for (key, _) in screens.split("<input ").skip(1).chain(screens.split("<select ").skip(1)).filter_map(|t| t.split('>').next()?.split_once("data-k=\"")?.1.split_once('"')) {
+            if !key.contains('$') {
+                found += 1;
+                assert!(SETTINGS.iter().any(|(k, _)| *k == key), "{key} is on a screen but can't be saved");
+            }
+        }
+        assert!(found > 10);
+    }
 }

@@ -27,7 +27,6 @@ export interface AppInfo {
   home: string;
   markets: Fixed[];
   macro_board: Fixed[];
-  alerts_paused_until: number;
 }
 
 export type Dir = "Up" | "Down" | "Sideways";
@@ -110,7 +109,7 @@ export interface ScanRow {
 
 export interface Movers { up: Quote[]; down: Quote[]; rising: number; falling: number }
 export interface Found { symbol: string; name: string; exchange: string; kind: string }
-export interface Alert { symbol: string; title: string; body: string }
+export interface Alert { kind: string; symbol: string; title: string; body: string }
 
 export const RANGES = ["1D", "5D", "1M", "3M", "6M", "YTD", "1Y", "5Y", "10Y", "20Y", "MAX"] as const;
 export type RangeCode = (typeof RANGES)[number];
@@ -443,4 +442,12 @@ export interface MoveView {
   past: { date: string; change: number; detail: string }[]; past_average: number | null; usual_day: number | null; fetched_at: number | null; note: string | null;
 }
 export interface AlertRule { id: number; symbol: string; over: boolean; level: number; note: string; made: number; fired: number | null; name: string | null; price: number | null; away: number | null }
-export interface AlertsView { rules: AlertRule[]; log: { at: number; kind: string; symbol: string; title: string; body: string }[] }
+/** The choices on the ALERT page. `lists` null = all watchlists; `own` = a share's own step, 0 when muted. */
+export interface AlertPrefs {
+  how: Record<string, string>; step_pct: number; direction: string; again: boolean; results_days: number; insider_min: number; ratings: string; sector_gap: number; sector_markets: string;
+  lists: number[] | null; held: boolean; own: Record<string, number>; quiet: boolean; quiet_from: string; quiet_to: string; quiet_weekend: boolean; levels_through: boolean; most: number; sound: boolean;
+}
+export interface AlertsView {
+  rules: AlertRule[]; log: { at: number; kind: string; symbol: string; title: string; body: string }[]; prefs: AlertPrefs;
+  own: [string, string | null, number][]; lists: [number, string][]; paused_until: number; quiet: boolean; waiting: number;
+}

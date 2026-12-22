@@ -943,6 +943,10 @@ table.dy-m td, table.dy-m th { padding: 3px 4px; }
 .dp-list { background: var(--panel); }
 .dp-list th.link { cursor: pointer; }
 .dp-cn2 { max-width: 260px; overflow: hidden; text-overflow: ellipsis; }
+.dp-why { max-width: 230px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dp-beside tr.own td, .dp-beside tr.own td:first-child { background: var(--sel); }
+.dp-beside tr[data-s] { cursor: pointer; }
+.dp-which + .dp-which { margin-left: -9px; }
 .dp-spark { width: 84px; height: 18px; display: block; }
 .dp-spark rect { fill: #6aabf1; }
 @media (max-width: 1200px) { .dp-two { grid-template-columns: minmax(0, 1fr); } }

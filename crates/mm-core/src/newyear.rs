@@ -496,14 +496,16 @@ fn across(pages: &[Page], s: &Split, held: &[f64], whole: f64) -> Option<Vec<Opt
 ///
 /// `before` holds the figures of earlier years: meeting one of those beside last year's means the
 /// column on the other side was read.
-fn find(pages: &[Page], held: f64, before: &[f64], unit: Unit, words: &[String], swings: bool) -> Option<Found> {
+fn find(pages: &[Page], side: i32, held: f64, before: &[f64], unit: Unit, words: &[String], swings: bool) -> Option<Found> {
     if held == 0.0 || !held.is_finite() {
         return None;
     }
     let mut hits: Vec<Hit> = vec![];
     for (p, page) in pages.iter().enumerate() {
-        hits.extend(on_page(page, p as u32 + 1, page.side.unwrap_or(-1), held, before, unit, words, swings));
+        hits.extend(on_page(page, p as u32 + 1, page.side.unwrap_or(side), held, before, unit, words, swings));
     }
+    // One or two digits ("$0.4 billion") fit too many figures to prove anything.
+    hits.retain(|h| unit != Unit::Money || h.2 > 0.2);
     // The same figure printed to the thousand and to the million counts together.
     let mut groups: Vec<(f64, u32, f64, usize, bool, usize)> = vec![];
     hits.sort_by(|a, b| b.3.cmp(&a.3).then(a.1.cmp(&b.1)));
@@ -525,8 +527,9 @@ fn find(pages: &[Page], held: f64, before: &[f64], unit: Unit, words: &[String],
     sure.then_some(Found { value: best.0, page: best.1, weight: best.2 })
 }
 
-fn past(values: &[Option<f64>], last: usize) -> Vec<f64> {
-    values.iter().take(last).flatten().copied().filter(|v| *v != 0.0).collect()
+/// The figures of the other years held.
+fn past(values: &[Option<f64>], at: usize) -> Vec<f64> {
+    values.iter().enumerate().filter(|(i, _)| *i != at).filter_map(|(_, v)| *v).filter(|v| *v != 0.0).collect()
 }
 
 fn label_words(label: &str) -> Vec<String> {
@@ -549,29 +552,48 @@ fn side_by_side(page: &str, year: i32) -> String {
     out
 }
 
-/// Reads the year after the last one held from a report's pages.
+/// Reads the year after the last one held from its report's pages.
 pub fn read(a: &Accounts, pages: &[String], year: i32) -> NewYear {
-    let Some(last) = a.years.len().checked_sub(1) else { return NewYear::default() };
-    let mut pages: Vec<Page> = pages.iter().map(|p| Page { runs: runs(&side_by_side(p, year)), side: direction(p, year) }).collect();
+    match a.years.len().checked_sub(1) {
+        Some(last) => beside(a, last, pages, year, false),
+        None => NewYear::default(),
+    }
+}
+
+/// Reads the year before the first one held, `year`, from that first year's report, which prints
+/// the two side by side.
+pub fn read_back(a: &Accounts, pages: &[String], year: i32) -> NewYear {
+    if a.years.is_empty() {
+        return NewYear::default();
+    }
+    beside(a, 0, pages, year, true)
+}
+
+/// Reads the figures beside those held for year `at`. `year` is the later one of the two, which
+/// the report is about.
+fn beside(a: &Accounts, at: usize, pages: &[String], year: i32, back: bool) -> NewYear {
+    // The side the wanted year is on: where the new year is, or the other one.
+    let turn = if back { -1 } else { 1 };
+    let mut pages: Vec<Page> = pages.iter().map(|p| Page { runs: runs(&side_by_side(p, year)), side: direction(p, year).map(|s| s * turn) }).collect();
     for p in pages.iter_mut().filter(|p| p.side.is_none()) {
-        p.side = side_by_figures(a, last, p);
+        p.side = side_by_figures(a, at, p);
     }
     let mut out = NewYear::default();
     for (key, values) in a.lines.iter().filter(|(k, _)| !LEAVE.contains(&k.as_str())) {
-        let Some(held) = values.get(last).copied().flatten() else { continue };
+        let Some(held) = values.get(at).copied().flatten() else { continue };
         let words: Vec<String> = names(key).iter().map(|s| s.to_string()).collect();
-        if let Some(f) = find(&pages, held, &past(values, last), crate::accounts::unit_of(key), &words, SWINGS.contains(&key.as_str())) {
+        if let Some(f) = find(&pages, -turn, held, &past(values, at), crate::accounts::unit_of(key), &words, SWINGS.contains(&key.as_str())) {
             out.lines.insert(key.clone(), f);
         }
     }
     for e in &a.extras {
-        let held = e.values.get(last).copied().flatten();
-        out.extras.push(held.and_then(|h| find(&pages, h, &past(&e.values, last), e.unit, &label_words(&e.label), h < 0.0)));
+        let held = e.values.get(at).copied().flatten();
+        out.extras.push(held.and_then(|h| find(&pages, -turn, h, &past(&e.values, at), e.unit, &label_words(&e.label), h < 0.0)));
     }
-    settle(a, last, &mut out);
-    let revenue = a.get("revenue", last).zip(out.lines.get("revenue").map(|f| f.value));
+    settle(a, at, &mut out);
+    let revenue = a.get("revenue", at).zip(out.lines.get("revenue").map(|f| f.value));
     for s in &a.splits {
-        out.splits.push(find_split(&pages, s, last, revenue).unwrap_or_else(|| vec![None; s.parts.len()]));
+        out.splits.push(find_split(&pages, s, at, revenue).unwrap_or_else(|| vec![None; s.parts.len()]));
     }
     out
 }
@@ -639,6 +661,23 @@ mod tests {
             let n = read(&held(), &[format!("$000 $000\n{heads}\n{page}")], 2032);
             assert_eq!((value(&n, "revenue"), value(&n, "net_profit"), value(&n, "total_assets"), value(&n, "equity")), (Some(230_194e3), Some(-9_871e3), Some(411_802e3), Some(243_118e3)), "{heads}");
         }
+    }
+
+    #[test]
+    fn goes_back_a_year_from_an_older_report() {
+        let page = |heads: &str, a: &str| format!("$000 $000\n{heads}\n{a}");
+        // The 2030 report, with 2029 beside it.
+        for text in [
+            page("2030 2029", "Total revenue 181,310 160,240\nProfit / (loss) after tax (5,120) 7,318\nTotal assets 390,111 371,905\nTotal equity 240,010 245,130"),
+            page("2029 2030", "Total revenue 160,240 181,310\nProfit / (loss) after tax 7,318 (5,120)\nTotal assets 371,905 390,111\nTotal equity 245,130 240,010"),
+        ] {
+            let n = read_back(&held(), &[text], 2030);
+            assert_eq!((value(&n, "revenue"), value(&n, "net_profit"), value(&n, "total_assets"), value(&n, "equity")), (Some(160_240e3), Some(7_318e3), Some(371_905e3), Some(245_130e3)));
+        }
+        // The year after is never taken for the year before.
+        assert!(read_back(&held(), &[page("2031 2030", "Total revenue 213,242 181,310")], 2030).lines.is_empty());
+        // Too few digits to prove anything.
+        assert!(read_back(&held(), &["$ billions\n2030 2029\nTotal revenue 0.2 0.1".into()], 2030).lines.is_empty());
     }
 
     #[test]

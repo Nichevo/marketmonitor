@@ -5,6 +5,7 @@
 //! (`data/history/ZZQ.NZ.json`, for companies that report outside the US), the SEC's records,
 //! then Yahoo for years neither has.
 
+use crate::related::Related;
 use crate::calendar::has_company_dates;
 use crate::newreports::AddedInfo;
 use crate::reports::{clear_stop, is_reading, stopped, Progress};
@@ -17,7 +18,7 @@ use mm_sources::sec_reports::AnnualReport;
 use mm_sources::{profile, sec, sec_reports, SourceError};
 use mm_store::ReportRow;
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -74,9 +75,11 @@ pub struct DeepView {
     /// Years the app added from new reports by itself, and a report it could not use.
     pub added: Vec<AddedInfo>,
     pub problem: Option<String>,
+    /// This company first, then its rivals and the leaders of its industry.
+    pub beside: Vec<DeepRow>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct DeepRow {
     pub symbol: String,
     pub name: String,
@@ -87,6 +90,12 @@ pub struct DeepRow {
     pub revenue: Vec<Option<f64>>,
     pub reports: usize,
     pub read: usize,
+    /// On a watchlist, rather than here because it is related to one that is.
+    pub followed: bool,
+    /// The followed companies it is related to.
+    pub related_to: Vec<String>,
+    /// How it is related to the company it is shown beside.
+    pub why: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -116,6 +125,11 @@ fn refused(e: &SourceError) -> bool {
 /// A file name for a symbol. Only plain symbols get one, so it can't point outside the folder.
 pub(crate) fn history_name(symbol: &str) -> Option<String> {
     (!symbol.is_empty() && symbol.len() <= 20 && !symbol.contains("..") && symbol.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))).then(|| format!("{symbol}.json"))
+}
+
+/// The names given with related companies.
+fn names_in(related: &HashMap<String, Vec<Related>>) -> HashMap<&str, &str> {
+    related.values().flatten().filter(|r| !r.name.is_empty()).map(|r| (r.symbol.as_str(), r.name.as_str())).collect()
 }
 
 impl Service {
@@ -202,10 +216,28 @@ impl Service {
         Ok(true)
     }
 
-    pub(crate) fn deep_symbols(&self) -> Vec<String> {
+    pub(crate) fn deep_followed(&self) -> Vec<String> {
         let mut v = self.store().watched_symbols().unwrap_or_default();
         v.retain(|s| has_company_dates(s) && !s.ends_with(".PVT"));
         v
+    }
+
+    /// A company's name: from its price, the list it came from, or its accounts.
+    pub(crate) fn deep_name(&self, symbol: &str, a: &Accounts) -> String {
+        let quote = self.store().quote(symbol).ok().flatten().and_then(|q| q.name).filter(|n| !n.is_empty());
+        let listed = || self.related_to(&self.deep_followed()).into_values().flatten().find(|r| r.symbol == symbol && !r.name.is_empty()).map(|r| r.name);
+        quote.or_else(listed).unwrap_or_else(|| a.name.clone())
+    }
+
+    /// Every company covered: those followed first, then the ones related to them.
+    pub(crate) fn deep_symbols(&self) -> Vec<String> {
+        let mut out = self.deep_followed();
+        let related = self.related_to(&out);
+        let mut seen: HashSet<String> = out.iter().cloned().collect();
+        for s in out.clone() {
+            out.extend(related[&s].iter().map(|r| r.symbol.clone()).filter(|r| seen.insert(r.clone())));
+        }
+        out
     }
 
     fn deep_due(&self) -> Vec<String> {
@@ -249,7 +281,15 @@ impl Service {
                 f.fill_from(&saved.accounts);
                 f
             }
-            Ok(None) => saved.accounts.clone(),
+            Ok(None) => {
+                let mut a = saved.accounts.clone();
+                match self.added(symbol) {
+                    Ok(added) if !a.years.is_empty() => added.put_into(&mut a, Some(&saved.accounts)),
+                    Ok(_) => {}
+                    Err(e) => problem = Some(e.to_string()),
+                }
+                a
+            }
             Err(e) => {
                 problem = Some(e.to_string());
                 saved.accounts.clone()
@@ -277,15 +317,17 @@ impl Service {
         }
         let failed = self.sync_deep_one(&symbol, refresh).await.err().map(|e| e.to_string());
         let (mut a, saved, at, problem) = self.deep_accounts(&symbol);
-        let name = self.store().quote(&symbol).ok().flatten().and_then(|q| q.name).filter(|n| !n.is_empty()).unwrap_or_else(|| a.name.clone());
+        let name = self.deep_name(&symbol, &a);
         let parts = self.deep_parts_saved(&symbol);
         if a.splits.is_empty() {
             a.splits = accounts::splits(&a, &parts);
         }
         let (added, unused) = self.added_info(&symbol);
+        let beside = self.deep_beside(&symbol);
         DeepView {
             added,
             problem: unused,
+            beside,
             name,
             currency: a.currency.clone(),
             rows: accounts::rows(&a),
@@ -446,29 +488,70 @@ impl Service {
         Ok(n)
     }
 
-    /// Every watched company's last ten years side by side.
+    /// One company's line in a comparison, or `None` when it has no accounts here. `listed` has the
+    /// names given with the related companies.
+    fn deep_row(&self, symbol: &str, listed: &HashMap<&str, &str>) -> Option<DeepRow> {
+        let (a, ..) = self.deep_accounts(symbol);
+        if a.years.is_empty() {
+            return None;
+        }
+        let reports = self.report_lines(symbol);
+        let quote = self.store().quote(symbol).ok().flatten().and_then(|q| q.name).filter(|n| !n.is_empty());
+        Some(DeepRow {
+            name: quote.or_else(|| listed.get(symbol).map(|n| n.to_string())).unwrap_or_else(|| a.name.clone()),
+            currency: a.currency.clone(),
+            years: a.years.len(),
+            stretch: accounts::stretch(&a, 10),
+            revenue: (0..a.years.len()).map(|i| a.get("revenue", i)).collect(),
+            reports: reports.iter().filter(|r| r.year.is_some()).count(),
+            read: reports.iter().filter(|r| r.year.is_some() && r.read_at.is_some()).count(),
+            symbol: symbol.into(),
+            ..Default::default()
+        })
+    }
+
+    /// A company and those related to it, or for one that is only here because it is related, the
+    /// followed companies it belongs beside.
+    fn deep_beside(&self, symbol: &str) -> Vec<DeepRow> {
+        let followed = self.deep_followed();
+        let mut ask = followed.clone();
+        if !ask.iter().any(|s| s == symbol) {
+            ask.push(symbol.into());
+        }
+        let related = self.related_to(&ask);
+        let names = names_in(&related);
+        let mut near: Vec<(String, String)> = related[symbol].iter().map(|r| (r.symbol.clone(), r.why.clone())).collect();
+        for s in &followed {
+            if s != symbol && !near.iter().any(|n| n.0 == *s) && related[s].iter().any(|r| r.symbol == symbol) {
+                near.push((s.clone(), String::new()));
+            }
+        }
+        let rows: Vec<DeepRow> = near
+            .into_iter()
+            .filter_map(|(s, why)| Some(DeepRow { followed: followed.contains(&s), why: Some(why).filter(|w| !w.is_empty()), ..self.deep_row(&s, &names)? }))
+            .collect();
+        match self.deep_row(symbol, &names) {
+            Some(own) if !rows.is_empty() => std::iter::once(DeepRow { followed: followed.iter().any(|s| s == symbol), ..own }).chain(rows).collect(),
+            _ => vec![],
+        }
+    }
+
+    /// Every covered company's last ten years side by side.
     pub fn deep_list(&self) -> DeepList {
         let mut out = DeepList { waiting: self.deep_waiting(), reading: busy_reading(), ..Default::default() };
+        let followed = self.deep_followed();
+        let related = self.related_to(&followed);
+        let names = names_in(&related);
         for symbol in self.deep_symbols() {
-            let (a, _, at, _) = self.deep_accounts(&symbol);
-            if a.years.is_empty() {
-                if at.is_some() {
-                    out.without.push(symbol);
-                }
-                continue;
+            match self.deep_row(&symbol, &names) {
+                Some(row) => out.rows.push(DeepRow {
+                    followed: followed.contains(&symbol),
+                    related_to: followed.iter().filter(|f| **f != symbol && related[*f].iter().any(|r| r.symbol == symbol)).cloned().collect(),
+                    ..row
+                }),
+                None if self.deep_saved(&symbol).1.is_some() => out.without.push(symbol),
+                None => {}
             }
-            let quote = self.store().quote(&symbol).ok().flatten().and_then(|q| q.name);
-            let reports = self.report_lines(&symbol);
-            out.rows.push(DeepRow {
-                name: quote.filter(|n| !n.is_empty()).unwrap_or_else(|| a.name.clone()),
-                currency: a.currency.clone(),
-                years: a.years.len(),
-                stretch: accounts::stretch(&a, 10),
-                revenue: (0..a.years.len()).map(|i| a.get("revenue", i)).collect(),
-                reports: reports.iter().filter(|r| r.year.is_some()).count(),
-                read: reports.iter().filter(|r| r.year.is_some() && r.read_at.is_some()).count(),
-                symbol,
-            });
         }
         out
     }

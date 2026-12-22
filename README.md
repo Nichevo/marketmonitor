@@ -61,7 +61,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   against the S&P 500 and NZX 50, and what is over your limits. Holdings stay in the local database.
 - **Ten years in detail** (`DEEP NVDA`, `DEEP ALL`): 15 years or so of accounts, what changed each
   year, sales by division, product and region, and the last ten annual reports, downloaded and read
-  one by one by the local model. `DEEP ALL` puts every company you follow side by side. Figures come
+  one by one by the local model. Each company is shown
+  beside its rivals and the leaders of its industry, and `DEEP ALL` puts all of them side by side. Figures come
   from the SEC, or from a file you put in `data/history/SYMBOL.json` for companies that don't file
   there; Yahoo fills the newest years. New annual reports are added by themselves (see below).
 - **Peers** (`PEERS NVDA`): a company beside the ones in its industry nearest in size, and private
@@ -103,6 +104,20 @@ starts afresh and keeps watchlists, pins and settings.
 Every share the screens name (Congress trades, index and sector members, shares in the news) gets
 the same history in the background, then its daily prices every day. The first time takes a few
 hours and a few GB.
+
+### Related companies
+
+Each company you follow brings in its rivals and the leaders of its industry, whose accounts are
+downloaded too. `data/related.json` names them, with a few words on why:
+
+```json
+{ "ZZQ.NZ": [{ "symbol": "ZZB", "name": "Example Widgets", "why": "Makes the same widgets" }] }
+```
+
+A company the file leaves out gets the two largest and the three nearest in size in its own industry,
+from the markets already downloaded; an empty list (`[]`) gives it none. A `.NZ` or `.AX` company with
+only Yahoo's few years also goes back up to ten years through its older annual reports, each of which
+prints the year before beside its own.
 
 ### Yearly accounts and new annual reports
 

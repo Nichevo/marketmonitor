@@ -472,7 +472,7 @@ export interface DeepAdded { year: string; figures: number; reports: { title: st
 export interface DeepView {
   symbol: string; name: string; currency: string; years: DeepYear[]; rows: DeepLine[]; findings: DeepFinding[]; splits: DeepSplit[]; notes: DeepNote[];
   reports: DeepReport[]; ten: DeepStretch | null; five: DeepStretch | null; share_splits: string[]; sec: boolean; fetched_at: number | null; note: string | null;
-  added: DeepAdded[]; problem: string | null;
+  added: DeepAdded[]; problem: string | null; beside: DeepRow[];
 }
-export interface DeepRow { symbol: string; name: string; currency: string; years: number; stretch: DeepStretch | null; revenue: (number | null)[]; reports: number; read: number }
+export interface DeepRow { symbol: string; name: string; currency: string; years: number; stretch: DeepStretch | null; revenue: (number | null)[]; reports: number; read: number; followed: boolean; related_to: string[]; why: string | null }
 export interface DeepList { rows: DeepRow[]; waiting: number; without: string[]; reading: boolean }

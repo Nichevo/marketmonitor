@@ -256,6 +256,13 @@ impl Accounts {
         i
     }
 
+    /// These accounts without their first `n` years.
+    pub fn after_first(mut self, n: usize) -> Accounts {
+        let left = self.years.len().saturating_sub(n);
+        self.trim(left);
+        self
+    }
+
     /// These accounts as they stood before a year's last day.
     pub fn before(&self, end: &str) -> Accounts {
         let mut a = self.clone();

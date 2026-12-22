@@ -18,6 +18,7 @@ import { askFinder, renderFindPage, renderHealthPage, renderRotationPage } from 
 import { MARKET, digSymbol, renderAlerts, renderMove, renderPeers, renderPeople, renderWhy, startAlert, D, type DigPage } from "./dig";
 import { destroyG2, g2Open, g2Pane, g2State, g2Style, mountG2, setG2 } from "./chart2";
 import { renderRegimeBox, renderRisk } from "./models";
+import { closeScreens, toggleScreens } from "./menu";
 import { getFeed, renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
@@ -100,6 +101,7 @@ export async function startTerminal(root: HTMLElement) {
   <div class="shell">
     <div class="top">
       <div class="logo"><b>MM</b>MARKETMONITOR</div>
+      <button class="all-screens" title="Every screen, grouped by what it's for (Ctrl+K, or type MENU)">☰ ALL SCREENS</button>
       <div class="cmd"><span>&gt;</span><input id="cmd" spellcheck="false" autocomplete="off" placeholder="TICKER  ·  NVDA 5Y  ·  ADD FPH.NZ  ·  WALL  ·  HELP"/><div class="hint" hidden></div></div>
       <div class="grow"></div>
       <div class="clocks"></div>
@@ -112,11 +114,15 @@ export async function startTerminal(root: HTMLElement) {
   </div>`;
 
   root.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b) => (b.onclick = () => FKEYS[Number(b.dataset.f)][2]()));
+  root.querySelector<HTMLButtonElement>(".all-screens")!.onclick = () => openScreens();
   document.addEventListener("keydown", (e) => {
     const m = /^F(\d+)$/.exec(e.key);
     if (m) {
       const f = FKEYS.find(([k]) => k === e.key);
-      if (f) { e.preventDefault(); f[2](); }
+      if (f) { e.preventDefault(); closeScreens(); f[2](); }
+    } else if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      openScreens();
     } else if (e.key === "Escape") {
       closeMenu();
       document.querySelector(".modal")?.remove();
@@ -333,8 +339,30 @@ let riskTab: "corr" | "mix" | "vs" | undefined;
 
 /** The country asked for with ECON US, for the next Economy page. */
 let ecoCountry = "";
-/** The view asked for with MAP. */
-let ecoView: "map" | undefined;
+/** The view asked for with MAP, or ECON COMPARE and so on. */
+type EcoView = "brief" | "figures" | "compare" | "banks" | "map";
+const ECO_VIEWS: EcoView[] = ["brief", "figures", "compare", "banks", "map"];
+let ecoView: EcoView | undefined;
+
+/** The ALL SCREENS menu. The "One share" pages start on the share on the chart or, when that is an
+ *  index, the share last looked into. */
+function openScreens() {
+  closeMenu();
+  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS" };
+  const company = (s: string) => !MARKET.test(resolveSymbol(s, fixedSymbols()));
+  const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.symbol;
+  // The Economy and list pages keep which view they are on in localStorage.
+  const eco = () => { try { return JSON.parse(localStorage.getItem("mm.eco") ?? "{}").view ?? "brief"; } catch { return "brief"; } };
+  const now = S.view === "eco" ? (eco() === "map" ? "MAP" : `ECON ${eco().toUpperCase()}`) : S.view === "risk" ? (localStorage.getItem("mm.risk.tab") ?? "corr").toUpperCase() : here[S.view] ?? "";
+  toggleScreens({
+    here: now,
+    share: company(onPage) ? onPage : company(D.symbol) && D.symbol ? D.symbol : onPage,
+    isCompany: company,
+    chart: openSymbol,
+    // Sectors and Swarm are one page drawn two ways: here each name opens its own.
+    run: (cmd) => { if (cmd === "SECT") { M.swarm = false; saveMarket(); } run(cmd); },
+  });
+}
 
 function show(v: View) {
   S.view = v;
@@ -1112,11 +1140,13 @@ function renderHelp(el: HTMLElement) {
     ["SEARCH fisher paykel", "Find a symbol by name (also ? fisher)"],
     ["PIN / PIN NVDA 1D", "Pin a chart to the side panel; UNPIN NVDA removes it"],
     ["PANEL", "Open the pinned side panel"],
+    ["MENU", "Every screen, grouped by what it's for (also ☰ ALL SCREENS at the top, or Ctrl+K)"],
     ["WALL / SCAN / SET / HELP", "Graph wall, trend scanner, settings, this page"],
     ["REFRESH", "Fetch prices now"],
     ["QUIT", "Close MarketMonitor completely (closing the window keeps it in the tray)"],
     ["CAL / CAL MAR / CAL 2027-03", "Economic calendar for a month (F10)"],
     ["ECON / ECON US / ECON UK", "Economy page for a country (F12): NZ US AU EU UK JP CN CA"],
+    ["ECON BRIEF / FIGURES / COMPARE / BANKS", "Economy page in one of its views"],
     ["CONG / CONG NVDA / CONG smith", "US Congress members' share trades: all, one share, or one member"],
     ["MKT / MKT S&P 500", "The companies in a market: weight, change over a period, and how much each added to the index's move"],
     ["SECT / SECT NZX 50", "Sectors: totals up or down over a period, the companies in each, and private companies beside them"],
@@ -1148,7 +1178,7 @@ function renderHelp(el: HTMLElement) {
     ["MA20 MA50 MA200 BOLL RSI MACD VOL LOG", "Toggle a chart overlay"],
   ];
   el.innerHTML = `<div class="full"><section class="pane grow"><header><span class="code">F1</span><span class="title">HELP</span></header><div class="body help">
-    <p>Type in the command line at the top (press <code>/</code> to jump there), then Enter. Arrow keys recall earlier commands.</p>
+    <p>Type in the command line at the top (press <code>/</code> to jump there), then Enter. Or press ☰ ALL SCREENS (Ctrl+K) and pick a page by what it is for. Arrow keys recall earlier commands.</p>
     <table>${rows.map(([c, d]) => `<tr><td><code>${esc(c)}</code></td><td>${esc(d)}</td></tr>`).join("")}</table>
     <p><b>Chart studio.</b> Ranges go back to the first trading day Yahoo has. Candles, line or area; 20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale. S/R draws the support (S1) and resistance (R1) found from recent swing lows and highs, TREND the line through the latest swing points, SIGNALS marks crosses and RSI turns. Draw your own trend lines and levels with ╱ LINE and ― LEVEL; they are kept per symbol. The trend read under the chart explains each call.</p>
     <p><b>Calendar (F10).</b> A month at a glance: central bank decisions (highlighted), data releases with forecast, previous and actual figures, public holidays (hatched), and results and dividend dates for the companies in your watchlists. Times and dates are New Zealand time, so US releases show on the NZ morning they land. Filter by economy and impact; click a day for the details, double-click a company to chart it.</p>
@@ -1230,6 +1260,7 @@ async function run(raw: string) {
       case "WALL": case "GRAPHS": return show("wall");
       case "SCAN": case "SCANNER": return show("scan");
       case "SET": case "SETTINGS": return show("settings");
+      case "MENU": case "SCREENS": return openScreens();
       case "WORK": case "HOME": return show("work");
       case "NEWS": case "N": return show("news");
       case "CONG": case "CONGRESS": case "POL": congArg = arg.trim(); return show("cong");
@@ -1277,7 +1308,10 @@ async function run(raw: string) {
       case "REGIME": case "REGIMES": if (S.view !== "work") show("work"); return loadRegimes();
       case "DES": case "CO": case "COMPANY": return openCompany(U.trim() || S.symbol);
       case "ECON": case "ECONOMY": case "ECO": {
-        const c = U.split(/\s+/)[0] ?? "";
+        // "ECON US", "ECON BANKS" or "ECON US FIGURES".
+        const words = U.split(/\s+/).filter(Boolean);
+        ecoView = ECO_VIEWS.find((v) => words.includes(v.toUpperCase()));
+        const c = words.find((w) => w !== ecoView?.toUpperCase()) ?? "";
         ecoCountry = ({ USA: "US", AUS: "AU", NZL: "NZ", UK: "GB", GBR: "GB", EZ: "EU", EUR: "EU", EUROPE: "EU", JPN: "JP", CHN: "CN", CAN: "CA" } as Record<string, string>)[c] ?? c;
         return show("eco");
       }

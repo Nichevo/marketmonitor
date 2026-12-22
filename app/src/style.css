@@ -807,3 +807,28 @@ table.dy-m td, table.dy-m th { padding: 3px 4px; }
 .wm-list tr.lit td { background: var(--sel); }
 .wm-chip { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--line); }
 @media (max-width: 1100px) { .wm-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.4fr) minmax(0, 1fr); } }
+
+/* ── All screens menu ────────────────────────────────── */
+.all-screens { height: 24px; border: 1px solid var(--navy); background: var(--navy); color: #fff; padding: 0 10px; font-weight: 700; cursor: pointer; white-space: nowrap; }
+.all-screens:hover { background: var(--accent); }
+.modal.screens { padding: 40px 12px 12px; }
+.modal.screens > div { width: min(1280px, 100%); max-height: 100%; }
+.screens header { display: flex; align-items: center; gap: 10px; padding: 6px 10px; background: var(--head); border-bottom: 1px solid var(--line); white-space: nowrap; }
+.screens header b { color: var(--navy); }
+.scr-find { flex: 1; min-width: 80px; height: 24px; border: 1px solid var(--navy); background: #fff; padding: 0 6px; outline: none; }
+.scr-groups { overflow: auto; min-height: 0; padding: 8px 10px; columns: 4 270px; column-gap: 14px; }
+.scr-groups section { break-inside: avoid; margin-bottom: 10px; }
+.scr-groups h4 { display: flex; align-items: center; justify-content: space-between; height: 24px; margin: 0 0 2px; font-size: 12px; color: var(--navy); border-bottom: 1px solid var(--navy); }
+.scr-share { width: 96px; height: 20px; border: 1px solid var(--navy); padding: 0 5px; text-transform: uppercase; font-weight: 700; }
+.scr-share::placeholder { font-weight: 400; }
+.scr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; width: 100%; padding: 3px 6px; border: 0; border-left: 3px solid transparent; background: transparent; text-align: left; cursor: pointer; }
+.scr[hidden], .scr-groups section[hidden] { display: none; }
+.scr code { font: inherit; font-size: 10px; color: var(--muted); background: var(--line2); padding: 0 4px; align-self: center; }
+.scr small { grid-column: 1 / -1; font-size: 11px; color: var(--muted); }
+.scr:hover, .scr.on { background: var(--sel); }
+.scr.on { border-left-color: var(--navy); }
+.scr.here b { color: var(--up); }
+.scr.here b::after { content: " · here now"; font-weight: 400; }
+.scr-none { padding: 0 16px 10px; }
+.scr-foot { padding: 4px 10px; border-top: 1px solid var(--line); }
+.scr-foot.ask { background: var(--amber-bg); color: var(--amber); font-weight: 700; }

@@ -6,6 +6,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   world markets, macro board (currencies, rates, commodities, crypto) and movers.
   Drag a block by its title bar, or use the BLOCKS menu, to put it in the left or right column,
   above or under the chart, or in the bottom row.
+- **All screens** (☰ ALL SCREENS at the top, Ctrl+K, or `MENU`): one menu of every page, grouped by what
+  it is for. Type to narrow it; pages about one share open for the ticker in its box.
 - **Chart studio**: 1D to MAX (back to the first trading day Yahoo has), candles / line / area,
   20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale, support and
   resistance, the computed trend line, signal markers, and your own trend lines and levels.

@@ -6,7 +6,7 @@ import { api, on } from "./api";
 import { esc, resolveSymbol, tone } from "./fmt";
 import { bare } from "./markets";
 import { renderReport, summaryHtml } from "./reports";
-import type { DeepLine, DeepList, DeepRow, DeepSplit, DeepStretch, DeepUnit, DeepView, Fixed, ReportProgress } from "./types";
+import type { DeepAdded, DeepLine, DeepList, DeepRow, DeepSplit, DeepStretch, DeepUnit, DeepView, Fixed, ReportProgress } from "./types";
 
 export type DeepHooks = { openSymbol: (s: string) => void; setStatus: (m: string) => void; openCompany: (s: string) => void; fixed: Fixed[] };
 
@@ -142,7 +142,7 @@ function changesHtml(d: DeepView, open: Set<string>): string {
   const body = years.map((y) => {
     const found = d.findings.filter((f) => f.year === y);
     const notes = d.notes.filter((n) => n.year === y);
-    const report = d.reports.find((r) => r.year === y);
+    const report = d.reports.find((r) => r.year === y && r.summary) ?? d.reports.find((r) => r.year === y);
     if (!found.length && !notes.length && !report?.summary) return "";
     const more = report?.summary && open.has(y) ? `<div class="dp-sum">${summaryHtml(report.summary)}</div>` : "";
     return `<div class="dp-year"><div class="dp-y"><b>${esc(y)}</b>${report?.summary ? `<button class="tool dp-more" data-y="${esc(y)}">${open.has(y) ? "LESS" : "REPORT"}</button>` : ""}</div><div>
@@ -158,7 +158,15 @@ function reportsHtml(d: DeepView, progress: ReportProgress | null): string {
   const unread = kept.filter((r) => !r.read_at).length;
   const row = (r: DeepView["reports"][number]) => `<div class="dp-rep"><b>${esc(r.year ?? "")}</b><span class="${r.read_at ? "link" : ""}" data-rep="${r.id}">${esc(r.title)} <span class="muted">${r.pages} pages</span></span><span class="muted">${progress?.id === r.id ? esc(progress.of ? `reading ${progress.step} of ${progress.of}` : progress.note) : r.read_at ? "read" : "not read"}</span></div>`;
   return `<div class="co-box"><h4>ANNUAL REPORTS <span class="sp"></span>${d.sec ? `<button class="tool dp-get" title="The last ten annual reports, from the SEC">${kept.length ? "GET MISSING" : "DOWNLOAD 10 YEARS"}</button>` : ""}${unread ? `<button class="tool dp-read" title="The model on this PC reads each one. A report takes some minutes">READ ${unread}</button>` : ""}${kept.length ? `<button class="tool dp-stop" title="Stop after the part being read">STOP</button>` : ""}</h4>
-    ${kept.length ? kept.map(row).join("") : `<div class="muted">${d.sec ? "None downloaded yet. The SEC gives them only to programs that say who is asking: put a contact email in Settings (F9) first." : "This company does not file with the SEC, so its reports are not downloaded by themselves. Add the PDFs on the Company page (DES) and the model reads them the same way."}</div>`}</div>`;
+    ${kept.length ? kept.map(row).join("") : `<div class="muted">${d.sec ? "None downloaded yet. New ones come in by themselves once there is a contact email in Settings (F9): the SEC gives them only to programs that say who is asking." : "None yet. New ones are looked for by themselves on the Australian exchange's list, which has most larger New Zealand companies too. Older PDFs can be added on the Company page (DES)."}</div>`}</div>`;
+}
+
+/** Years added by themselves from new reports, and a report that came out but could not be used. */
+function addedHtml(d: DeepView): string {
+  const link = (r: DeepAdded["reports"][number]) => (r.url ? `<span class="link" data-web="${esc(r.url)}">${esc(r.title)}</span>` : esc(r.title));
+  const lines = d.added.map((a) => `<div><b>${esc(a.year)}</b> was added by itself from ${a.reports.map(link).join(" and ")}: ${a.figures} figures, found beside last year's. Any it was not sure of are left blank or come from Yahoo.</div>`);
+  if (d.problem) lines.push(`<div>${esc(d.problem)}</div>`);
+  return lines.length ? `<div class="co-note dp-added${d.problem ? "" : " calm"}">${lines.join("")}</div>` : "";
 }
 
 function tableHtml(d: DeepView): string {
@@ -245,7 +253,7 @@ async function one(page: HTMLElement, body: HTMLElement, symbol: string, hooks: 
     const from = sources.length > 2 ? "its yearly reports" : sources.join(" and ");
     const splits = d.splits.map((s) => splitHtml(s, labels, d.currency)).join("");
     body.innerHTML = `<div class="dp-head"><h2>${esc(d.name || symbol)}</h2><span class="muted">${esc(symbol)} · ${labels.length} years, ${esc(labels[0])} to ${esc(labels[labels.length - 1])}${from ? ` · from ${esc(from)}` : ""} · in ${esc(d.currency)}</span></div>
-      ${d.note ? `<div class="co-note">${esc(d.note)}</div>` : ""}${tiles(d)}${chartsHtml(d)}
+      ${d.note ? `<div class="co-note">${esc(d.note)}</div>` : ""}${addedHtml(d)}${tiles(d)}${chartsHtml(d)}
       <div class="dp-two"><div class="dp-side">${changesHtml(d, open)}</div><div class="dp-side"><div class="dp-reps"></div>${splits || `<div class="co-box"><h4>SALES BY DIVISION, PRODUCT AND REGION</h4><div class="muted dp-nosplit">${d.sec ? "Looking for these in its annual reports…" : "Not held for this company."}</div></div>`}</div></div>
       ${tableHtml(d)}`;
     body.scrollTop = at;
@@ -253,7 +261,7 @@ async function one(page: HTMLElement, body: HTMLElement, symbol: string, hooks: 
     click(body, ".dp-more", (b) => { const y = b.dataset.y!; if (!open.delete(y)) open.add(y); draw(); });
     click(body, "[data-web]", (b) => { api.openWeb(b.dataset.web!).catch(() => undefined); });
     // A page number in what the model wrote opens the report itself, where the page can be read.
-    click(body, ".dp-sum .rp-pg", (b) => { const y = b.closest(".dp-year")?.querySelector<HTMLElement>(".dp-more")?.dataset.y; reading = d.reports.find((r) => r.year === y)?.id ?? 0; if (reading) draw(); });
+    click(body, ".dp-sum .rp-pg", (b) => { const y = b.closest(".dp-year")?.querySelector<HTMLElement>(".dp-more")?.dataset.y; reading = d.reports.find((r) => r.year === y && r.summary)?.id ?? 0; if (reading) draw(); });
     click(body, ".dp-copy", () => { navigator.clipboard.writeText(copyText(d)).then(() => say("Copied"), () => say("Could not copy")); });
   };
   page.querySelector<HTMLButtonElement>(".dp-ch")!.onclick = () => hooks.openSymbol(symbol);

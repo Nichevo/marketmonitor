@@ -7,6 +7,7 @@ pub mod econ;
 pub mod fred;
 pub mod imf;
 pub mod markets;
+pub mod newreports;
 pub mod newsdesk;
 pub mod ollama;
 pub mod people;

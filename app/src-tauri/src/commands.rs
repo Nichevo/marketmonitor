@@ -696,6 +696,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("report_pause_newsdesk", "1"),
     ("sec", "on"),
     ("sec_contact", ""),
+    ("deep_auto_read", "1"),
     ("regime_symbols", "^GSPC,^IXIC,^NZ50,^AXJO,^FTSE,^GDAXI,^N225,^HSI,^KS11,GC=F,BZ=F,NZDUSD=X,BTC-USD"),
     ("vs_market", "sp500"),
     ("members:^NZ50", ""),

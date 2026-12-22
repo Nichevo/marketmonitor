@@ -6,6 +6,7 @@
 //! then Yahoo for years neither has.
 
 use crate::calendar::has_company_dates;
+use crate::newreports::AddedInfo;
 use crate::reports::{clear_stop, is_reading, stopped, Progress};
 use crate::sync::Service;
 use anyhow::{anyhow, bail, Result};
@@ -20,8 +21,9 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// Years shown, and annual reports downloaded.
-const YEARS: usize = 15;
+/// Far more years than any source has: none is ever dropped to make room for a new one.
+const YEARS: usize = 60;
+/// Annual reports downloaded.
 const REPORTS: usize = 10;
 const KEEP: i64 = 7 * 86_400;
 /// A report gives three years of sales by part, so every second one covers them all.
@@ -32,6 +34,11 @@ const PER_PASS: usize = 10;
 const PAUSE: std::time::Duration = std::time::Duration::from_millis(300);
 
 static QUEUE: AtomicBool = AtomicBool::new(false);
+
+/// Is a list of reports being read, or one on its own?
+pub(crate) fn busy_reading() -> bool {
+    QUEUE.load(Ordering::SeqCst) || is_reading()
+}
 
 const NEEDS_CONTACT: &str = "Sales by division and the reports themselves come from sec.gov, which asks programs to name a contact: set SEC contact in Settings (F9).";
 
@@ -64,6 +71,9 @@ pub struct DeepView {
     pub sec: bool,
     pub fetched_at: Option<i64>,
     pub note: Option<String>,
+    /// Years the app added from new reports by itself, and a report it could not use.
+    pub added: Vec<AddedInfo>,
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -91,8 +101,8 @@ pub struct DeepList {
 
 /// What is saved for a company, or why there is nothing.
 #[derive(Debug, Clone, Default, Serialize, serde::Deserialize)]
-struct Saved {
-    accounts: Accounts,
+pub(crate) struct Saved {
+    pub(crate) accounts: Accounts,
     #[serde(default)]
     sec: bool,
     #[serde(default)]
@@ -104,7 +114,7 @@ fn refused(e: &SourceError) -> bool {
 }
 
 /// A file name for a symbol. Only plain symbols get one, so it can't point outside the folder.
-fn history_name(symbol: &str) -> Option<String> {
+pub(crate) fn history_name(symbol: &str) -> Option<String> {
     (!symbol.is_empty() && symbol.len() <= 20 && !symbol.contains("..") && symbol.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-'))).then(|| format!("{symbol}.json"))
 }
 
@@ -113,13 +123,17 @@ impl Service {
         sec::user_agent(&self.store().setting("sec_contact").ok().flatten().unwrap_or_default())
     }
 
+    pub(crate) fn has_sec_contact(&self) -> bool {
+        self.store().setting("sec_contact").ok().flatten().is_some_and(|v| !v.trim().is_empty())
+    }
+
     fn sec_off(&self) -> bool {
         self.store().setting("sec").ok().flatten().is_some_and(|v| v == "off")
     }
 
     /// The company's number at the SEC: from the SEC's own list when it has been downloaded,
     /// otherwise from the built-in list of the larger companies.
-    fn cik(&self, symbol: &str) -> Option<u64> {
+    pub(crate) fn cik(&self, symbol: &str) -> Option<u64> {
         if self.sec_off() || symbol.contains(['.', '^', '=']) {
             return None;
         }
@@ -129,7 +143,7 @@ impl Service {
     }
 
     /// The company's own file in the data folder, if there is a sound one.
-    fn history_file(&self, symbol: &str) -> Result<Option<Accounts>> {
+    pub(crate) fn history_file(&self, symbol: &str) -> Result<Option<Accounts>> {
         let Some(name) = history_name(symbol) else { return Ok(None) };
         let path: PathBuf = self.home.join("data").join("history").join(&name);
         let Ok(text) = std::fs::read_to_string(&path) else { return Ok(None) };
@@ -176,12 +190,19 @@ impl Service {
         if !force && self.store().blob(&key)?.is_some_and(|(at, _)| now - at < KEEP) {
             return Ok(false);
         }
-        let saved = self.download(symbol).await?;
+        let mut saved = self.download(symbol).await?;
+        // A year or a line the source has stopped giving stays as it was.
+        let (old, at) = self.deep_saved(symbol);
+        if !old.accounts.years.is_empty() && !saved.accounts.years.is_empty() && old.accounts.currency != saved.accounts.currency {
+            // It reports in another currency now: the two can't be mixed, so the old is set aside.
+            self.store().put_blob(&format!("deep-before:{symbol}:{}", old.accounts.currency), at.unwrap_or(now), &serde_json::to_string(&old)?)?;
+        }
+        saved.accounts.keep_from(&old.accounts);
         self.store().put_blob(&key, now, &serde_json::to_string(&saved)?)?;
         Ok(true)
     }
 
-    fn deep_symbols(&self) -> Vec<String> {
+    pub(crate) fn deep_symbols(&self) -> Vec<String> {
         let mut v = self.store().watched_symbols().unwrap_or_default();
         v.retain(|s| has_company_dates(s) && !s.ends_with(".PVT"));
         v
@@ -208,7 +229,7 @@ impl Service {
         n
     }
 
-    fn deep_saved(&self, symbol: &str) -> (Saved, Option<i64>) {
+    pub(crate) fn deep_saved(&self, symbol: &str) -> (Saved, Option<i64>) {
         match self.store().blob(&format!("deep:{symbol}")).ok().flatten() {
             Some((at, j)) => (serde_json::from_str(&j).unwrap_or_default(), Some(at)),
             None => (Saved::default(), None),
@@ -221,6 +242,10 @@ impl Service {
         let mut problem = None;
         let mut a = match self.history_file(symbol) {
             Ok(Some(mut f)) => {
+                match self.added(symbol) {
+                    Ok(added) => added.put_into(&mut f, Some(&saved.accounts)),
+                    Err(e) => problem = Some(e.to_string()),
+                }
                 f.fill_from(&saved.accounts);
                 f
             }
@@ -230,7 +255,6 @@ impl Service {
                 saved.accounts.clone()
             }
         };
-        a.trim(YEARS);
         accounts::complete(&mut a);
         (a, saved, at, problem)
     }
@@ -258,7 +282,10 @@ impl Service {
         if a.splits.is_empty() {
             a.splits = accounts::splits(&a, &parts);
         }
+        let (added, unused) = self.added_info(&symbol);
         DeepView {
+            added,
+            problem: unused,
             name,
             currency: a.currency.clone(),
             rows: accounts::rows(&a),
@@ -281,7 +308,7 @@ impl Service {
         self.store().blob(&format!("deepparts:{symbol}")).ok().flatten().and_then(|(_, j)| serde_json::from_str(&j).ok()).unwrap_or_default()
     }
 
-    async fn annual_list(&self, symbol: &str) -> Result<(u64, Vec<AnnualReport>)> {
+    pub(crate) async fn annual_list(&self, symbol: &str) -> Result<(u64, Vec<AnnualReport>)> {
         let cik = self.cik(symbol).ok_or_else(|| anyhow!("{symbol} does not file its reports with the SEC. Add its report PDFs on the Company page (DES)."))?;
         let list = sec_reports::fetch_annual(&self.client, &self.sec_agent(), cik, REPORTS).await?;
         if list.is_empty() {
@@ -299,8 +326,12 @@ impl Service {
         if self.cik(&symbol).is_none() || self.store().blob(&key)?.is_some_and(|(at, _)| now - at < 30 * 86_400) {
             return Ok(false);
         }
-        let ua = self.sec_agent();
         let (cik, list) = self.annual_list(&symbol).await?;
+        self.fetch_parts(&symbol, cik, &list).await
+    }
+
+    pub(crate) async fn fetch_parts(&self, symbol: &str, cik: u64, list: &[AnnualReport]) -> Result<bool> {
+        let ua = self.sec_agent();
         let mut out: Vec<Vec<PartFact>> = Vec::new();
         for r in list.iter().step_by(PART_STEP) {
             match sec_reports::fetch_parts(&self.client, &ua, cik, r).await {
@@ -313,51 +344,63 @@ impl Service {
             }
             tokio::time::sleep(PAUSE).await;
         }
-        self.store().put_blob(&key, now, &serde_json::to_string(&out)?)?;
-        Ok(out.iter().any(|p| !p.is_empty()))
+        let any = out.iter().any(|p| !p.is_empty());
+        // Reports read before stay, after the new ones: their years are only used where these
+        // have none.
+        let old = self.deep_parts_saved(symbol);
+        out.extend(old.into_iter().filter(|p| !p.is_empty()));
+        let mut kept: Vec<Vec<PartFact>> = Vec::new();
+        for p in out {
+            if !kept.contains(&p) {
+                kept.push(p);
+            }
+        }
+        self.store().put_blob(&format!("deepparts:{symbol}"), Utc::now().timestamp(), &serde_json::to_string(&kept)?)?;
+        Ok(any)
     }
 
     /// Downloads the last ten annual reports as text, skipping ones already here. Returns how
     /// many came.
     pub async fn deep_reports(&self, symbol: &str, say: impl Fn(String)) -> Result<usize> {
         let symbol = crate::defaults::resolve(symbol);
-        let ua = self.sec_agent();
         let (cik, list) = self.annual_list(&symbol).await?;
-        let have: Vec<String> = self.store().reports(&symbol)?.into_iter().filter(|r| r.file.ends_with(".txt")).filter_map(|r| r.year).collect();
-        let dir = self.home.join("data").join("reports").join(crate::reports::safe_name(&symbol));
-        std::fs::create_dir_all(&dir)?;
         let mut n = 0;
         for (i, r) in list.iter().enumerate() {
-            let Ok(end) = chrono::NaiveDate::parse_from_str(&r.year_end, "%Y-%m-%d") else { continue };
-            let year = accounts::year_label(end);
-            if have.contains(&year) {
-                continue;
-            }
-            say(format!("{symbol}: downloading the {year} report ({} of {})", i + 1, list.len()));
-            let html = match sec_reports::fetch_report(&self.client, &ua, cik, r).await {
-                Ok(h) => h,
-                Err(e) if refused(&e) => bail!("{NEEDS_CONTACT}"),
-                Err(e) if e.is_final() => continue,
-                Err(e) => return Err(e.into()),
-            };
-            let pages = tokio::task::spawn_blocking(move || sec_reports::pages(&html)).await?;
-            if pages.iter().map(|p| p.len()).sum::<usize>() < 20_000 {
-                // Some annual reports only point at an attached document.
-                continue;
-            }
-            let file = dir.join(format!("{year}-{}.txt", crate::reports::safe_name(&r.form)));
-            std::fs::write(&file, pages.join("\n\u{c}\n"))?;
-            let title = format!("{year} annual report ({}, filed {})", r.form, r.filed);
-            let text = serde_json::to_string(&pages)?;
-            {
-                let mut s = self.store();
-                let id = s.add_report(&symbol, &title, &file.to_string_lossy(), Utc::now().timestamp(), &text)?;
-                s.set_report_year(id, &year)?;
-            }
-            n += 1;
-            tokio::time::sleep(PAUSE).await;
+            say(format!("{symbol}: getting its annual reports ({} of {})", i + 1, list.len()));
+            n += usize::from(self.save_sec_report(&symbol, cik, r).await?.is_some());
         }
         Ok(n)
+    }
+
+    /// Downloads one annual report as text, unless that year's is here already.
+    pub(crate) async fn save_sec_report(&self, symbol: &str, cik: u64, r: &AnnualReport) -> Result<Option<i64>> {
+        let Ok(end) = chrono::NaiveDate::parse_from_str(&r.year_end, "%Y-%m-%d") else { return Ok(None) };
+        let year = accounts::year_label(end);
+        if self.store().reports(symbol)?.iter().any(|x| x.file.ends_with(".txt") && x.year.as_deref() == Some(&year)) {
+            return Ok(None);
+        }
+        let html = match sec_reports::fetch_report(&self.client, &self.sec_agent(), cik, r).await {
+            Ok(h) => h,
+            Err(e) if refused(&e) => bail!("{NEEDS_CONTACT}"),
+            Err(e) if e.is_final() => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        tokio::time::sleep(PAUSE).await;
+        let pages = tokio::task::spawn_blocking(move || sec_reports::pages(&html)).await?;
+        if pages.iter().map(|p| p.len()).sum::<usize>() < 20_000 {
+            // Some annual reports only point at an attached document.
+            return Ok(None);
+        }
+        let dir = self.home.join("data").join("reports").join(crate::reports::safe_name(symbol));
+        std::fs::create_dir_all(&dir)?;
+        let file = dir.join(format!("{year}-{}.txt", crate::reports::safe_name(&r.form)));
+        std::fs::write(&file, pages.join("\n\u{c}\n"))?;
+        let title = format!("{year} annual report ({}, filed {})", r.form, r.filed);
+        let text = serde_json::to_string(&pages)?;
+        let mut s = self.store();
+        let id = s.add_report(symbol, &title, &file.to_string_lossy(), Utc::now().timestamp(), &text)?;
+        s.set_report_year(id, &year)?;
+        Ok(Some(id))
     }
 
     /// Has the local model read every annual report of these companies it has not read yet, the
@@ -405,7 +448,7 @@ impl Service {
 
     /// Every watched company's last ten years side by side.
     pub fn deep_list(&self) -> DeepList {
-        let mut out = DeepList { waiting: self.deep_waiting(), reading: QUEUE.load(Ordering::SeqCst) || is_reading(), ..Default::default() };
+        let mut out = DeepList { waiting: self.deep_waiting(), reading: busy_reading(), ..Default::default() };
         for symbol in self.deep_symbols() {
             let (a, _, at, _) = self.deep_accounts(&symbol);
             if a.years.is_empty() {

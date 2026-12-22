@@ -467,9 +467,12 @@ export interface DeepStretch {
   operating_margin_then: number | null; operating_margin_now: number | null; free_cash_margin_now: number | null;
   return_on_capital: number | null; shares_change: number | null; net_cash: number | null; loss_years: number; down_years: number;
 }
+/** A year the app added to a company's own file from a new report. */
+export interface DeepAdded { year: string; figures: number; reports: { title: string; url: string | null; read_on: string }[] }
 export interface DeepView {
   symbol: string; name: string; currency: string; years: DeepYear[]; rows: DeepLine[]; findings: DeepFinding[]; splits: DeepSplit[]; notes: DeepNote[];
   reports: DeepReport[]; ten: DeepStretch | null; five: DeepStretch | null; share_splits: string[]; sec: boolean; fetched_at: number | null; note: string | null;
+  added: DeepAdded[]; problem: string | null;
 }
 export interface DeepRow { symbol: string; name: string; currency: string; years: number; stretch: DeepStretch | null; revenue: (number | null)[]; reports: number; read: number }
 export interface DeepList { rows: DeepRow[]; waiting: number; without: string[]; reading: boolean }

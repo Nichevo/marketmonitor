@@ -259,6 +259,12 @@ impl Service {
         Ok(())
     }
 
+    /// Is a local model there to read with?
+    pub(crate) async fn model_ready(&self) -> bool {
+        let Ok(base) = self.ollama_base() else { return false };
+        self.report_model(&base).await.is_ok()
+    }
+
     /// Reads a report with the local model. `progress` hears about each step.
     pub async fn read_report(&self, id: i64, progress: impl Fn(Progress)) -> Result<Summary> {
         if READING.swap(true, Ordering::SeqCst) {

@@ -731,6 +731,7 @@ function demoDeep(symbol: string, n = 0): DeepView {
       { title: "Sales by region", unit: null, parts: parts(["North America", "Europe", "Asia Pacific", "Other"], [0.48, 0.27, 0.2, 0.05], [-0.006, -0.004, 0.013, 0]) },
     ],
     notes: [{ year: "FY2020", kind: "change", text: "Closed two older factories and moved the work to a new site.", source: "FY2020 annual report", page: 12 }],
+    added: [{ year: "FY2026", figures: 27, reports: [{ title: "FY2026 annual report", url: null, read_on: "2026-08-20" }] }], problem: null,
     reports: years.slice(-6).map((y, i) => ({ id: 1, year: y.label, title: `${y.label} annual report`, pages: 96 + i * 4, read_at: i > 3 ? 1797801000 : null, summary: i > 3 ? DEMO_SUMMARY : null })),
     ten: span(3, 13), five: span(8, 13), share_splits: ["2 for 1 in FY2019"], sec: true, fetched_at: 1797800000, note: null,
   };

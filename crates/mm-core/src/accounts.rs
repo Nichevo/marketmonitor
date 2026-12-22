@@ -106,6 +106,11 @@ const DEBT_SHORT: &[&str] = &["ShortTermBorrowings", "CommercialPaper", "Shortte
 const DEBT_CURRENT_ALL: &[&str] = &["DebtCurrent"];
 const DEBT_ALL: &[&str] = &["LongTermDebt", "Borrowings"];
 
+/// What a line is measured in; money when it is not one of the usual lines.
+pub fn unit_of(key: &str) -> Unit {
+    ROWS.iter().find(|r| r.1 == key).map(|r| r.3).or_else(|| LINES.iter().find(|l| l.key == key).map(|l| l.unit)).unwrap_or(Unit::Money)
+}
+
 /// Every filing tag this module reads.
 pub fn wanted(tag: &str) -> bool {
     LINES.iter().any(|l| l.tags.contains(&tag)) || [DEBT_LONG, DEBT_WITHIN, DEBT_SHORT, DEBT_CURRENT_ALL, DEBT_ALL].iter().any(|t| t.contains(&tag))
@@ -185,6 +190,22 @@ pub struct Accounts {
     /// Share splits found and allowed for ("4 for 1, 2021").
     #[serde(default)]
     pub share_splits: Vec<String>,
+    /// Where the company's new annual reports can be found, for one the stock exchange's list
+    /// does not cover.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reports: Option<ReportPlace>,
+}
+
+/// Where to look for a company's new annual report. In each of these `{year}` stands for the
+/// financial year and `{next}` for the year after it.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct ReportPlace {
+    /// A page that lists reports, or the report's own page.
+    pub page: String,
+    /// What the report's link has to contain, every one of them; `|` between alternatives.
+    /// Empty when `page` is the report's own page.
+    #[serde(default)]
+    pub link: Vec<String>,
 }
 
 impl Accounts {
@@ -192,7 +213,7 @@ impl Accounts {
         self.lines.get(key).and_then(|v| v.get(year).copied().flatten())
     }
 
-    fn set(&mut self, key: &str, year: usize, v: Option<f64>) {
+    pub(crate) fn set(&mut self, key: &str, year: usize, v: Option<f64>) {
         let n = self.years.len();
         self.lines.entry(key.to_string()).or_insert_with(|| vec![None; n])[year] = v;
     }
@@ -221,6 +242,48 @@ impl Accounts {
             && self.splits.iter().all(|s| s.parts.iter().all(|p| p.values.len() == n))
     }
 
+    /// Where a year is, making room for it (all blank) when it is new.
+    pub(crate) fn slot(&mut self, y: &Year) -> usize {
+        if let Some(i) = self.years.iter().position(|m| m.label == y.label) {
+            return i;
+        }
+        let i = self.years.iter().position(|m| m.end > y.end).unwrap_or(self.years.len());
+        self.years.insert(i, y.clone());
+        let lists = self.lines.values_mut().chain(self.extras.iter_mut().map(|e| &mut e.values)).chain(self.splits.iter_mut().flat_map(|s| s.parts.iter_mut().map(|p| &mut p.values)));
+        for v in lists {
+            v.insert(i, None);
+        }
+        i
+    }
+
+    /// These accounts as they stood before a year's last day.
+    pub fn before(&self, end: &str) -> Accounts {
+        let mut a = self.clone();
+        let n = a.years.iter().filter(|y| y.end.as_str() < end).count();
+        a.years.truncate(n);
+        a.lines.values_mut().for_each(|v| v.truncate(n));
+        a.extras.iter_mut().for_each(|e| e.values.truncate(n));
+        a.splits.iter_mut().for_each(|s| s.parts.iter_mut().for_each(|p| p.values.truncate(n)));
+        a.notes.retain(|x| a.years.iter().any(|y| y.label == x.year));
+        a
+    }
+
+    /// Keeps what an older copy of these accounts has and this has not. If the share has been
+    /// split since, the older per-share figures are put on the new footing first.
+    pub fn keep_from(&mut self, old: &Accounts) {
+        let mut old = old.clone();
+        let both = self.years.iter().enumerate().rev().find_map(|(i, y)| {
+            let j = old.years.iter().position(|m| m.label == y.label)?;
+            Some(self.get("shares", i)? / old.get("shares", j)?)
+        });
+        if let Some(m) = both.and_then(split_ratio) {
+            for (key, by) in [("shares", m), ("eps", 1.0 / m), ("dividend", 1.0 / m)] {
+                old.lines.get_mut(key).into_iter().flatten().flatten().for_each(|v| *v *= by);
+            }
+        }
+        self.fill_from(&old);
+    }
+
     /// Adds years this has not got (and lines a year is missing) from another source. Figures
     /// already here win. Only done when both are in the same currency.
     pub fn fill_from(&mut self, other: &Accounts) {
@@ -237,18 +300,7 @@ impl Accounts {
             return;
         }
         for (j, y) in other.years.iter().enumerate() {
-            let i = match self.years.iter().position(|m| m.label == y.label) {
-                Some(i) => i,
-                None => {
-                    let i = self.years.iter().position(|m| m.end > y.end).unwrap_or(self.years.len());
-                    self.years.insert(i, y.clone());
-                    let lists = self.lines.values_mut().chain(self.extras.iter_mut().map(|e| &mut e.values)).chain(self.splits.iter_mut().flat_map(|s| s.parts.iter_mut().map(|p| &mut p.values)));
-                    for v in lists {
-                        v.insert(i, None);
-                    }
-                    i
-                }
-            };
+            let i = self.slot(y);
             for (k, v) in &other.lines {
                 if self.get(k, i).is_none() {
                     if let Some(x) = v.get(j).copied().flatten() {
@@ -1012,6 +1064,25 @@ pub fn splits(a: &Accounts, reports: &[Vec<PartFact>]) -> Vec<Split> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refresh_keeps_years_the_source_dropped() {
+        let made = |from: i32, n: i32, shares: f64, eps: f64| Accounts {
+            currency: "USD".into(),
+            years: (from..from + n).map(|y| Year { label: format!("FY{y}"), end: format!("{y}-12-31"), ..Default::default() }).collect(),
+            lines: [("shares".to_string(), vec![Some(shares); n as usize]), ("eps".to_string(), vec![Some(eps); n as usize])].into(),
+            ..Default::default()
+        };
+        // Same footing: the dropped year comes back as it was.
+        let mut new = made(2031, 3, 100.0, 4.0);
+        new.keep_from(&made(2030, 3, 100.0, 3.0));
+        assert_eq!(new.years.len(), 4);
+        assert_eq!(new.lines["eps"], [Some(3.0), Some(4.0), Some(4.0), Some(4.0)]);
+        // Split two for one in between.
+        let mut new = made(2031, 3, 200.0, 2.0);
+        new.keep_from(&made(2030, 3, 100.0, 3.0));
+        assert_eq!((new.lines["shares"][0], new.lines["eps"][0], new.lines["eps"][1]), (Some(200.0), Some(1.5), Some(2.0)));
+    }
 
     fn d(s: &str) -> NaiveDate {
         NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap()

@@ -90,7 +90,7 @@ pub struct Line {
     pub text: String,
 }
 
-const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+pub(crate) const MONTHS: [&str; 12] = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
 
 /// The period a figure covers: "Q3 2026" for quarterly figures, "2025" for yearly, else "November".
 fn period(d: NaiveDate, gap: i64) -> String {
@@ -106,12 +106,12 @@ fn pct(v: f64) -> String {
 }
 
 /// Rates keep two decimals: "4.85%".
-fn rate(v: f64) -> String {
+pub(crate) fn rate(v: f64) -> String {
     format!("{v:.2}%")
 }
 
 /// "a", "a and b", "a, b and c".
-fn list(xs: &[String]) -> String {
+pub(crate) fn list(xs: &[String]) -> String {
     match xs {
         [] => String::new(),
         [a] => a.clone(),
@@ -119,7 +119,7 @@ fn list(xs: &[String]) -> String {
     }
 }
 
-fn capital(s: &str) -> String {
+pub(crate) fn capital(s: &str) -> String {
     let mut c = s.chars();
     c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
 }
@@ -140,7 +140,7 @@ pub fn last_move(p: &[Point]) -> Option<(NaiveDate, f64)> {
 }
 
 /// The last value on or before a day.
-fn at(p: &[Point], d: NaiveDate) -> Option<f64> {
+pub(crate) fn at(p: &[Point], d: NaiveDate) -> Option<f64> {
     p[..p.partition_point(|x| x.0 <= d)].last().map(|x| x.1)
 }
 
@@ -329,7 +329,8 @@ pub fn missed(economies: &[Economy], markets: &[Market], surprises: &[Surprise],
     out
 }
 
-fn rates_line(all: &[Economy], home: &Economy, today: NaiveDate) -> Option<Line> {
+/// Which way rates are going, and where this country's stands against inflation.
+pub fn rates_line(all: &[Economy], home: &Economy, today: NaiveDate) -> Option<Line> {
     let (mut up, mut down, mut n) = (vec![], vec![], 0);
     for e in all {
         let Some(s) = fresh(&e.policy, today) else { continue };

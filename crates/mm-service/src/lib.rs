@@ -17,6 +17,7 @@ pub mod company;
 pub mod congress;
 pub mod defaults;
 pub mod dig;
+pub mod econ_banks;
 pub mod econ_brief;
 pub mod econ_figures;
 pub mod economy;

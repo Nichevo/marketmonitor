@@ -180,6 +180,22 @@ export interface EconItem { id: string; code: string; tag: string; head: string;
 export interface EconBrief { picture: { title: string; text: string }[]; missed: EconItem[] }
 export interface CompareCell { country: string; key: string; summary: EconSummary | null; tone: string }
 export interface CompareRow { row: string; label: string; unit: string; cells: CompareCell[] }
+export interface CentralBank {
+  code: string; rate: number; date: string; stance: "raising" | "cutting" | "hold"; path: string;
+  moved: string | null; moved_by: number | null; year_change: number | null;
+  inflation: number | null; inflation_date: string | null; inflation_gap: number | null;
+  /** The rate less inflation; null when inflation is out of date. */
+  real: number | null;
+  next: string | null;
+  /** A meeting since the latest figure whose result is not in yet. */
+  waiting: string | null;
+}
+export interface WorldBank { place: string; name: string; rate: number; month: string; moved: string | null; moved_by: number | null; year_change: number | null }
+export interface BanksPage {
+  lines: { title: string; text: string }[]; banks: CentralBank[]; others: WorldBank[];
+  /** ["2031-05", cut, raised] by month. */
+  moves: [string, number, number][]; counted: number;
+}
 export interface EconomyPage {
   country: string; name: string; tiles: EconTile[]; releases: EconRelease[]; upcoming: EconRelease[];
   fx_label: string; index_label: string; note: string | null;

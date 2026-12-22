@@ -129,9 +129,78 @@ pub async fn expected(client: &reqwest::Client, base: &str, places: &[&str]) -> 
     parse_expected(&r.text().await?)
 }
 
+/// Every central bank Worldmodel follows (BIS monthly rates).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct WorldBanks {
+    pub banks: Vec<WorldBank>,
+    /// How many of them cut and raised in each month: ("2031-05", cut, raised).
+    pub moves: Vec<(String, u32, u32)>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorldBank {
+    /// Worldmodel's place id: "NZL", "eu".
+    pub place: String,
+    pub name: String,
+    pub rate: f64,
+    /// "2031-05"
+    pub month: String,
+    pub moved: Option<String>,
+    pub moved_by: Option<f64>,
+    pub year_change: Option<f64>,
+}
+
+/// Reads `{"banks": [{"entity_id", "name", "rate", "month", "last_move": {"month", "change"},
+/// "year_change"}, ...], "moves": [["2031-05", 1, 2], ...]}`.
+pub fn parse_central_banks(body: &str) -> Result<WorldBanks> {
+    let v: Value = serde_json::from_str(body).map_err(|e| SourceError::Parse(e.to_string()))?;
+    let list = |k: &str| v[k].as_array().ok_or_else(|| SourceError::Parse("not Worldmodel's central banks".into()));
+    let bank = |b: &Value| {
+        Some(WorldBank {
+            place: b["entity_id"].as_str()?.into(),
+            name: b["name"].as_str()?.into(),
+            rate: b["rate"].as_f64()?,
+            month: b["month"].as_str()?.into(),
+            moved: b["last_move"]["month"].as_str().map(Into::into),
+            moved_by: b["last_move"]["change"].as_f64(),
+            year_change: b["year_change"].as_f64(),
+        })
+    };
+    let count = |x: &Value| x.as_u64().map(|n| n as u32);
+    Ok(WorldBanks {
+        banks: list("banks")?.iter().filter_map(bank).collect(),
+        moves: list("moves")?.iter().filter_map(|m| Some((m[0].as_str()?.to_string(), count(&m[1])?, count(&m[2])?))).collect(),
+    })
+}
+
+pub async fn central_banks(client: &reqwest::Client, base: &str) -> Result<WorldBanks> {
+    if !base_ok(base) {
+        return Err(SourceError::BadSymbol("worldmodel address".into()));
+    }
+    let r = client.get(format!("{}/api/v1/economy/central-banks", base.trim_end_matches('/'))).timeout(std::time::Duration::from_secs(60)).send().await?;
+    if !r.status().is_success() {
+        return Err(SourceError::Status { source_name: "Worldmodel", status: r.status().as_u16() });
+    }
+    parse_central_banks(&r.text().await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_central_banks() {
+        let j = r#"{"banks":[
+            {"entity_id":"AAA","name":"Alpha","rate":3.5,"month":"2031-05","last_move":{"month":"2031-04","change":-0.25},"year_change":-1.0,"inflation":2.0,"real_rate":1.5,"next":null},
+            {"entity_id":"BBB","name":"Beta","rate":0.1,"month":"2031-05","last_move":null,"year_change":null},
+            {"entity_id":"CCC","name":"No rate"}],"moves":[["2031-04",1,0],["2031-05",0,2]]}"#;
+        let x = parse_central_banks(j).unwrap();
+        assert_eq!(x.banks.len(), 2);
+        assert_eq!((x.banks[0].moved.as_deref(), x.banks[0].moved_by), (Some("2031-04"), Some(-0.25)));
+        assert_eq!((x.banks[1].moved.as_deref(), x.banks[1].year_change), (None, None));
+        assert_eq!(x.moves[1], ("2031-05".to_string(), 0, 2));
+        assert!(parse_central_banks("{}").is_err());
+    }
 
     #[test]
     fn reads_the_calendar() {

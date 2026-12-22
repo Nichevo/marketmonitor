@@ -157,7 +157,7 @@ impl Service {
         brief::Market { symbol: symbol.into(), label: label.into(), is_yield: symbol == "^TNX", closes }
     }
 
-    fn brief_economy(&self, code: &str, name: &str) -> brief::Economy {
+    pub(crate) fn brief_economy(&self, code: &str, name: &str) -> brief::Economy {
         let pts = |row: &str| indicator(&row_key(code, row)).map(|i| self.shown_points(i).1).unwrap_or_default();
         brief::Economy {
             code: code.into(),
@@ -170,7 +170,7 @@ impl Service {
             .into(),
             rate_name: if code == "NZ" { "OCR" } else { "policy rate" }.into(),
             target: target(code),
-            policy: econ::monthly(&pts("policy")),
+            policy: self.policy_now(code, &econ::monthly(&pts("policy"))),
             inflation: pts("cpi"),
             unemployment: pts("unemp"),
             gdp: pts("gdp"),

@@ -7,6 +7,7 @@ use mm_service::charts::{ChartData, Range};
 use mm_service::company::CompanyPage;
 use mm_service::reports::{Answer, Progress, ReportDetail};
 use mm_store::ReportRow;
+use mm_service::econ_banks::BanksPage;
 use mm_service::econ_brief::{CompareRow, EconomyBrief};
 use mm_service::economy::{EconHistory, EconomyPage};
 use mm_sources::newsdesk::Story;
@@ -377,6 +378,12 @@ pub async fn report_models(st: St<'_>) -> Res<ReportModels> {
 #[tauri::command]
 pub async fn economy_brief(st: St<'_>, country: String) -> Res<EconomyBrief> {
     Ok(st.svc.economy_brief(&country))
+}
+
+/// The Economy page's BANKS view: the central banks side by side.
+#[tauri::command]
+pub async fn economy_banks(st: St<'_>, country: String) -> Res<BanksPage> {
+    Ok(st.svc.economy_banks(&country))
 }
 
 /// The Economy page's COMPARE view: every economy side by side.

@@ -171,7 +171,7 @@ let seq = 0;
 let timer = 0;
 
 /** Loads, draws, and does it again each minute while the page is on screen. */
-export function keep(el: HTMLElement, page: string, load: () => Promise<() => void>, hooks: Hooks) {
+export function keep(el: HTMLElement, page: string, load: () => Promise<() => void>, hooks: { setStatus: (m: string) => void }) {
   const my = ++seq;
   clearTimeout(timer);
   const alive = () => my === seq && !!el.querySelector(page);
@@ -184,7 +184,7 @@ export function keep(el: HTMLElement, page: string, load: () => Promise<() => vo
       if (!first) el.querySelectorAll<HTMLElement>("[data-keep]").forEach((b) => (b.scrollTop = at.get(b.dataset.keep) ?? 0));
     } catch (e) {
       if (!alive()) return;
-      if (first) el.querySelector(".mk-body")!.innerHTML = `<div class="empty">Could not load this market: ${esc(e)}. It will be tried again in a minute.</div>`;
+      if (first) el.querySelector(".mk-body")!.innerHTML = `<div class="empty">Could not load this: ${esc(e)}. It will be tried again in a minute.</div>`;
       hooks.setStatus(String(e));
     }
     if (alive()) timer = window.setTimeout(() => alive() && go(false), 60_000);

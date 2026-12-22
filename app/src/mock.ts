@@ -294,6 +294,14 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "market_health": return demoHealth(a.symbol, a.period);
     case "health_board": return MK_NAMES.map((m) => demoHealth(m.symbol, a.period).row);
     case "sector_rotation": return demoRotation(a.symbol, a.short, a.long);
+    case "why": return demoWhy(a.symbol, a.period);
+    case "peers": return demoPeers(a.symbol);
+    case "people": return demoPeople(a.symbol);
+    case "expected_moves": return demoMove(a.symbol);
+    case "alerts_view": return demoAlertsView();
+    case "add_alert": return demoAddAlert(a.text);
+    case "change_alert": if (a.again) demoAlerts.rules.find((x) => x.id === a.id)!.fired = null; else demoAlerts.rules = demoAlerts.rules.filter((x) => x.id !== a.id); return;
+    case "clear_alert_log": demoAlerts.log = []; return;
     case "find_ideas": return demoFind(a.question);
     case "sector_grid": return MK_NAMES.map((m) => { const v = demoMarket(m.symbol, a.period); return { symbol: m.symbol, label: m.label, change: v.index_change, sectors: v.sectors.map((s) => [s.sector, s.change]), quotes_at: v.quotes_at }; });
     case "correlations": return demoCorr(a.query);
@@ -918,4 +926,80 @@ function demoFind(question: string): import("./types").FindView {
   const least = Number(/yield > ([\d.]+)/.exec(question)?.[1] ?? 0) / 100;
   const rows = all.filter((f) => (!markets.length || markets.includes(f.markets[0])) && (f.dividend_yield ?? 0) >= least && (!low.includes("above 200d") || f.vs200! > 0)).sort((a, b) => (least ? b.dividend_yield! - a.dividend_yield! : b.value_usd! - a.value_usd!));
   return { rows: rows.slice(0, 300), found: rows.length, of: all.length, read: parts.length ? parts : ["every market"], problems: [], waiting: [], oldest: NOW - 3000 };
+}
+
+// ── Demo: one share looked into, and alerts. Made-up people, firms and figures ──
+
+const isoDay = (daysAgo: number) => iso(new Date((NOW - daysAgo * 86400) * 1000));
+const PEOPLE = [["A. Example", "Chief Executive Officer"], ["B. Sample", "Chief Financial Officer"], ["C. Demo", "Director"], ["D. Placeholder", "Director"]];
+const FIRMS = ["Demo Securities", "Example Bank", "Sample Partners", "Placeholder Research"];
+
+function demoWhy(symbol: string, period: string): import("./types").WhyView {
+  const r = rng(hash(symbol + period)), k = Math.sqrt(MK_DAYS[period] ?? 1), q = quote(symbol);
+  const total = period === "1D" ? q.price! / q.prev_close! - 1 : (r() - 0.4) * 0.05 * k, index = (r() - 0.45) * 0.015 * k, beta = 0.7 + r() * 0.9, sector = index + (r() - 0.5) * 0.012 * k;
+  const c = daily(symbol).slice(-250), change = (i: number) => c[i].c / c[i - 1].c - 1;
+  const big = c.map((_, i) => i).slice(1).sort((a, b) => Math.abs(change(b)) - Math.abs(change(a))).slice(0, 10).sort((a, b) => b - a);
+  const kinds: [string, string][] = [["results", "Results: EPS 1.42 (+6.10%), expected EPS 1.34"], ["rating", "Demo Securities raised to Buy, target up from 90 to 110"], ["rating", "Example Bank cut to Hold, target down from 120 to 95"]];
+  return {
+    symbol, name: q.name!, period, price: q.price!, currency: q.currency!, market: "S&P 500", sector: "Technology", index_change: index, sector_change: sector, sector_count: 41, beta,
+    parts: { total, market: beta * index, sector: sector - index, own: total - beta * index - (sector - index) }, times: Math.abs(total) / (0.017 * k), usual_day: 0.017, volume_x: period === "1D" ? 1.8 : null, from: isoDay(MK_DAYS[period] ?? 1),
+    reasons: [{ date: isoDay(0), kind: "results", text: kinds[0][1] }, { date: isoDay(1), kind: "rating", text: kinds[1][1] }, { date: isoDay(1), kind: "economy", text: "US Demo CPI m/m: 0.3%, expected 0.2%" }, { date: isoDay(1), kind: "insider", text: "A. Example (chief executive officer) sold 1.2M worth" }],
+    stories: demoNews(symbol, 10).slice(-5), news_note: null, note: null,
+    big: big.map((i, n) => { const market = (r() - 0.5) * 0.02, ch = change(i), own = ch - beta * market; return { day: Math.floor(c[i].t / 86400), change: ch, market, own, times: Math.abs(own) / 0.017, reasons: n % 3 === 1 ? [] : [{ date: iso(new Date(c[i].t * 1000)), kind: kinds[n % 3][0], text: kinds[n % 3][1] }] }; }),
+  };
+}
+
+function demoPeers(symbol: string): import("./types").PeersView {
+  const r = rng(hash(symbol + "p"));
+  const row = (f: import("./types").Facts) => ({ f, margin: 0.05 + r() * 0.3, revenue_growth: -0.05 + r() * 0.4, return_on_equity: 0.05 + r() * 0.35, to_target: -0.1 + r() * 0.4 });
+  const all = demoFind("sort value").rows, q = quote(symbol);
+  return { symbol, base: row({ ...all[4], symbol, name: q.name!, price: q.price! }), peers: all.slice(0, 9).filter((_, i) => i !== 4).map(row), shared: "Demo industry", private: demoPrivate("1Y").companies.slice(0, 5), waiting: [] };
+}
+
+function demoPeople(symbol: string): import("./types").PeopleView {
+  const r = rng(hash(symbol + "i"));
+  const kinds = ["sell", "sell", "buy", "award", "sell", "option", "gift"], acts = ["same", "up", "same", "down", "new"];
+  const trades = Array.from({ length: 24 }, (_, i) => { const [who, role] = PEOPLE[Math.floor(r() * 4)], kind = kinds[Math.floor(r() * kinds.length)], shares = Math.round(500 + r() * 40000); return { at: NOW - (3 + i * 9) * 86400, who, role, kind, shares, value: ["buy", "sell"].includes(kind) ? shares * (40 + r() * 60) : null }; });
+  const ratings = Array.from({ length: 22 }, (_, i) => { const action = acts[Math.floor(r() * 5)], b = 70 + Math.round(r() * 50), up = action === "up" ? 12 : action === "down" ? -14 : Math.round((r() - 0.4) * 15); return { at: NOW - (2 + i * 8) * 86400, firm: FIRMS[Math.floor(r() * 4)], action, from: action === "up" ? "Hold" : action === "down" ? "Buy" : action === "new" ? "" : "Buy", to: action === "down" ? "Hold" : "Buy", target: b + up, target_before: action === "new" ? null : b }; });
+  const sum = (k: string): [number, number] => { const t = trades.filter((x) => x.kind === k && x.at > NOW - 182 * 86400); return [t.length, t.reduce((a, x) => a + x.value!, 0)]; };
+  const q = quote(symbol), names = watch.flatMap((w) => w.items.map((i) => i.symbol));
+  return {
+    symbol, name: q.name!, price: q.price!, currency: q.currency!, people: { trades, ratings, views: [0, 1, 2, 3].map((m) => ({ months_ago: m, strong_buy: 6 - m, buy: 12, hold: 5 + m, sell: 1, strong_sell: m > 1 ? 1 : 0 })) },
+    bought: sum("buy"), sold: sum("sell"), fetched_at: NOW - 7200, note: null, read: 9, watched: 10,
+    feed: names.slice(0, 8).map((s, i) => ({ symbol: s, name: quote(s).name!, at: NOW - (1 + i * 2) * 86400, trade: i % 2 ? { ...trades[i], kind: i === 3 ? "buy" : "sell", value: 250000 * (i + 1) } : null, rating: i % 2 ? null : { ...ratings[i], action: i % 4 ? "down" : "up" } })),
+  };
+}
+
+function demoMove(symbol: string): import("./types").MoveView {
+  const r = rng(hash(symbol + "o")), q = quote(symbol), us = !symbol.includes("."), iv = 0.018 + r() * 0.01, res = 0.05 + r() * 0.03;
+  const past = Array.from({ length: 12 }, (_, i) => { const e = 1 + r(); return { date: isoDay(60 + i * 91), change: (r() - 0.45) * 0.16, detail: `EPS ${(e * 1.05).toFixed(2)}, expected EPS ${e.toFixed(2)}` }; });
+  return {
+    symbol, name: q.name!, currency: q.currency!, price: q.price!, results_at: us ? NOW + 31 * 86400 : null, results_move: us ? res : null, past, past_average: past.reduce((a, p) => a + Math.abs(p.change), 0) / 12, usual_day: 0.017,
+    points: us ? [4, 11, 25, 39, 60, 88, 179].map((d) => ({ expiry: NOW + d * 86400, days: d, size: 0.8 * Math.sqrt(iv * iv * d * 0.7 + (d > 31 ? res * res : 0)) })) : [], fetched_at: us ? NOW - 300 : null,
+    note: us ? null : "Yahoo has option prices for US shares only, so there is no expected move here. Its past moves on results still help.",
+  };
+}
+
+const demoAlerts: { rules: { id: number; symbol: string; over: boolean; level: number; note: string; made: number; fired: number | null }[]; log: import("./types").AlertsView["log"] } = {
+  rules: [
+    { id: 1, symbol: "DEMO1", over: true, level: 400, note: "", made: NOW - 9e5, fired: null },
+    { id: 2, symbol: "DEMO4.NZ", over: false, level: 30, note: "have another look", made: NOW - 8e5, fired: null },
+    { id: 3, symbol: "^NZ50", over: true, level: 12800, note: "", made: NOW - 7e5, fired: NOW - 9e4 },
+  ],
+  log: [
+    { at: NOW - 1500, kind: "sector", symbol: "^NZ50", title: "Energy is pulling ahead of the NZX 50", body: "Energy +3.1% today, the NZX 50 +0.4%" },
+    { at: NOW - 9000, kind: "move", symbol: "DEMO2", title: "Demo company 2 +6.2% today", body: "Now 84.10 USD" },
+    { at: NOW - 40000, kind: "results", symbol: "DEMO3", title: "Demo company 3 reports tomorrow", body: "DEMO3, expected EPS 1.20" },
+    { at: NOW - 90000, kind: "level", symbol: "^NZ50", title: "NZX 50 reached 12800", body: "Now 12804.11 NZD" },
+    { at: NOW - 130000, kind: "people", symbol: "DEMO7", title: "Demo company 7: insider buying", body: "C. Demo (director) bought 420k worth" },
+  ],
+};
+function demoAlertsView(): import("./types").AlertsView {
+  return { log: demoAlerts.log, rules: demoAlerts.rules.map((x) => { const q = quote(x.symbol); return { ...x, name: q.name!, price: q.price!, away: x.level / q.price! - 1 }; }) };
+}
+function demoAddAlert(text: string): string {
+  const m = /^(\S+?)\s*([<>])\s*\$?([\d.,]+)\s*(.*)$/.exec(text);
+  if (!m) throw "Type a share, a side and a price: ALERT NVDA > 200";
+  demoAlerts.rules.unshift({ id: Date.now(), symbol: m[1].toUpperCase(), over: m[2] === ">", level: Number(m[3].replace(/,/g, "")), note: m[4], made: NOW, fired: null });
+  return `You'll be told when ${m[1].toUpperCase()} is at or ${m[2] === ">" ? "above" : "below"} ${m[3]}`;
 }

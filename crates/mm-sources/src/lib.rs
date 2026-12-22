@@ -9,6 +9,7 @@ pub mod imf;
 pub mod markets;
 pub mod newsdesk;
 pub mod ollama;
+pub mod people;
 pub mod profile;
 pub mod sec;
 pub mod worldmodel;

@@ -15,6 +15,8 @@ pub mod indicators;
 pub mod longview;
 pub mod market;
 pub mod models;
+pub mod moves;
+pub mod options;
 pub mod report;
 pub mod screen;
 pub mod symbols;

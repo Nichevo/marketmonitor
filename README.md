@@ -36,6 +36,17 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   and lately: leading, slipping, lagging or catching up, with their path over the last weeks.
 - **Idea finder** (`FIND NZX, yield > 5, above 200d`): every company in the sixteen markets that fits
   typed conditions, with ready-made ideas and saved searches.
+- **Why did it move?** (`WHY NVDA`, `WHY NVDA 1M`): a share's move split into the market's part, its
+  sector's and its own, with the results, rating changes, dividends, insider trades and news from
+  then, and its biggest days of the past year.
+- **Peers** (`PEERS NVDA`): a company beside the ones in its industry nearest in size, and private
+  companies in the same line of business.
+- **Insiders and analysts** (`INS NVDA`): directors' and officers' trades, rating and target changes,
+  and the latest across your watchlists. Yahoo has these mainly for US shares.
+- **Expected move** (`MOVE NVDA`): how far option prices say a US share could go by each expiry and on
+  its next results, beside what past results did.
+- **Alerts** (`ALERT NVDA > 200`, `ALERTS`): price levels, results due, insider buying and rating
+  changes, and a sector pulling away from its market, with a list of past alerts.
 - **Tray and pinned panel**: closing the window keeps it in the tray. Pin charts (F6) to a narrow
   always-on-top panel (F7) docked to the right edge of the screen.
 - **Alerts**: a notification when a watchlist share moves 3% in a day (and 6%, 9%…).

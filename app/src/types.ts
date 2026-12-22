@@ -368,3 +368,29 @@ export interface Facts {
   place52: number | null; vs50: number | null; vs200: number | null; rating: number | null; rating_text: string | null; volume_x: number | null; results_days: number | null;
 }
 export interface FindView { rows: Facts[]; found: number; of: number; read: string[]; problems: string[]; waiting: string[]; oldest: number | null }
+
+/** One share looked into (dig.ts). */
+export interface Reason { date: string; kind: string; text: string }
+export interface DayMove { day: number; change: number; market: number | null; own: number; times: number; reasons: Reason[] }
+export interface WhyView {
+  symbol: string; name: string; period: string; price: number | null; currency: string | null; market: string; sector: string | null;
+  index_change: number | null; sector_change: number | null; sector_count: number; beta: number | null;
+  parts: { total: number; market: number; sector: number | null; own: number } | null;
+  times: number | null; usual_day: number | null; volume_x: number | null; from: string; reasons: Reason[]; stories: Story[]; news_note: string | null; big: DayMove[]; note: string | null;
+}
+export interface PeerRow { f: Facts; margin: number | null; revenue_growth: number | null; return_on_equity: number | null; to_target: number | null }
+export interface PeersView { symbol: string; base: PeerRow; peers: PeerRow[]; shared: string; private: PrivateRow[]; waiting: string[] }
+export interface InsiderTrade { at: number; who: string; role: string; kind: string; shares: number | null; value: number | null }
+export interface RatingChange { at: number; firm: string; action: string; from: string; to: string; target: number | null; target_before: number | null }
+export interface AnalystViews { months_ago: number; strong_buy: number; buy: number; hold: number; sell: number; strong_sell: number }
+export interface PeopleView {
+  symbol: string; name: string; people: { trades: InsiderTrade[]; ratings: RatingChange[]; views: AnalystViews[] }; bought: [number, number]; sold: [number, number];
+  price: number | null; currency: string | null; fetched_at: number | null; note: string | null; read: number; watched: number;
+  feed: { symbol: string; name: string; trade: InsiderTrade | null; rating: RatingChange | null; at: number }[];
+}
+export interface MoveView {
+  symbol: string; name: string; currency: string | null; price: number | null; points: { expiry: number; days: number; size: number }[]; results_at: number | null; results_move: number | null;
+  past: { date: string; change: number; detail: string }[]; past_average: number | null; usual_day: number | null; fetched_at: number | null; note: string | null;
+}
+export interface AlertRule { id: number; symbol: string; over: boolean; level: number; note: string; made: number; fired: number | null; name: string | null; price: number | null; away: number | null }
+export interface AlertsView { rules: AlertRule[]; log: { at: number; kind: string; symbol: string; title: string; body: string }[] }

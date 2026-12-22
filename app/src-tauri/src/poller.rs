@@ -21,8 +21,8 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     tauri::async_runtime::spawn(async move { economy_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { congress_loop(a, s).await });
-    let s = st.clone();
-    tauri::async_runtime::spawn(async move { markets_loop(s).await });
+    let (a, s) = (app.clone(), st.clone());
+    tauri::async_runtime::spawn(async move { markets_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { after_loop(a, s).await });
     tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
@@ -44,12 +44,26 @@ async fn economy_loop(app: AppHandle, st: Arc<AppState>) {
     }
 }
 
-/// The main markets' members and period prices, and private companies: twice a day each, so the
-/// Markets and Sectors pages open at once.
-async fn markets_loop(st: Arc<AppState>) {
+/// Shows alerts as notifications and in the window. A handful at most pop up at once; all of
+/// them are in the list on the ALERT page.
+fn tell(app: &AppHandle, alerts: &[mm_service::alerts::Alert]) {
+    for a in alerts.iter().take(5) {
+        let _ = app.notification().builder().title(&a.title).body(&a.body).show();
+        let _ = app.emit("alert", a);
+    }
+}
+
+/// The markets' members and period prices, and private companies: twice a day each, so their
+/// pages open at once. Then watched companies' insiders and analysts, and the alerts that hang
+/// on these.
+async fn markets_loop(app: AppHandle, st: Arc<AppState>) {
     tokio::time::sleep(Duration::from_secs(45)).await;
     loop {
         st.svc.sync_markets().await;
+        st.svc.sync_people().await;
+        if Utc::now().timestamp() >= st.alerts_paused_until.load(Ordering::SeqCst) {
+            tell(&app, &st.svc.slow_alerts().await);
+        }
         tokio::time::sleep(Duration::from_secs(30 * 60)).await;
     }
 }
@@ -113,10 +127,7 @@ async fn quotes_loop(app: AppHandle, st: Arc<AppState>) {
                 let quotes = svc.refresh(&due).await;
                 let _ = app.emit("quotes", &quotes);
                 if Utc::now().timestamp() >= st.alerts_paused_until.load(Ordering::SeqCst) {
-                    for a in svc.check_alerts(&quotes) {
-                        let _ = app.notification().builder().title(&a.title).body(&a.body).show();
-                        let _ = app.emit("alert", &a);
-                    }
+                    tell(&app, &svc.price_alerts(&quotes));
                 }
             }
         }

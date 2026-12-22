@@ -123,6 +123,15 @@ async fn deep_loop(app: AppHandle, st: Arc<AppState>) {
         if got > 0 {
             let _ = app.emit("deep", ());
         }
+        // New annual reports: found and added by themselves, then read by the local model.
+        let a = app.clone();
+        if !st.svc.sync_new_reports(move |m| { let _ = a.emit("deep-status", m); }).await.is_empty() {
+            let _ = app.emit("deep", ());
+        }
+        let a = app.clone();
+        if st.svc.read_new_reports(move |p| { let _ = a.emit("report", p); }).await > 0 {
+            let _ = app.emit("deep", ());
+        }
         let wait = if got > 0 && st.svc.deep_waiting() > 0 { 30 } else { 3600 };
         tokio::time::sleep(Duration::from_secs(wait)).await;
     }

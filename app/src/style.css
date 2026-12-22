@@ -933,6 +933,7 @@ table.dy-m td, table.dy-m th { padding: 3px 4px; }
 .dp-bar i { display: block; min-height: 1px; border-radius: 1.5px; }
 .dp-bar i:hover { outline: 1.5px solid var(--text); }
 .dp-part i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 5px; }
+.dp-added.calm { background: var(--sel); color: inherit; }
 .dp-wide { overflow-x: auto; }
 .dp-wide table.t td:first-child, .dp-wide table.t th:first-child { position: sticky; left: 0; background: var(--panel); z-index: 2; }
 .dp-table tr:hover td { background: var(--sel); }

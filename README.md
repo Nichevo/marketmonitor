@@ -59,11 +59,11 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **My shares** (`MINE`): paste a holdings table from a spreadsheet to see what your own shares are
   worth, what drove the gain (markets, sectors, the companies, the exchange rate), how they did
   against the S&P 500 and NZX 50, and what is over your limits. Holdings stay in the local database.
-- **Ten years in detail** (`DEEP NVDA`, `DEEP ALL`): up to 15 years of accounts, what changed each
+- **Ten years in detail** (`DEEP NVDA`, `DEEP ALL`): 15 years or so of accounts, what changed each
   year, sales by division, product and region, and the last ten annual reports, downloaded and read
   one by one by the local model. `DEEP ALL` puts every company you follow side by side. Figures come
   from the SEC, or from a file you put in `data/history/SYMBOL.json` for companies that don't file
-  there; Yahoo fills the newest years.
+  there; Yahoo fills the newest years. New annual reports are added by themselves (see below).
 - **Peers** (`PEERS NVDA`): a company beside the ones in its industry nearest in size, and private
   companies in the same line of business.
 - **Insiders and analysts** (`INS NVDA`): directors' and officers' trades, rating and target changes,
@@ -103,6 +103,28 @@ starts afresh and keeps watchlists, pins and settings.
 Every share the screens name (Congress trades, index and sector members, shares in the news) gets
 the same history in the background, then its daily prices every day. The first time takes a few
 hours and a few GB.
+
+### Yearly accounts and new annual reports
+
+`data/history/SYMBOL.json` is a file of your own for a company that does not file with the SEC. The
+app only reads it. When the company's next annual report comes out, the app downloads it, finds last
+year's figures in it and takes this year's from beside them, checks that totals add up, and leaves
+blank what it is not sure of. The new year goes into `data/history/added/SYMBOL.json`, never over a
+figure already held, and a copy from before each change is kept in `data/history/added/backup`. A
+year you later put into your own file wins over the added one.
+
+New reports are looked for daily once a year has ended: for `.NZ` and `.AX` shares on ASX's
+announcement list (many NZX companies are listed there too; the service is for personal use), and for
+others where the file says:
+
+```json
+"reports": { "page": "https://example.com/reports/annual-report-{year}/" }
+"reports": { "page": "https://example.com/sitemap.xml", "link": ["/news/{next}/", "annual-report|full-year"] }
+```
+
+`{year}` is the financial year and `{next}` the year after. `link` lists what the report's address has
+to contain. Companies that file with the SEC need no file; their newest report comes once a contact is
+set in Settings. Years a source stops giving are kept.
 
 ## Data sources
 

@@ -215,6 +215,57 @@ pub async fn find_ideas(st: St<'_>, question: String) -> Res<mm_service::finder:
     Ok(st.svc.find_ideas(&question).await)
 }
 
+/// What was behind a share's move.
+#[tauri::command]
+pub async fn why(st: St<'_>, symbol: String, period: String) -> Res<mm_service::dig::WhyView> {
+    st.svc.why(&symbol, &period).await.map_err(e)
+}
+
+/// A company beside its closest rivals.
+#[tauri::command]
+pub async fn peers(st: St<'_>, symbol: String) -> Res<mm_service::dig::PeersView> {
+    st.svc.peers(&symbol).await.map_err(e)
+}
+
+/// Insider trades and analysts' changes.
+#[tauri::command]
+pub async fn people(st: St<'_>, symbol: String) -> Res<mm_service::dig::PeopleView> {
+    st.svc.people_view(&symbol).await.map_err(e)
+}
+
+/// How far option prices say a share could move.
+#[tauri::command]
+pub async fn expected_moves(st: St<'_>, symbol: String) -> Res<mm_service::dig::MoveView> {
+    st.svc.expected_moves(&symbol).await.map_err(e)
+}
+
+/// Price levels set, and the alerts given so far.
+#[tauri::command]
+pub async fn alerts_view(st: St<'_>) -> Res<mm_service::rules::AlertsView> {
+    Ok(st.svc.alerts_view())
+}
+
+/// Sets a level alert from typed words ("NVDA > 200").
+#[tauri::command]
+pub async fn add_alert(st: St<'_>, text: String) -> Res<String> {
+    let said = st.svc.add_alert(&text).map_err(e)?;
+    st.poke.notify_one();
+    Ok(said)
+}
+
+/// Removes a level alert, or sets one that went off again.
+#[tauri::command]
+pub async fn change_alert(st: St<'_>, id: i64, again: bool) -> Res<()> {
+    st.svc.change_alert(id, again);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn clear_alert_log(st: St<'_>) -> Res<()> {
+    st.svc.clear_alert_log();
+    Ok(())
+}
+
 /// Calm / normal / stressed readings for the regime markets (workspace box).
 #[tauri::command]
 pub async fn regimes(st: St<'_>) -> Res<Vec<mm_service::models::RegimeRead>> {

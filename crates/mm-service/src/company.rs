@@ -140,7 +140,7 @@ pub struct CompanyPage {
 }
 
 impl Service {
-    async fn saved_or_fetch<T, F, Fut>(&self, key: &str, refresh: bool, fetch: F) -> (Option<T>, Option<i64>, Option<String>)
+    pub(crate) async fn saved_or_fetch<T, F, Fut>(&self, key: &str, refresh: bool, fetch: F) -> (Option<T>, Option<i64>, Option<String>)
     where
         T: serde::Serialize + serde::de::DeserializeOwned,
         F: FnOnce() -> Fut,

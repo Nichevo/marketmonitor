@@ -4,6 +4,7 @@
 
 import { api } from "./api";
 import { ago, dateStr, esc, pct, price, tone, usdShort } from "./fmt";
+import { drawSwarm } from "./swarm";
 import type { GridRow, MarketName, MarketView, MemberRow, PrivateRow, PrivateView, SectorSum } from "./types";
 
 /** The pages that share a market and a period. */
@@ -24,6 +25,8 @@ export const M = {
   /** Sector open on the Sectors page. */
   sector: localStorage.getItem("mm.mk.sector") ?? "",
   find: "",
+  /** Sectors drawn as a swarm of companies instead of tables. */
+  swarm: localStorage.getItem("mm.mk.swarm") === "1",
 };
 export function save() {
   localStorage.setItem("mm.mk.market", M.market);
@@ -31,6 +34,7 @@ export function save() {
   localStorage.setItem("mm.mk.sort", M.sort);
   localStorage.setItem("mm.mk.dir", String(M.dir));
   localStorage.setItem("mm.mk.sector", M.sector);
+  localStorage.setItem("mm.mk.swarm", M.swarm ? "1" : "0");
 }
 
 /** Choose the market for the next visit. False when it isn't one that can be taken apart. */
@@ -171,7 +175,7 @@ let seq = 0;
 let timer = 0;
 
 /** Loads, draws, and does it again each minute while the page is on screen. */
-export function keep(el: HTMLElement, page: string, load: () => Promise<() => void>, hooks: Hooks) {
+export function keep(el: HTMLElement, page: string, load: () => Promise<() => void>, hooks: { setStatus: (m: string) => void }) {
   const my = ++seq;
   clearTimeout(timer);
   const alive = () => my === seq && !!el.querySelector(page);
@@ -184,7 +188,7 @@ export function keep(el: HTMLElement, page: string, load: () => Promise<() => vo
       if (!first) el.querySelectorAll<HTMLElement>("[data-keep]").forEach((b) => (b.scrollTop = at.get(b.dataset.keep) ?? 0));
     } catch (e) {
       if (!alive()) return;
-      if (first) el.querySelector(".mk-body")!.innerHTML = `<div class="empty">Could not load this market: ${esc(e)}. It will be tried again in a minute.</div>`;
+      if (first) el.querySelector(".mk-body")!.innerHTML = `<div class="empty">Could not load this: ${esc(e)}. It will be tried again in a minute.</div>`;
       hooks.setStatus(String(e));
     }
     if (alive()) timer = window.setTimeout(() => alive() && go(false), 60_000);
@@ -266,11 +270,12 @@ export async function renderSectorPage(el: HTMLElement, hooks: Hooks) {
   bindToolbar(el, hooks, () => renderSectorPage(el, hooks));
   keep(el, ".mk-page", async () => {
     const v = await api.marketView(M.market, M.period);
-    const [priv, grid] = await Promise.all([api.privateMarket(M.period).catch((e) => ({ ...NO_PRIVATE, error: String(e) })), api.sectorGrid(M.period).catch(() => [] as GridRow[])]);
+    const [priv, grid, lists] = await Promise.all([api.privateMarket(M.period).catch((e) => ({ ...NO_PRIVATE, error: String(e) })), api.sectorGrid(M.period).catch(() => [] as GridRow[]), api.watchlists().catch(() => [])]);
+    const watched = new Set(lists.flatMap((l) => l.items.map((i) => i.symbol)));
     return () => {
       el.querySelector(".mk-sum")!.innerHTML = summary(v);
       el.querySelector(".cg-foot")!.innerHTML = `${foot(v)} ${priv.error ? `<span class="err">⚠ Private companies: ${esc(priv.error.slice(0, 90))}</span> ` : ""}Private companies: about a hundred, mostly in the US, that Yahoo gives an estimated share price from private share sales and funding rounds. Those prices change rarely and can be well out; values are in US dollars.`;
-      drawSectors(el, v, priv, grid, hooks);
+      drawSectors(el, v, priv, grid, watched, hooks);
       hooks.setStatus(`${v.label}: ${v.sectors.length} sectors ${PERIOD_WORDS[v.period]}. Click a sector for its companies.`);
     };
   }, hooks);
@@ -314,14 +319,19 @@ function privateTable(rows: PrivateRow[]): string {
     ${rows.map((c) => `<tr class="click" data-s="${esc(c.symbol)}" title="${esc(c.symbol)}. Click for the chart of its estimated price"><td><b>${esc(c.name)}</b></td><td class="name">${esc(c.business || "—")}</td><td class="num">${money(c.valuation, "USD")}</td><td class="num ${t1(c.change)}">${p1(c.change)}</td><td class="num">${price(c.price)}</td><td class="num">${c.round_amount ? usdShort(c.round_amount) : "—"} <span class="muted">${esc((c.round_class ?? "").replace("Series ", ""))}</span></td><td class="muted">${c.round_date ? dateStr(c.round_date) : "—"}</td><td class="num">${c.raised_total ? usdShort(c.raised_total) : "—"}</td></tr>`).join("")}</tbody></table>`;
 }
 
-function drawSectors(el: HTMLElement, v: MarketView, priv: PrivateView, grid: GridRow[], hooks: Hooks) {
+function drawSectors(el: HTMLElement, v: MarketView, priv: PrivateView, grid: GridRow[], watched: Set<string>, hooks: Hooks) {
   const known = [...v.sectors, ...priv.sectors].map((s) => s.sector);
   if (!known.includes(M.sector)) M.sector = v.sectors[0]?.sector ?? "";
   const body = el.querySelector<HTMLElement>(".mk-body")!;
-  body.innerHTML = `<div class="mk-col">
-      <section class="pane mk-fit"><header><span class="code">SE</span><span class="title">SECTORS</span><span class="sp"></span><span class="muted">${PERIOD_WORDS[v.period]} · click one for its companies</span></header><div class="body" data-keep="sectors">${sectorTable(v, priv)}</div></section>
-      <section class="pane mk-grow"><header><span class="code">GR</span><span class="title">SECTORS IN EVERY MARKET</span><span class="sp"></span><span class="muted">fills in as markets download</span></header><div class="body" data-keep="grid">${gridTable(grid, v.sectors.map((s) => s.sector))}</div></section></div>
-    <div class="mk-col mk-detail"></div>`;
+  const as = `<button class="tool mk-as ${M.swarm ? "" : "on"}" data-as="0" title="Sector totals, and sectors in every market">TABLE</button><button class="tool mk-as ${M.swarm ? "on" : ""}" data-as="1" title="A dot for every company (SWARM)">SWARM</button>`;
+  body.className = `mk-body ${M.swarm ? "mk-swarm" : "mk-half"}`;
+  const fresh = v.members.filter((m) => m.change == null).length;
+  body.innerHTML = (M.swarm
+    ? `<div class="mk-col"><section class="pane mk-grow"><header><span class="code">SW</span><span class="title">COMPANIES BY SECTOR</span>${as}<span class="sp"></span><span class="muted">${PERIOD_WORDS[v.period]} · bigger dot = more weight${watched.size ? " · black ring = on a watchlist" : ""} · <b>|</b> = the sector's move${fresh ? ` · ${fresh} too new to show` : ""}</span></header><div class="hl-chart mk-sw"></div></section></div>`
+    : `<div class="mk-col">
+      <section class="pane mk-fit"><header><span class="code">SE</span><span class="title">SECTORS</span>${as}<span class="sp"></span><span class="muted">${PERIOD_WORDS[v.period]} · click one for its companies</span></header><div class="body" data-keep="sectors">${sectorTable(v, priv)}</div></section>
+      <section class="pane mk-grow"><header><span class="code">GR</span><span class="title">SECTORS IN EVERY MARKET</span><span class="sp"></span><span class="muted">fills in as markets download</span></header><div class="body" data-keep="grid">${gridTable(grid, v.sectors.map((s) => s.sector))}</div></section></div>`)
+    + `<div class="mk-col mk-detail"></div>`;
   const detail = body.querySelector<HTMLElement>(".mk-detail")!;
   const drawDetail = () => {
     const at = [...detail.querySelectorAll<HTMLElement>("[data-keep]")].map((b) => b.scrollTop);
@@ -340,6 +350,13 @@ function drawSectors(el: HTMLElement, v: MarketView, priv: PrivateView, grid: Gr
     detail.innerHTML = "";
     drawDetail();
   };
+  body.querySelectorAll<HTMLButtonElement>(".mk-as").forEach((b) => (b.onclick = () => { M.swarm = b.dataset.as === "1"; save(); drawSectors(el, v, priv, grid, watched, hooks); }));
+  const chart = body.querySelector<HTMLElement>(".mk-sw");
+  if (chart) {
+    const draw = () => chart.isConnected && drawSwarm(chart, v, watched, { sector: () => M.sector, pick: open, open: hooks.openSymbol });
+    draw();
+    new ResizeObserver(draw).observe(chart);
+  }
   body.querySelectorAll<HTMLElement>(".mk-sec").forEach((r) => (r.onclick = () => open(r.dataset.k!)));
   body.querySelectorAll<HTMLElement>(".mk-grid [data-m]").forEach((c) => (c.onclick = () => {
     if (c.dataset.k) M.sector = c.dataset.k;

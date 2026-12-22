@@ -9,8 +9,9 @@ import { destroyEconomy, renderEconomy } from "./economy";
 import { renderCompany } from "./company";
 import { renderCongress, renderCongressBox } from "./congress";
 import { renderAfter } from "./after";
-import { pickMarket, renderMarketPage, renderSectorPage, type MarketPage } from "./markets";
+import { M, PERIODS, save as saveMarket, pickMarket, renderMarketPage, renderSectorPage, type MarketPage } from "./markets";
 import { askFinder, renderFindPage, renderHealthPage, renderRotationPage } from "./health";
+import { digSymbol, renderAlerts, renderMove, renderPeers, renderPeople, renderWhy, startAlert, D, type DigPage } from "./dig";
 import { destroyG2, g2Open, g2Pane, g2State, g2Style, mountG2, setG2 } from "./chart2";
 import { renderRegimeBox, renderRisk } from "./models";
 import { getFeed, renderNewsPane, renderNewsView } from "./news";
@@ -21,7 +22,7 @@ import type { WatchInfo } from "./types";
 import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, sortValue, sorted } from "./watchcols";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | MarketPage;
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | MarketPage | DigPage;
 
 const S = {
   info: null as AppInfo | null,
@@ -86,6 +87,8 @@ const FKEYS: [string, string, () => void][] = [
   ["MKT", "Markets", () => show("mkt")],
   ["SECT", "Sectors", () => show("sect")],
   ["FIND", "Ideas", () => show("find")],
+  ["WHY", "Why it moved", () => openDig("", "why")],
+  ["ALERT", "Alerts", () => show("alerts")],
 ];
 
 export async function startTerminal(root: HTMLElement) {
@@ -305,6 +308,19 @@ async function openMarket(typed: string, page: MarketPage = "mkt") {
   show(page);
 }
 
+const fixedSymbols = () => [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])];
+
+/** One share's WHY, PEERS, INS or MOVE page; with nothing typed, for the share on the chart. */
+function openDig(typed: string, page: DigPage) {
+  const sym = typed.trim() ? resolveSymbol(typed.trim(), fixedSymbols()) : S.symbol;
+  if (/[\^=]|-USD$|\.NYB$/.test(sym)) {
+    if (typed.trim() || page !== "why") return setStatus(`${label(sym)} is not a company. Type a share, such as ${page.toUpperCase()} NVDA.`);
+    return openMarket(sym);
+  }
+  digSymbol(sym);
+  show(page);
+}
+
 /** What CONG was typed with (a ticker or a member's name), for the next Congress page. */
 let congArg = "";
 
@@ -316,7 +332,7 @@ let ecoCountry = "";
 
 function show(v: View) {
   S.view = v;
-  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal", "news", "eco", "mkt", "sect", "find"][i] === v));
+  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal", "news", "eco", "mkt", "sect", "find", "why", "alerts"][i] === v));
   const el = $("#view");
   studio?.destroy();
   studio = null;
@@ -337,6 +353,10 @@ function show(v: View) {
   else if (v === "health") renderHealthPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
   else if (v === "rot") renderRotationPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
   else if (v === "find") renderFindPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
+  else if (v === "why" || v === "peers" || v === "people" || v === "move" || v === "alerts") {
+    const draw = { why: renderWhy, peers: renderPeers, people: renderPeople, move: renderMove, alerts: renderAlerts }[v];
+    draw(el, { openSymbol, setStatus, show, openCompany, fixed: fixedSymbols() }).catch((e) => setStatus(String(e)));
+  }
   else if (v === "eco") { renderEconomy(el, openSymbol, ecoCountry || undefined).catch((e) => setStatus(String(e))); ecoCountry = ""; }
   else renderHelp(el);
   renderTape();
@@ -358,7 +378,7 @@ function renderWork(el: HTMLElement) {
     <div class="col mid" style="grid-area:g">
     <section class="pane grow" id="p-studio">
       <header><span class="code">G1</span><span class="title">CHART STUDIO</span><span class="sp"></span>
-        <button id="st-blocks" title="Turn workspace blocks on and off, and move them (BLOCKS)">BLOCKS</button><button id="st-g2" class="${g2State().on ? "on" : ""}" title="A second chart under this one (G2)">G2</button><button id="st-mk" title="The companies in this market, or in the market this share belongs to (MKT)">MKT</button><button id="st-co" title="Company details: what it does, value, figures by year, dates (DES)">CO</button><button id="st-pin" title="Pin this chart to the side panel (F6)">PIN</button><button id="st-reload" title="Download this history again">RELOAD</button></header>
+        <button id="st-blocks" title="Turn workspace blocks on and off, and move them (BLOCKS)">BLOCKS</button><button id="st-g2" class="${g2State().on ? "on" : ""}" title="A second chart under this one (G2)">G2</button><button id="st-mk" title="The companies in this market, or in the market this share belongs to (MKT)">MKT</button><button id="st-why" title="Why did it move? The market's part, its sector's and its own (WHY)">WHY</button><button id="st-co" title="Company details: what it does, value, figures by year, dates (DES)">CO</button><button id="st-pin" title="Pin this chart to the side panel (F6)">PIN</button><button id="st-reload" title="Download this history again">RELOAD</button></header>
       <div class="studio-head"></div>
       <div class="ev-strip"></div>
       <div class="toolbar">
@@ -416,6 +436,7 @@ function renderWork(el: HTMLElement) {
   $("#st-blocks").onclick = (ev) => blocksMenu(ev as MouseEvent);
   $("#st-mk").onclick = () => openMarket(S.symbol);
   $("#st-co").onclick = () => openCompany(S.symbol);
+  $("#st-why").onclick = () => openDig("", "why");
   $("#st-reload").onclick = async () => { setStatus(`Downloading ${S.symbol} again…`); await api.redownload(S.symbol); loadSymbol(S.symbol, true); };
 
   const ov: Overlays = { ...DEFAULT_OVERLAYS, ...JSON.parse(localStorage.getItem("mm.ov") ?? "{}") };
@@ -505,12 +526,13 @@ async function contextMenu(e: MouseEvent) {
   const items: ([string, () => void] | null)[] = [];
   if (sym) {
     items.push([`Open chart`, () => openSymbol(sym)]);
-    if (!/[\^=]|-USD$|\.NYB$/.test(sym)) items.push([`Company details`, () => openCompany(sym)]);
+    if (!/[\^=]|-USD$|\.NYB$/.test(sym)) items.push([`Company details`, () => openCompany(sym)], [`Why did it move?`, () => openDig(sym, "why")], [`Closest rivals`, () => openDig(sym, "peers")], [`Insiders and analysts`, () => openDig(sym, "people")], [`Expected move`, () => openDig(sym, "move")]);
     if (/^\^|^(ES|NQ)=F$|^000300\.SS$/.test(sym) && sym !== "^VIX") items.push([`Companies in this market`, () => openMarket(sym)]);
     const pinned = S.pins.find((p) => p.symbol === sym);
     items.push(pinned
       ? [`Unpin from side panel`, async () => { await api.removePin(pinned.id); S.pins = await api.pins(); setStatus(`Unpinned ${sym}`); }]
       : [`Pin to side panel`, async () => { await api.addPin("chart", sym, "1D"); S.pins = await api.pins(); setStatus(`Pinned ${sym}. F7 opens the panel.`); }]);
+    items.push([`Alert at a price…`, () => { startAlert(`${sym} > `); show("alerts"); }]);
     items.push(null);
     for (const w of S.lists) {
       const has = w.items.some((i) => i.symbol === sym);
@@ -1017,6 +1039,7 @@ function renderSettings(el: HTMLElement) {
     </div>
     <div class="box"><h4>Alerts</h4>
       <label>Notify when a watchlist share moves <input type="number" min="0" step="0.5" data-k="alert_step_pct" value="${esc(s.alert_step_pct)}"> % in a day (0 = off; again at each further step)</label>
+      <label><span class="muted">Price levels, results due, insiders and ratings, sectors breaking away: on the ALERT page</span></label>
       <label><button class="tool" id="pause1">Pause alerts 1 hour</button><button class="tool" id="pause0">Resume alerts</button></label>
     </div>
     <div class="box"><h4>Window</h4>
@@ -1086,9 +1109,15 @@ function renderHelp(el: HTMLElement) {
     ["CONG / CONG NVDA / CONG smith", "US Congress members' share trades: all, one share, or one member"],
     ["MKT / MKT S&P 500", "The companies in a market: weight, change over a period, and how much each added to the index's move"],
     ["SECT / SECT NZX 50", "Sectors: totals up or down over a period, the companies in each, and private companies beside them"],
+    ["SWARM / SWARM S&P 500", "Every company as a dot, by sector and by how far it moved; bigger dots weigh more in the index"],
     ["HEALTH / HEALTH NZX 50", "Whether most companies or only a few are behind a market's rise or fall, over two years, for every market"],
     ["ROT / ROT S&P 500", "Sector rotation: which sectors are gaining or losing ground on their market"],
     ["FIND NZX, yield > 5, above 200d", "Idea finder: every company in the 16 markets that fits. FIND alone opens it with ready-made ideas"],
+    ["WHY NVDA / WHY NVDA 1M", "Why did it move? How much was the market, its sector and itself, with results, ratings and news from then"],
+    ["PEERS NVDA", "A company beside its closest rivals, private ones included"],
+    ["INS NVDA", "Insiders' buying and selling, and analysts' rating changes"],
+    ["MOVE NVDA", "How far option prices say a US share could move, and on its next results"],
+    ["ALERT NVDA > 200 / ALERTS", "Be told when a price is reached; ALERTS shows levels, other alerts and the ones so far"],
     ["AFTER", "What happened next: what shares did after each kind of event, against their market"],
     ["VS", "Every share in the list against the S&P 500 (or its home market) over 1W to 5Y: bars, lines and a table"],
     ["CORR", "How the shares in a list move together, and how that has changed (DCC-GARCH correlations)"],
@@ -1110,6 +1139,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>Congress trades (CONG).</b> Share trades by US House and Senate members, from the Periodic Transaction Reports they must file within 45 days under the STOCK Act. Bought and sold by month, the members and shares with the most trading, and every trade; click a member or share to filter, double-click a trade for its chart. The CG box on the workspace shows the latest trades in your watchlist shares, the share on screen, or everyone; CONGRESS on the chart marks them (▲C bought, ▼C sold). Amounts are only disclosed as ranges, so totals use the middle of each range. Reports come from the House Clerk and Senate eFD sites (paper filings are scans and can't be read); the first download takes a few hours, then new reports are checked every few hours. Set <code>congress</code> to <code>off</code> in Settings to stop it.</p>
     <p><b>Market models.</b> All worked out on this PC from saved daily prices. The REGIME box reads each market as calm, normal or stressed with a hidden Markov model fitted on about ten years of daily moves (markets set in Settings), with the last year as a coloured strip. Watchlist columns VOL (how jumpy a share is now, EWMA) and STRETCH (how far the price sits from its own six-month mean in usual spreads, Ornstein-Uhlenbeck; * when it has been trending rather than pulled back), and VS MKT 1M / 1Y (lead over the market in percentage points); COLS has Risk and Vs market presets. The chart's KALMAN line is a smooth trend with less lag than a moving average; VS MKT draws the S&amp;P 500 (or the home market) starting at the share's price at the left edge, so above the line means ahead of the market since then. VS lists every share against the market; CORR shows correlations now, a year ago and usually; MIX suggests mixes. Suggestions from past prices, not advice; prices only, no dividends.</p>
     <p><b>Markets (MKT) and sectors (SECT).</b> Pick a market and a period from a day to five years. MKT lists every company in the index with its weight, change and the percentage points it added to or took off the index, and what pushed the market up or pulled it down most; click a sector to narrow the list. SECT adds up each sector: its move, what its companies are worth and gained or lost, risers and fallers, best and worst; click a sector for its companies, with private companies in the same line of business underneath. The bottom grid compares sectors across markets. Also: MKT on the chart studio, or right-click an index. Index makers don't publish full weights for free, so the biggest companies' weights come from index funds and the rest are estimated from company size. Private companies' prices are Yahoo's estimates from private share sales and funding rounds: about a hundred companies, mostly in the US, none in New Zealand.</p>
+    <p><b>One share looked into (WHY, PEERS, INS, MOVE).</b> WHY splits a move into the market's part (the index's move times how strongly the share followed it over a year), its sector's part and its own, and lists what happened around then; things near a move are not proof they caused it. PEERS puts a company beside the ones in its industry nearest in size. INS shows insiders' trades and analysts' changes; Yahoo has these mainly for US shares. MOVE reads US option prices: how far the market thinks a share could go, never which way.</p>
     <p><b>Health (HEALTH), rotation (ROT) and ideas (FIND).</b> HEALTH calls a move broad when at least 6 in 10 companies went the same way and the average company made most of it, and narrow when fewer than half did. ROT places each sector by how it did against its market over a longer stretch (left to right) and lately (down to up). FIND reads conditions separated by commas: a market, a sector, <code>yield &gt; 5</code>, <code>fpe &lt; 15</code>, <code>1Y &gt; 20</code>, <code>above 200d</code>, <code>buy</code>, <code>sort yield</code>; press WORDS for all of them.</p>
     <p><b>What happened next (AFTER).</b> Pick a kind of event and see what the share typically did over the next week, month, 3 months, 6 months and year, against its market (S&amp;P 500 for US shares, NZX 50 for NZ, ASX 200 for Australia). Events: US Congress members' buys and sells (from the day they were reported, and from the member's own trade date, broken down by member, party, chamber, size); company results that beat or missed; US company announcements by type (SEC 8-K: results, bosses changing, takeovers, major agreements, restatements...); chart signals (RSI, moving-average crosses, 52-week highs and lows); and news stories by kind. Every figure shows how many cases it rests on; under 30, or when the result could easily be chance, it is faded and says so. Prices for every share involved download in the background (daily only). US announcements come from the SEC; set <code>sec_contact</code> in Settings to an email the SEC can reach if it refuses (it asks programs to name a contact), or <code>sec</code> to <code>off</code>. Past patterns, not predictions.</p>
     <p><b>Economy (F12).</b> New Zealand, the US, Australia, the euro area, the UK, Japan, China and Canada, in three views. <b>BRIEF</b> starts with the picture in a few lines, then what you might have missed: rate moves, inflation crossing or leaving its target, jobs turning, figures at a multi-year high or low, markets that moved far more than usual in a month, and releases that missed their forecast. These are written by fixed rules from the published figures, not by an AI model; NEW marks what appeared in the last day. Below are the key figures. <b>FIGURES</b> has every figure as a tile, with a five-year graph, where it sits in its ten-year range, and the IMF outlook. <b>COMPARE</b> puts the eight economies side by side; striped figures are out of date. Click any figure for its whole history (2Y to MAX); right-click another, or use SECOND LINE, to draw two together. Dashed lines mark the central bank's inflation target. Below the chart: recent releases against forecast with how the currency and share index moved that day, and what's coming up, with what Worldmodel expects and how far off it usually is. Figures come from Worldmodel when it is running (Settings, <code>Worldmodel address</code>), and from FRED where that is newer or Worldmodel has none, which needs a free API key (Settings, <code>FRED API key</code>). All are saved in the data folder. To use a different FRED series for a tile, set <code>econ_series</code> in Settings, e.g. <code>nz_cpi=CPALTT01NZQ659N</code>.</p>
@@ -1188,9 +1218,25 @@ async function run(raw: string) {
       case "CONG": case "CONGRESS": case "POL": congArg = arg.trim(); return show("cong");
       case "MKT": case "MARKET": case "MARKETS": case "MEMBERS": return U.trim() ? openMarket(arg.trim()) : show("mkt");
       case "SECT": case "SECTOR": case "SECTORS": case "PRIVATE": return U.trim() ? openMarket(arg.trim(), "sect") : show("sect");
+      case "SWARM": case "BEESWARM": M.swarm = true; saveMarket(); return U.trim() ? openMarket(arg.trim(), "sect") : show("sect");
       case "HEALTH": case "BREADTH": return U.trim() ? openMarket(arg.trim(), "health") : show("health");
       case "ROT": case "ROTATION": return U.trim() ? openMarket(arg.trim(), "rot") : show("rot");
       case "FIND": case "IDEAS": case "SCREEN": askFinder(arg); return show("find");
+      case "WHY": {
+        // "WHY NVDA 1M" also picks the period.
+        const [sym, per] = [rest[0] ?? "", (rest[1] ?? "").toUpperCase()];
+        if (PERIODS.includes(per)) { D.period = per; localStorage.setItem("mm.dig.period", per); }
+        return openDig(PERIODS.includes(per) ? sym : arg, "why");
+      }
+      case "PEERS": case "PEER": case "RIVALS": return openDig(arg, "peers");
+      case "INS": case "INSIDERS": case "INSIDER": case "ANALYSTS": return openDig(arg, "people");
+      case "MOVE": case "OPT": case "OPTIONS": return openDig(arg, "move");
+      case "ALERT": case "ALERTS": {
+        if (!arg) return show("alerts");
+        if (/\d/.test(rest.slice(1).join(""))) { const said = await api.addAlert(arg); show("alerts"); return setStatus(said); }
+        startAlert(`${U} > `);
+        return show("alerts");
+      }
       case "AFTER": case "NEXT": case "STATS": return show("after");
       case "CORR": case "RISK": riskTab = "corr"; return show("risk");
       case "MIX": case "MIXES": case "BL": riskTab = "mix"; return show("risk");

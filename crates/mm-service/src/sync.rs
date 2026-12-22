@@ -195,13 +195,14 @@ impl Service {
         self.store().setting(key).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(default)
     }
 
-    /// Everything the app keeps quotes for: watchlists, pins, world markets and the macro board.
+    /// Everything the app keeps quotes for: watchlists, pins, price alerts, world markets and the macro board.
     pub fn all_symbols(&self) -> Result<Vec<String>> {
         // Exchange rates for watched companies' currencies (market values in US dollars).
         let fx = self.missing_fx();
+        let alerts = self.alert_symbols();
         let s = self.store();
         let mut out: Vec<String> = MARKETS.iter().chain(MACRO).map(|x| x.symbol.to_string()).collect();
-        for sym in s.watched_symbols()?.into_iter().chain(s.pins()?.into_iter().map(|p| p.symbol)).chain(fx) {
+        for sym in s.watched_symbols()?.into_iter().chain(s.pins()?.into_iter().map(|p| p.symbol)).chain(fx).chain(alerts) {
             if !sym.is_empty() && !out.contains(&sym) {
                 out.push(sym);
             }

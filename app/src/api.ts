@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { HealthRow, HealthView, RotationView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -44,6 +44,14 @@ export const api = {
   marketHealth: (symbol: string, period: string) => call<HealthView>("market_health", { symbol, period }),
   healthBoard: (period: string) => call<HealthRow[]>("health_board", { period }),
   sectorRotation: (symbol: string, short: number, long: number) => call<RotationView>("sector_rotation", { symbol, short, long }),
+  why: (symbol: string, period: string) => call<WhyView>("why", { symbol, period }),
+  peers: (symbol: string) => call<PeersView>("peers", { symbol }),
+  people: (symbol: string) => call<PeopleView>("people", { symbol }),
+  expectedMoves: (symbol: string) => call<MoveView>("expected_moves", { symbol }),
+  alertsView: () => call<AlertsView>("alerts_view"),
+  addAlert: (text: string) => call<string>("add_alert", { text }),
+  changeAlert: (id: number, again: boolean) => call<void>("change_alert", { id, again }),
+  clearAlertLog: () => call<void>("clear_alert_log"),
   findIdeas: (question: string) => call<FindView>("find_ideas", { question }),
   correlations: (query: CorrQuery) => call<CorrView>("correlations", { query }),
   mix: (query: MixQuery) => call<MixView>("mix", { query }),

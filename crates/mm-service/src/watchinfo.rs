@@ -5,6 +5,7 @@
 use crate::calendar::has_company_dates;
 use crate::sync::Service;
 use chrono::Utc;
+use mm_core::bars::{place_in, year_range};
 use mm_core::hours::market_name;
 use mm_sources::profile::Profile;
 use serde::{Deserialize, Serialize};
@@ -81,6 +82,9 @@ pub struct WatchInfo {
     pub recommendation: Option<String>,
     /// Where the price sits in its 52-week range (0 low, 1 high).
     pub place52: Option<f64>,
+    /// The lowest and highest price of the last year.
+    pub low52: Option<f64>,
+    pub high52: Option<f64>,
     /// Yearly volatility now (EWMA), and where it sits in its range over the last year (0..1).
     pub vol: Option<f64>,
     pub vol_place: Option<f64>,
@@ -100,10 +104,7 @@ pub fn info_row(symbol: &str, f: &Facts, price: Option<f64>) -> WatchInfo {
         (Some(p), Some(t)) if p > 0.0 && t > 0.0 => p / t,
         _ => 1.0,
     };
-    let place52 = match (price, f.low52, f.high52) {
-        (Some(p), Some(l), Some(h)) if h > l => Some(((p - l) / (h - l)).clamp(0.0, 1.0)),
-        _ => None,
-    };
+    let place52 = price.and_then(|p| place_in(p, (f.low52?, f.high52?)));
     WatchInfo {
         symbol: symbol.into(),
         market: market_name(symbol).into(),
@@ -125,6 +126,8 @@ pub fn info_row(symbol: &str, f: &Facts, price: Option<f64>) -> WatchInfo {
         },
         recommendation: f.recommendation.clone(),
         place52,
+        low52: f.low52,
+        high52: f.high52,
         ..Default::default()
     }
 }
@@ -174,6 +177,14 @@ impl Service {
                     (Some(m), Some(c)) => self.usd_per(c).map(|k| m * k),
                     _ => None,
                 };
+                // Saved daily prices are newer than the weekly company details, and cover indexes,
+                // currencies and commodities too.
+                let year = self.store().bars(s, "1d", Some(Utc::now().timestamp() - 365 * 86_400)).unwrap_or_default();
+                let price = self.price(s);
+                if let Some(range) = year_range(&year, price) {
+                    (r.low52, r.high52) = (Some(range.0), Some(range.1));
+                    r.place52 = price.and_then(|p| place_in(p, range));
+                }
                 let (v, st) = self.sym_models(s);
                 r.vol = v.as_ref().map(|v| v.now);
                 r.vol_place = v.map(|v| v.place);

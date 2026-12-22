@@ -2,7 +2,8 @@
 // downloads in the background (watch_info); each watchlist remembers its own columns. Sorting
 // and grouping apply to every list.
 
-import { big, esc } from "./fmt";
+import { big, esc, price } from "./fmt";
+import { range52 } from "./markets";
 import type { Quote, WatchInfo } from "./types";
 
 export type Col = {
@@ -21,6 +22,12 @@ const sp = (x: number | null | undefined, d = 1) => (x == null || !Number.isFini
 const n1 = (x: number | null | undefined) => (x == null || !Number.isFinite(x) || x <= 0 ? "—" : x.toFixed(1));
 const REC: Record<string, string> = { strong_buy: "Strong buy", buy: "Buy", hold: "Hold", underperform: "Under", sell: "Sell", strong_sell: "Strong sell" };
 
+/** "62% of the way from its year's low of 61.20 to its high of 98.40". */
+export const yearWords = (i: WatchInfo) => (i.place52 == null ? "" : `${pc(i.place52, 0)} of the way from its year's low${i.low52 == null ? "" : ` of ${price(i.low52)}`} to its high${i.high52 == null ? "" : ` of ${price(i.high52)}`}`);
+/** Whether each watchlist row has a small year-range bar under today's chart. */
+export const yearBars = () => localStorage.getItem("mm.wyear") !== "0";
+export const setYearBars = (on: boolean) => localStorage.setItem("mm.wyear", on ? "1" : "0");
+
 export const COLS: Col[] = [
   { key: "cap", head: "MKT VALUE", help: "Market value in the share's own currency; sorts in US dollars", show: (i) => (i.market_cap == null ? "—" : `${big(i.market_cap)}<small> ${esc(i.currency ?? "")}</small>`), value: (i) => i.market_cap_usd ?? null },
   { key: "pe", head: "P/E", help: "Price over the last year's earnings per share", show: (i) => n1(i.pe), value: (i) => (i.pe && i.pe > 0 ? i.pe : null) },
@@ -30,7 +37,7 @@ export const COLS: Col[] = [
   { key: "margin", head: "MARGIN", help: "Net profit margin", show: (i) => pc(i.profit_margin, 0), value: (i) => i.profit_margin ?? null },
   { key: "target", head: "TO TARGET", help: "Upside to the analysts' average target", show: (i) => sp(i.to_target, 0), value: (i) => i.to_target ?? null, tone: (i) => i.to_target ?? null },
   { key: "rec", head: "ANALYSTS", help: "The analysts' average view", show: (i) => esc(REC[i.recommendation ?? ""] ?? "—"), value: (i) => i.recommendation ?? null },
-  { key: "r52", head: "52W", help: "Where the price sits between its 52-week low (0%) and high (100%)", show: (i) => pc(i.place52, 0), value: (i) => i.place52 ?? null },
+  { key: "r52", head: "52W", help: "Where the price sits between its lowest (left) and highest (right) of the last year; green near the high, orange near the low. Hover for the prices", show: (i) => (i.place52 == null ? "—" : `<span title="${yearWords(i)}">${range52(i.place52)}</span>`), value: (i) => i.place52 ?? null },
   { key: "vol", head: "VOL", help: "How jumpy the share is now: yearly volatility from daily moves, recent days counting most (EWMA). Hover for where it sits in its last-year range", show: (i) => (i.vol == null ? "—" : `<span title="${i.vol_place == null ? "" : `${(i.vol_place * 100).toFixed(0)}% of the way from its calmest to its jumpiest in the last year`}">${(i.vol * 100).toFixed(0)}%${i.vol_place != null && i.vol_place > 0.8 ? "▲" : i.vol_place != null && i.vol_place < 0.2 ? "▽" : ""}</span>`), value: (i) => i.vol ?? null },
   { key: "stretch", head: "STRETCH", help: "How far the price sits above (+) or below (−) its own six-month mean, in its usual spreads (Ornstein-Uhlenbeck). Past ±2 is unusual. Hover for the mean and how fast gaps have closed", show: (i) => (i.stretch == null ? "—" : `<span title="mean ${i.mean_price?.toFixed(2) ?? "—"}${i.half_life ? ` · gaps have halved in about ${Math.round(i.half_life)} trading days` : " · not pulled back to a mean lately (trending)"}">${i.stretch > 0 ? "+" : ""}${i.stretch.toFixed(1)}${i.half_life ? "" : "*"}</span>`), value: (i) => i.stretch ?? null },
   { key: "vs1m", head: "VS MKT 1M", help: "Lead over the market (S&P 500, or each share's home market: Settings) over the last month, in percentage points; price only, no dividends", show: (i) => sp(i.vs_1m, 1), value: (i) => i.vs_1m ?? null, tone: (i) => i.vs_1m ?? null },

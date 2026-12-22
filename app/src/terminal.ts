@@ -9,7 +9,8 @@ import { destroyEconomy, renderEconomy } from "./economy";
 import { renderCompany } from "./company";
 import { renderCongress, renderCongressBox } from "./congress";
 import { renderAfter } from "./after";
-import { M, PERIODS, save as saveMarket, pickMarket, renderMarketPage, renderSectorPage, type MarketPage } from "./markets";
+import { M, PERIODS, save as saveMarket, pickMarket, range52, renderMarketPage, renderSectorPage, type MarketPage } from "./markets";
+import { renderHeatPage } from "./heat";
 import { askFinder, renderFindPage, renderHealthPage, renderRotationPage } from "./health";
 import { digSymbol, renderAlerts, renderMove, renderPeers, renderPeople, renderWhy, startAlert, D, type DigPage } from "./dig";
 import { destroyG2, g2Open, g2Pane, g2State, g2Style, mountG2, setG2 } from "./chart2";
@@ -20,7 +21,7 @@ import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quo
 import { RANGES } from "./types";
 import type { WatchInfo } from "./types";
 import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
-import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, sortValue, sorted } from "./watchcols";
+import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, setYearBars, sortValue, sorted, yearBars, yearWords } from "./watchcols";
 
 type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | MarketPage | DigPage;
 
@@ -349,6 +350,7 @@ function show(v: View) {
   else if (v === "after") renderAfter(el, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
   else if (v === "risk") { renderRisk(el, { openSymbol, setStatus }, riskLists(), S.list, riskTab).catch((e) => setStatus(String(e))); riskTab = undefined; }
   else if (v === "mkt") renderMarketPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
+  else if (v === "heat") renderHeatPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
   else if (v === "sect") renderSectorPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
   else if (v === "health") renderHealthPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
   else if (v === "rot") renderRotationPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
@@ -489,11 +491,11 @@ function loadRegimes() {
 /** The watchlists for the RISK pages. */
 const riskLists = () => S.lists.map((l) => ({ id: l.id, name: l.name, symbols: l.items.map((i) => i.symbol).filter(Boolean) }));
 
-function quoteRow(sym: string, name: string, opts: { spark?: boolean; itemId?: number } = {}) {
+function quoteRow(sym: string, name: string, opts: { spark?: boolean; itemId?: number; year?: WatchInfo } = {}) {
   const q = S.quotes.get(sym);
   const c = change(q);
   const sel = sym === S.symbol ? "sel" : "";
-  const sp = opts.spark ? `<td class="spark">${miniChart(S.sparks[sym] ?? [], { w: 70, h: 18, base: q?.prev_close })}</td>` : "";
+  const sp = opts.spark ? `<td class="spark">${miniChart(S.sparks[sym] ?? [], { w: 70, h: opts.year ? 14 : 18, base: q?.prev_close })}${opts.year ? `<span class="wl-yr" title="${yearWords(opts.year)}">${opts.year.place52 == null ? "" : range52(opts.year.place52, "wide")}</span>` : ""}</td>` : "";
   const err = q?.error && q.price == null ? ` title="${esc(q.error)}"` : "";
   return `<tr class="click ${sel}" data-s="${esc(sym)}"${opts.itemId ? ` data-i="${opts.itemId}"` : ""}${err}>
     <td class="sym">${esc(sym.replace(/^\^/, ""))}</td><td class="name">${esc(name)}</td>${sp}
@@ -597,7 +599,7 @@ function renderWatchlist() {
       if (!i.symbol) return `<tr data-i="${i.id}" data-l="${esc(i.label)}" title="Right-click for options"><td class="sym muted" colspan="${ncol}">${esc(i.label)} <span class="chip flat">unlisted</span></td></tr>`;
       const inf = S.winfo.get(i.symbol);
       const extra = cols.map((c) => { const t = inf && c.tone ? c.tone(inf) : null; return `<td class="${c.key === "sector" || c.key === "industry" || c.key === "country" || c.key === "market" ? "txt" : "num"} ${t == null ? "" : tone(t)}">${inf ? c.show(inf) : "—"}</td>`; }).join("");
-      return quoteRow(i.symbol, base(i).name, { spark: true, itemId: i.id }).replace(/<\/tr>\s*$/, `${extra}</tr>`);
+      return quoteRow(i.symbol, base(i).name, { spark: true, itemId: i.id, year: yearBars() ? inf : undefined }).replace(/<\/tr>\s*$/, `${extra}</tr>`);
     };
     let body = "";
     if (group === "none") body = items.map(row).join("");
@@ -610,7 +612,7 @@ function renderWatchlist() {
       const names = [...groups.keys()].sort((a, b) => (a === "Unlisted" || a === "Not downloaded yet" ? 1 : b === "Unlisted" || b === "Not downloaded yet" ? -1 : a.localeCompare(b)));
       body = names.map((g) => `<tr class="grp"><td colspan="${ncol}">${esc(g)} <span class="muted">${groups.get(g)!.length}</span></td></tr>${groups.get(g)!.map(row).join("")}`).join("");
     }
-    rows = `<table class="t wl"><thead><tr>${th("sym", "SYM", "", "Click a heading to sort; again to reverse; a third time for list order")}${th("name", "NAME")}<th>TODAY</th>${th("last", "LAST", "num")}${th("chg", "CHG", "num")}${cols.map((c) => th(c.key, c.head, "num", c.help)).join("")}</tr></thead><tbody>${body}</tbody></table>`;
+    rows = `<table class="t wl"><thead><tr>${th("sym", "SYM", "", "Click a heading to sort; again to reverse; a third time for list order")}${th("name", "NAME")}<th${yearBars() ? ` title="Today's chart. The bar under it shows where the price sits between its lowest (left) and highest (right) of the last year; green near the high, orange near the low"` : ""}>TODAY</th>${th("last", "LAST", "num")}${th("chg", "CHG", "num")}${cols.map((c) => th(c.key, c.head, "num", c.help)).join("")}</tr></thead><tbody>${body}</tbody></table>`;
   }
   p.innerHTML = tabs + `<div class="wl-scroll">${rows}</div>`;
   p.querySelectorAll<HTMLElement>("th.srt").forEach((h) => (h.onclick = () => {
@@ -685,6 +687,7 @@ function colsMenu(ev: MouseEvent) {
   m.className = "ctx cols-menu";
   m.innerHTML = `<div class="muted">Sets: ${PRESETS.map(([n]) => `<button data-p="${esc(n)}">${esc(n)}</button>`).join("")}</div>
     ${COLS.map((c) => `<label title="${esc(c.help)}"><input type="checkbox" data-c="${c.key}"${on.has(c.key) ? " checked" : ""}> ${esc(c.head)}</label>`).join("")}
+    <hr><label title="A small bar under each row's chart: where the price sits between its lowest and highest of the last year"><input type="checkbox" data-year${yearBars() ? " checked" : ""}> Year range under TODAY</label>
     <div class="muted">Company details download in the background, about 40 every 10 minutes, and refresh weekly.</div>`;
   const r = (ev.target as HTMLElement).getBoundingClientRect();
   m.style.left = `${r.left}px`;
@@ -695,6 +698,7 @@ function colsMenu(ev: MouseEvent) {
     const keys = COLS.map((c) => c.key).filter((k) => m.querySelector<HTMLInputElement>(`input[data-c="${k}"]`)!.checked);
     save(keys);
   }));
+  m.querySelector<HTMLInputElement>("input[data-year]")!.onchange = (e) => { setYearBars((e.target as HTMLInputElement).checked); renderWatchlist(); };
   m.querySelectorAll<HTMLButtonElement>("button[data-p]").forEach((b) => (b.onclick = () => {
     const cols = PRESETS.find((p) => p[0] === b.dataset.p)![1];
     m.querySelectorAll<HTMLInputElement>("input[data-c]").forEach((i) => (i.checked = cols.includes(i.dataset.c!)));
@@ -1109,6 +1113,8 @@ function renderHelp(el: HTMLElement) {
     ["CONG / CONG NVDA / CONG smith", "US Congress members' share trades: all, one share, or one member"],
     ["MKT / MKT S&P 500", "The companies in a market: weight, change over a period, and how much each added to the index's move"],
     ["SECT / SECT NZX 50", "Sectors: totals up or down over a period, the companies in each, and private companies beside them"],
+    ["HEAT / HEAT S&P 500", "A box for every company, grouped by sector: bigger means more weight, green is up, orange is down"],
+    ["CONTRIB / CONTRIB NZX 50", "How the biggest risers and fallers add up to the index's move, as bars"],
     ["SWARM / SWARM S&P 500", "Every company as a dot, by sector and by how far it moved; bigger dots weigh more in the index"],
     ["HEALTH / HEALTH NZX 50", "Whether most companies or only a few are behind a market's rise or fall, over two years, for every market"],
     ["ROT / ROT S&P 500", "Sector rotation: which sectors are gaining or losing ground on their market"],
@@ -1138,7 +1144,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>Company (DES).</b> Press CO on the chart, right-click a share, or type <code>DES NVDA</code>. What the company does, its staff and leaders; size and value (market value, P/E, yield, price to book, beta, 52-week range); analysts' view and target; who owns it; figures by year or quarter (revenue, margins, profit, free cash flow, cash, debt, equity, shares) with growth; next results and ex-dividend dates, recent results against forecast, dividends, reports filed, and its Newsdesk stories. Details come from Yahoo Finance, saved for a day (REFRESH downloads again).</p>
     <p><b>Congress trades (CONG).</b> Share trades by US House and Senate members, from the Periodic Transaction Reports they must file within 45 days under the STOCK Act. Bought and sold by month, the members and shares with the most trading, and every trade; click a member or share to filter, double-click a trade for its chart. The CG box on the workspace shows the latest trades in your watchlist shares, the share on screen, or everyone; CONGRESS on the chart marks them (▲C bought, ▼C sold). Amounts are only disclosed as ranges, so totals use the middle of each range. Reports come from the House Clerk and Senate eFD sites (paper filings are scans and can't be read); the first download takes a few hours, then new reports are checked every few hours. Set <code>congress</code> to <code>off</code> in Settings to stop it.</p>
     <p><b>Market models.</b> All worked out on this PC from saved daily prices. The REGIME box reads each market as calm, normal or stressed with a hidden Markov model fitted on about ten years of daily moves (markets set in Settings), with the last year as a coloured strip. Watchlist columns VOL (how jumpy a share is now, EWMA) and STRETCH (how far the price sits from its own six-month mean in usual spreads, Ornstein-Uhlenbeck; * when it has been trending rather than pulled back), and VS MKT 1M / 1Y (lead over the market in percentage points); COLS has Risk and Vs market presets. The chart's KALMAN line is a smooth trend with less lag than a moving average; VS MKT draws the S&amp;P 500 (or the home market) starting at the share's price at the left edge, so above the line means ahead of the market since then. VS lists every share against the market; CORR shows correlations now, a year ago and usually; MIX suggests mixes. Suggestions from past prices, not advice; prices only, no dividends.</p>
-    <p><b>Markets (MKT) and sectors (SECT).</b> Pick a market and a period from a day to five years. MKT lists every company in the index with its weight, change and the percentage points it added to or took off the index, and what pushed the market up or pulled it down most; click a sector to narrow the list. SECT adds up each sector: its move, what its companies are worth and gained or lost, risers and fallers, best and worst; click a sector for its companies, with private companies in the same line of business underneath. The bottom grid compares sectors across markets. Also: MKT on the chart studio, or right-click an index. Index makers don't publish full weights for free, so the biggest companies' weights come from index funds and the rest are estimated from company size. Private companies' prices are Yahoo's estimates from private share sales and funding rounds: about a hundred companies, mostly in the US, none in New Zealand.</p>
+    <p><b>Markets (MKT) and sectors (SECT).</b> Pick a market and a period from a day to five years. MKT lists every company in the index with its weight, change and the percentage points it added to or took off the index, and what pushed the market up or pulled it down most, as bars that build up to the index's move (by company or by sector) or as a list; click a sector to narrow the list. SECT adds up each sector: its move, what its companies are worth and gained or lost, risers and fallers, best and worst; click a sector for its companies, with private companies in the same line of business underneath. The bottom grid compares sectors across markets. Also: MKT on the chart studio, or right-click an index. Index makers don't publish full weights for free, so the biggest companies' weights come from index funds and the rest are estimated from company size. Private companies' prices are Yahoo's estimates from private share sales and funding rounds: about a hundred companies, mostly in the US, none in New Zealand.</p>
     <p><b>One share looked into (WHY, PEERS, INS, MOVE).</b> WHY splits a move into the market's part (the index's move times how strongly the share followed it over a year), its sector's part and its own, and lists what happened around then; things near a move are not proof they caused it. PEERS puts a company beside the ones in its industry nearest in size. INS shows insiders' trades and analysts' changes; Yahoo has these mainly for US shares. MOVE reads US option prices: how far the market thinks a share could go, never which way.</p>
     <p><b>Health (HEALTH), rotation (ROT) and ideas (FIND).</b> HEALTH calls a move broad when at least 6 in 10 companies went the same way and the average company made most of it, and narrow when fewer than half did. ROT places each sector by how it did against its market over a longer stretch (left to right) and lately (down to up). FIND reads conditions separated by commas: a market, a sector, <code>yield &gt; 5</code>, <code>fpe &lt; 15</code>, <code>1Y &gt; 20</code>, <code>above 200d</code>, <code>buy</code>, <code>sort yield</code>; press WORDS for all of them.</p>
     <p><b>What happened next (AFTER).</b> Pick a kind of event and see what the share typically did over the next week, month, 3 months, 6 months and year, against its market (S&amp;P 500 for US shares, NZX 50 for NZ, ASX 200 for Australia). Events: US Congress members' buys and sells (from the day they were reported, and from the member's own trade date, broken down by member, party, chamber, size); company results that beat or missed; US company announcements by type (SEC 8-K: results, bosses changing, takeovers, major agreements, restatements...); chart signals (RSI, moving-average crosses, 52-week highs and lows); and news stories by kind. Every figure shows how many cases it rests on; under 30, or when the result could easily be chance, it is faded and says so. Prices for every share involved download in the background (daily only). US announcements come from the SEC; set <code>sec_contact</code> in Settings to an email the SEC can reach if it refuses (it asks programs to name a contact), or <code>sec</code> to <code>off</code>. Past patterns, not predictions.</p>
@@ -1218,6 +1224,8 @@ async function run(raw: string) {
       case "CONG": case "CONGRESS": case "POL": congArg = arg.trim(); return show("cong");
       case "MKT": case "MARKET": case "MARKETS": case "MEMBERS": return U.trim() ? openMarket(arg.trim()) : show("mkt");
       case "SECT": case "SECTOR": case "SECTORS": case "PRIVATE": return U.trim() ? openMarket(arg.trim(), "sect") : show("sect");
+      case "HEAT": case "HEATMAP": case "TREEMAP": return U.trim() ? openMarket(arg.trim(), "heat") : show("heat");
+      case "CONTRIB": case "WATERFALL": M.push = "company"; saveMarket(); return U.trim() ? openMarket(arg.trim()) : show("mkt");
       case "SWARM": case "BEESWARM": M.swarm = true; saveMarket(); return U.trim() ? openMarket(arg.trim(), "sect") : show("sect");
       case "HEALTH": case "BREADTH": return U.trim() ? openMarket(arg.trim(), "health") : show("health");
       case "ROT": case "ROTATION": return U.trim() ? openMarket(arg.trim(), "rot") : show("rot");

@@ -722,7 +722,7 @@ function demoInfo(symbol: string, i: number) {
   return {
     symbol, market: nz ? "New Zealand" : au ? "Australia" : "United States", sector: sectors[i % sectors.length], industry: "Demo industry", country: nz ? "New Zealand" : au ? "Australia" : "United States",
     market_cap: cap, market_cap_usd: cap * fx, currency: nz ? "NZD" : au ? "AUD" : "USD", pe: 12 + ((i * 7) % 30), forward_pe: 11 + ((i * 5) % 25), dividend_yield: i % 3 ? 0.005 * (i % 7) : null,
-    beta: 0.6 + (i % 5) * 0.2, revenue_growth: -0.05 + (i % 6) * 0.04, profit_margin: 0.04 + (i % 5) * 0.05, to_target: -0.1 + (i % 5) * 0.08, recommendation: ["buy", "hold", "strong_buy"][i % 3], place52: (i * 0.17) % 1,
+    beta: 0.6 + (i % 5) * 0.2, revenue_growth: -0.05 + (i % 6) * 0.04, profit_margin: 0.04 + (i % 5) * 0.05, to_target: -0.1 + (i % 5) * 0.08, recommendation: ["buy", "hold", "strong_buy"][i % 3], place52: (0.62 + i * 0.36) % 1, low52: 61.2, high52: 98.4,
     vol: 0.16 + (i % 6) * 0.07, vol_place: (i * 0.29) % 1, stretch: ((i * 13) % 9) / 2 - 2, half_life: i % 4 ? 8 + i * 3 : null, mean_price: 100 + i * 5,
     vs_1m: -0.06 + ((i * 7) % 11) * 0.012, vs_1y: -0.3 + ((i * 5) % 13) * 0.06,
   };

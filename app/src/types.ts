@@ -244,7 +244,7 @@ export interface WatchInfo {
   symbol: string; market: string; sector: string | null; industry: string | null; country: string | null;
   market_cap: number | null; market_cap_usd: number | null; currency: string | null; pe: number | null; forward_pe: number | null;
   dividend_yield: number | null; beta: number | null; revenue_growth: number | null; profit_margin: number | null;
-  to_target: number | null; recommendation: string | null; place52: number | null;
+  to_target: number | null; recommendation: string | null; place52: number | null; low52: number | null; high52: number | null;
   vol: number | null; vol_place: number | null; stretch: number | null; half_life: number | null; mean_price: number | null;
   vs_1m: number | null; vs_1y: number | null;
 }

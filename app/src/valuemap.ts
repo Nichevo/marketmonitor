@@ -1,9 +1,9 @@
-// The value map (VALUE): a dot for each company, by what its shares cost against its earnings (up)
-// and how fast analysts expect those earnings to grow (right). Cheap and growing is the bottom
-// right corner.
+// The value map (VALUE): a dot for each company, by its price against its profit over the last 12
+// months (up) and how much higher analysts expect that profit to be in the next financial year
+// (right). Cheap and growing is the bottom right corner.
 
 import { api } from "./api";
-import { esc } from "./fmt";
+import { esc, price } from "./fmt";
 import { M, bare, bindToolbar, foot, keep, names, p1, share, toolbar } from "./markets";
 import type { Hooks } from "./markets";
 import type { MarketView, MemberRow } from "./types";
@@ -14,6 +14,11 @@ const L = 46, R = 14, T = 12, B = 34;
 const at = (sorted: number[], q: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(q * (sorted.length - 1))))];
 const middle = (a: number[]) => { const s = [...a].sort((x, y) => x - y); return s.length ? (s[Math.floor((s.length - 1) / 2)] + s[Math.ceil((s.length - 1) / 2)]) / 2 : 0; };
 const has = (m: MemberRow) => m.pe != null && m.pe > 0 && m.growth != null;
+
+/** Profit a share behind a P/E, in the share's own currency. */
+const profit = (m: MemberRow, pe: number | null) => { const x = m.price != null && pe ? m.price / pe : null; return x != null && x >= 0.1 && x < 1 ? x.toFixed(2) : price(x); };
+/** What the two figures compare, said on the page itself. */
+const HOW = `<div class="vm-how"><span><b>P/E</b> = today's price ÷ profit per share over the <b>last 12 months</b>.</span> <span><b>GROWTH</b> = profit per share analysts expect in the <b>next financial year</b> (the one after the year under way) against the <b>last 12 months</b>. That is one to two years ahead, not a yearly rate.</span></div>`;
 
 /** The middle company's P/E and growth, and the companies on the cheap, growing side of both. */
 function read(v: MarketView) {
@@ -60,7 +65,7 @@ function drawValue(box: HTMLElement, v: MarketView, watched: Set<string>, hooks:
     <text x="${L + 6}" y="${T + 12}" class="vm-zone">DEAR, NOT GROWING MUCH</text><text x="${w - R - 6}" y="${T + 12}" text-anchor="end" class="vm-zone">DEAR, GROWING</text>
     <text x="${L + 6}" y="${h - B - 8}" class="vm-zone">CHEAP, NOT GROWING MUCH</text><text x="${w - R - 6}" y="${h - B - 8}" text-anchor="end" class="vm-zone good">CHEAP AND GROWING</text>
     <text x="${w - R - 4}" y="${my - 4}" text-anchor="end" class="sw-ilab">middle P/E ${pe.toFixed(1)}</text>
-    <text x="${(L + w - R) / 2}" y="${h - 5}" text-anchor="middle" class="ax">earnings growth analysts expect →</text><text x="11" y="${(T + h - B) / 2}" transform="rotate(-90 11 ${(T + h - B) / 2})" text-anchor="middle" class="ax">price against earnings (P/E) →</text>
+    <text x="${(L + w - R) / 2}" y="${h - 5}" text-anchor="middle" class="ax">growth: profit expected next financial year against the last 12 months →</text><text x="11" y="${(T + h - B) / 2}" transform="rotate(-90 11 ${(T + h - B) / 2})" text-anchor="middle" class="ax">P/E: price against profit over the last 12 months →</text>
     <circle class="sw-at" r="0"/></svg><div class="hl-tip"></div>`;
   const svg = box.querySelector<SVGSVGElement>("svg")!, tip = box.querySelector<HTMLElement>(".hl-tip")!, ring = box.querySelector<SVGCircleElement>(".sw-at")!;
   const find = (e: MouseEvent) => {
@@ -77,7 +82,7 @@ function drawValue(box: HTMLElement, v: MarketView, watched: Set<string>, hooks:
     ring.setAttribute("r", d ? String(d.r + 2.5) : "0");
     if (!d) return;
     ring.setAttribute("cx", String(d.x)); ring.setAttribute("cy", String(d.y));
-    tip.innerHTML = `<b>${esc(d.m.symbol)}</b> ${esc(d.m.name)}<div>P/E ${d.pe.toFixed(1)} · earnings expected ${p1(d.growth, 0)} · ${share(d.m.weight)} of the index</div><div class="muted">${esc(d.m.sector)}${d.off ? " · off the scale, drawn at the edge" : ""}</div>`;
+    tip.innerHTML = `<b>${esc(d.m.symbol)}</b> ${esc(d.m.name)}<div>P/E ${d.pe.toFixed(1)} · growth ${p1(d.growth, 0)} · ${share(d.m.weight)} of the index</div><div>Profit per share: ${profit(d.m, d.pe)} in the last 12 months, ${profit(d.m, d.m.forward_pe)} expected next financial year</div><div class="muted">${esc(d.m.sector)}${d.off ? " · off the scale, drawn at the edge" : ""}</div>`;
     tip.style.left = `${Math.max(4, Math.min(d.x + d.r + 8, w - tip.offsetWidth - 6))}px`;
     tip.style.top = `${d.y + d.r + 8 + tip.offsetHeight > h ? d.y - d.r - 8 - tip.offsetHeight : d.y + d.r + 8}px`;
   };
@@ -88,13 +93,13 @@ function drawValue(box: HTMLElement, v: MarketView, watched: Set<string>, hooks:
 function cornerTable(v: MarketView): string {
   const rows = read(v).corner.filter((m) => !M.only || m.sector === M.only).map((m) => ({ m, each: m.pe! / (m.growth! * 100) })).sort((a, b) => a.each - b.each);
   if (!rows.length) return `<div class="empty">None${M.only ? ` in ${esc(M.only)}` : ""}.</div>`;
-  return `<table class="t"><thead><tr><th>SYM</th><th>COMPANY</th><th>SECTOR</th><th class="num" title="Price against the last year's earnings">P/E</th><th class="num" title="Earnings growth analysts expect">GROWTH</th><th class="num" title="P/E for each point of growth: lower is cheaper for the growth (often called PEG)">P/E ÷ GROWTH</th></tr></thead><tbody>
-    ${rows.map(({ m, each }) => `<tr class="click" data-s="${esc(m.symbol)}" title="${esc(m.name)}. Click for its chart; right-click for more"><td><b>${esc(bare(m.symbol))}</b></td><td class="name">${esc(m.name)}</td><td class="name">${esc(m.sector)}</td><td class="num">${m.pe!.toFixed(1)}</td><td class="num">${p1(m.growth, 0)}</td><td class="num">${each.toFixed(2)}</td></tr>`).join("")}</tbody></table>`;
+  return `<table class="t"><thead><tr><th>SYM</th><th>COMPANY</th><th class="num" title="Profit per share over the last 12 months, as the company reported it, in the share's own currency">PROFIT 12M</th><th class="num" title="Profit per share analysts expect in the next financial year, the one after the year under way">NEXT FIN. YEAR</th><th class="num" title="The rise from PROFIT 12M to NEXT FIN. YEAR. It covers one to two years, so it is not a yearly rate">GROWTH</th><th class="num" title="Today's price against profit per share over the last 12 months">P/E</th><th class="num" title="P/E for each point of growth: lower is cheaper for the growth. Like a PEG, but lower, since this growth covers more than a year">P/E ÷ GROWTH</th></tr></thead><tbody>
+    ${rows.map(({ m, each }) => `<tr class="click" data-s="${esc(m.symbol)}" title="${esc(m.name)}, ${esc(m.sector)}. Click for its chart; right-click for more"><td><b>${esc(bare(m.symbol))}</b></td><td class="name">${esc(m.name)}</td><td class="num">${profit(m, m.pe)}</td><td class="num">${profit(m, m.forward_pe)}</td><td class="num">${p1(m.growth, 0)}</td><td class="num">${m.pe!.toFixed(1)}</td><td class="num">${each.toFixed(2)}</td></tr>`).join("")}</tbody></table>`;
 }
 
 export async function renderValuePage(el: HTMLElement, hooks: Hooks) {
   const list = await names();
-  el.innerHTML = `<div class="cg-page mk-page vm-page">${toolbar("value", list, false)}
+  el.innerHTML = `<div class="cg-page mk-page vm-page">${toolbar("value", list, false)}${HOW}
     <div class="mk-body mk-swarm"><div class="empty">Loading the companies… The first time takes up to half a minute.</div></div><div class="cg-foot muted"></div></div>`;
   bindToolbar(el, hooks, () => renderValuePage(el, hooks));
   keep(el, ".vm-page", async () => {
@@ -103,8 +108,8 @@ export async function renderValuePage(el: HTMLElement, hooks: Hooks) {
     return () => {
       if (M.only && !v.sectors.some((s) => s.sector === M.only)) M.only = "";
       const { all, pe, growth, corner } = read(v), out = v.members.length - all.length;
-      el.querySelector(".mk-sum")!.innerHTML = `<b>${esc(v.label)}</b> <span class="muted">middle company:</span> P/E ${pe ? pe.toFixed(1) : "—"}, <span class="muted">earnings expected</span> ${p1(growth, 0)}`;
-      el.querySelector(".cg-foot")!.innerHTML = `Growth is worked out from the P/E on last year's earnings against the one on expected earnings, so a big figure often means last year was poor, not that the company is speeding up. ${out ? `${out} companies have no P/E (they lost money) or no forecast and are left out. ` : ""}Cheap can be cheap for a reason. ${foot(v)}`;
+      el.querySelector(".mk-sum")!.innerHTML = `<b>${esc(v.label)}</b> <span class="muted">middle company:</span> P/E ${pe ? pe.toFixed(1) : "—"}, <span class="muted">growth</span> ${p1(growth, 0)}`;
+      el.querySelector(".cg-foot")!.innerHTML = `Very large growth often means the last 12 months were poor, or held one-off costs: they count profit as reported, while analysts usually leave one-offs out. ${out ? `${out} companies have no P/E (they lost money over the last 12 months) or no forecast and are left out. ` : ""}Cheap can be cheap for a reason. ${foot(v)}`;
       const body = el.querySelector<HTMLElement>(".mk-body")!;
       body.innerHTML = `<section class="pane"><header><span class="code">VM</span><span class="title">${esc(v.label.toUpperCase())} VALUE MAP</span><select class="vm-sec"><option value="">Every sector</option>${v.sectors.map((s) => `<option ${s.sector === M.only ? "selected" : ""}>${esc(s.sector)}</option>`).join("")}</select><span class="sp"></span><span class="muted">bigger dot = more weight${watched.size ? " · black ring = on a watchlist" : ""} · dashed = the middle company</span></header><div class="hl-chart"></div></section>
         <section class="pane"><header><span class="code">CG</span><span class="title">CHEAP AND GROWING</span><span class="muted vm-n"></span><span class="sp"></span><span class="muted">cheapest for their growth first</span></header><div class="body vm-list" data-keep="corner"></div></section>`;
@@ -120,7 +125,7 @@ export async function renderValuePage(el: HTMLElement, hooks: Hooks) {
       draw();
       fill();
       new ResizeObserver(draw).observe(chart);
-      hooks.setStatus(`${v.label}: ${corner.length} companies cost less than the middle one and are expected to grow faster.`);
+      hooks.setStatus(`${v.label}: ${corner.length} companies cost less than the middle one and their profit is expected to rise more.`);
     };
   }, hooks);
 }

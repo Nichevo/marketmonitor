@@ -73,7 +73,9 @@ pub(crate) fn facts(m: &Share, rates: &HashMap<String, f64>, now: i64) -> Facts 
     }
 }
 
-/// Earnings growth analysts expect: the P/E on past earnings against that on expected ones.
+/// Profit a share analysts expect in the next financial year (Yahoo's forward figure: the year
+/// after the one under way) against the last 12 months, from the two P/Es. One to two years ahead,
+/// so not a yearly rate; and past profit is as reported, while analysts mostly leave out one-offs.
 pub(crate) fn expected_growth(pe: Option<f64>, forward_pe: Option<f64>) -> Option<f64> {
     let (a, b) = (pe.filter(|x| *x > 0.0)?, forward_pe.filter(|x| *x > 0.0)?);
     Some(a / b - 1.0)

@@ -900,6 +900,8 @@ function demoMarket(symbol: string, period: string): import("./types").MarketVie
       pe: r() < 0.1 ? null : 8 + r() * 40, forward_pe: 8 + r() * 30, growth: r() < 0.1 ? null : (r() + r() + r() - 1.1) * 0.35, dividend_yield: r() < 0.2 ? null : r() * 0.06, place52: r(), vs200: (r() - 0.45) * 0.4, rating: ["Buy", "Hold", "Strong Buy", "Sell"][Math.floor(r() * 4)],
     };
   });
+  // As in the app, growth is the gap between the two P/Es.
+  for (const m of members) { m.forward_pe = m.growth == null ? null : (m.pe ?? 20) / (1 + m.growth); if (m.pe == null) m.growth = null; }
   const all = members.reduce((a, m) => a + m.weight, 0);
   members.forEach((m) => (m.weight /= all));
   const { sectors, total } = demoSums(members);

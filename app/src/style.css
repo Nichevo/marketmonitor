@@ -757,6 +757,7 @@ table.t td.dg-wrap .hl-tag { font-size: 10px; }
 .wl-yr .mk-52 i { top: -2px; height: 7px; }
 
 /* Value map, ranking race, year by day and world map */
+.vm-how { display: flex; flex-wrap: wrap; gap: 2px 18px; padding: 3px 8px; background: #fff; border: 1px solid var(--line); line-height: 1.5; }
 .vm-good { fill: var(--up-bg); opacity: 0.55; }
 .vm-zone { fill: var(--faint); font-size: 10px; font-weight: 700; pointer-events: none; }
 .vm-zone.good { fill: var(--up); }

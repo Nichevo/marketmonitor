@@ -33,7 +33,7 @@ function valuation(p: CompanyProfile, page: CompanyPage): string {
     ${kv("Market value", `${money(p.market_cap)} <small>${esc(p.currency ?? "")}</small>`)}
     ${kv("Enterprise value", money(p.enterprise_value), "Market value plus debt minus cash")}
     ${kv("P/E (last 12 months)", num(p.pe), "Share price divided by the last year's earnings per share")}
-    ${kv("P/E (next 12 months)", num(p.forward_pe), "On analysts' expected earnings")}
+    ${kv("P/E (next financial year)", num(p.forward_pe), "On analysts' expected earnings")}
     ${kv("PEG", num(p.peg, 2), "P/E divided by expected growth; around 1 is often called fair")}
     ${kv("Price to book", num(p.price_to_book), "Share price against the accounts' net assets per share")}
     ${kv("EV / EBITDA", num(p.ev_to_ebitda))}

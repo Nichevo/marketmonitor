@@ -1158,7 +1158,7 @@ function renderHelp(el: HTMLElement) {
     ["SECT / SECT NZX 50", "Sectors: totals up or down over a period, the companies in each, and private companies beside them"],
     ["HEAT / HEAT S&P 500", "A box for every company, grouped by sector: bigger means more weight, green is up, orange is down"],
     ["CONTRIB / CONTRIB NZX 50", "How the biggest risers and fallers add up to the index's move, as bars"],
-    ["VALUE / VALUE NZX 50", "Every company by its P/E and the growth analysts expect: cheap and growing is the bottom right corner"],
+    ["VALUE / VALUE NZX 50", "Every company by its P/E (last 12 months) and how much higher analysts expect profit to be next financial year: cheap and growing is the bottom right corner"],
     ["RACE / RACE S&P 500", "How the sectors changed places over 3 months to 2 years"],
     ["DAYS NVDA / DAYS NZX 50", "Every day of the last years as a coloured square, with each month's move and how it usually goes"],
     ["MAP", "The world coloured by share markets, inflation, growth, unemployment, debt or interest rates"],

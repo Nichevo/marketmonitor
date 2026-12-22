@@ -1,8 +1,9 @@
 //! The desktop shell: the main terminal window, the tray icon, the pinned always-on-top panel,
-//! the background poller and the commands the screens call. All the work is in `mm-service`.
+//! the ticker strip, the background poller and the commands the screens call. All the work is in `mm-service`.
 
 mod commands;
 mod poller;
+mod strip;
 mod windows;
 
 use mm_service::Service;
@@ -15,6 +16,10 @@ pub struct AppState {
     pub poke: tokio::sync::Notify,
     /// Set while the app is quitting from the tray, so closing the window really closes.
     pub quitting: std::sync::atomic::AtomicBool,
+    /// Wakes the ticker strip's task: the main window was minimised, restored or hidden.
+    pub strip: tokio::sync::Notify,
+    /// The strip was closed with its ✕; it comes back the next time the window is minimised.
+    pub strip_dismissed: std::sync::atomic::AtomicBool,
 }
 
 pub fn run() {
@@ -25,6 +30,8 @@ pub fn run() {
         svc,
         poke: tokio::sync::Notify::new(),
         quitting: std::sync::atomic::AtomicBool::new(false),
+        strip: tokio::sync::Notify::new(),
+        strip_dismissed: std::sync::atomic::AtomicBool::new(false),
     });
 
     tauri::Builder::default()
@@ -123,6 +130,9 @@ pub fn run() {
             commands::toggle_pinned,
             commands::pinned_on_top,
             commands::pause_alerts,
+            commands::tape,
+            commands::open_main,
+            commands::hide_strip,
         ])
         .setup(move |app| {
             windows::build_tray(app.handle())?;
@@ -132,6 +142,7 @@ pub fn run() {
                     let _ = windows::open_pinned(&handle);
                 });
             }
+            tauri::async_runtime::spawn(strip::run(app.handle().clone(), state.clone()));
             poller::start(app.handle().clone(), state.clone());
             Ok(())
         })
@@ -139,6 +150,10 @@ pub fn run() {
             if window.label() == "pinned" && matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
                 windows::remember_pinned_place(window);
                 return;
+            }
+            // Minimising and restoring both arrive as a change of size.
+            if window.label() == "main" && matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
+                window.app_handle().state::<Arc<AppState>>().strip.notify_one();
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
@@ -151,6 +166,7 @@ pub fn run() {
                     if to_tray {
                         api.prevent_close();
                         let _ = window.hide();
+                        st.strip.notify_one();
                     } else {
                         app.exit(0);
                     }
@@ -163,6 +179,11 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running MarketMonitor");
+        .build(tauri::generate_context!())
+        .expect("error while starting MarketMonitor")
+        .run(|_, event| {
+            if let tauri::RunEvent::Exit = event {
+                strip::release();
+            }
+        });
 }

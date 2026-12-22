@@ -266,6 +266,8 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     }
     case "remove_item": watch.forEach((w) => (w.items = w.items.filter((i) => i.id !== a.id))); return;
     case "quotes": return allSymbols().map(quote);
+    case "tape": return demoTape();
+    case "open_main": case "hide_strip": return;
     case "chart": return chart(a.symbol, a.range);
     case "analysis": return analysis(a.symbol);
     case "scanner": return scan(a.symbols);
@@ -347,6 +349,18 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "open_pinned": window.open("#pinned", "pinned", "width=380,height=900"); return;
     default: return null;
   }
+}
+
+/** The ticker, roughly as mm-core's tape.rs orders it, with fixed made-up opening hours. */
+function demoTape() {
+  const show = settings.tape_indexes ?? "mostly";
+  const trading = ["^NZ50", "^AXJO", "^N225", "ES=F"], main = ["^GSPC", "^IXIC"];
+  const share = MARKETS.map((m) => m.symbol).filter((s) => s !== "^VIX");
+  const open = show === "none" ? [] : trading;
+  const once = [...share.filter((s) => !trading.includes(s) && (show === "all" || (show === "mostly" && main.includes(s)))).map((symbol) => ({ symbol, open: false as boolean | null })),
+    ...(settings.tape_other === "0" ? [] : MACRO.map((m) => ({ symbol: m.symbol, open: null })))];
+  const companies = [...new Set(watch.flatMap((w) => w.items.map((i) => i.symbol)))].filter((s) => s && !/[\^=]/.test(s));
+  return companies.flatMap((symbol, i) => [{ symbol, open: null as boolean | null }, ...(open.length && i % 3 === 1 ? [{ symbol: open[((i - 1) / 3) % open.length], open: true }] : []), ...once.splice(0, Math.ceil(once.length / (companies.length - i)))]);
 }
 
 function fire(event: string, payload: unknown) {

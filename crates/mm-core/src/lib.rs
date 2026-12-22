@@ -24,6 +24,7 @@ pub mod options;
 pub mod report;
 pub mod screen;
 pub mod symbols;
+pub mod tape;
 pub mod trend;
 pub mod yeardays;
 

@@ -1,0 +1,271 @@
+//! The ticker strip: a thin window along the top of the screen while the main window is
+//! minimised. One background task opens, places and closes it, so quick minimising and
+//! restoring can't race.
+
+use crate::AppState;
+use std::sync::atomic::Ordering;
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::{AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+
+const LABEL: &str = "strip";
+
+/// A rectangle in screen pixels: left, top, width, height.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    pub x: i32,
+    pub y: i32,
+    pub w: i32,
+    pub h: i32,
+}
+
+/// Height of one ticker line by size (the same as TAPE_SIZE in app/src/tape.ts).
+fn line_height(size: &str) -> f64 {
+    match size {
+        "small" => 24.0,
+        "large" => 38.0,
+        "huge" => 46.0,
+        _ => 30.0,
+    }
+}
+
+/// Along the top of `area`, stopping short of the pinned panel when that sits in a top corner.
+fn beside(area: Rect, h: i32, panel: Option<Rect>) -> Rect {
+    let full = Rect { h, ..area };
+    let Some(p) = panel.filter(|p| p.y < area.y + h && p.y + p.h > area.y) else { return full };
+    let (left, right, edge) = (area.x, area.x + area.w, 40);
+    let cut = if p.x + p.w >= right - edge && p.x < right {
+        Rect { w: p.x - left, ..full }
+    } else if p.x <= left + edge && p.x + p.w > left {
+        Rect { x: p.x + p.w, w: right - p.x - p.w, ..full }
+    } else {
+        full
+    };
+    if cut.w >= 400 { cut } else { full }
+}
+
+/// Whether the main window is out of the way in the sense chosen in Settings.
+fn away(app: &AppHandle, mode: &str) -> bool {
+    let Some(w) = app.get_webview_window("main") else { return false };
+    if w.is_visible().unwrap_or(true) { w.is_minimized().unwrap_or(false) } else { mode == "tray" }
+}
+
+fn bounds(w: &WebviewWindow) -> Option<Rect> {
+    let (p, s) = (w.outer_position().ok()?, w.outer_size().ok()?);
+    Some(Rect { x: p.x, y: p.y, w: s.width as i32, h: s.height as i32 })
+}
+
+/// The screen the main window is on (a minimised window still counts as on its own screen).
+fn screen(app: &AppHandle) -> Option<Monitor> {
+    let main = app.get_webview_window("main").and_then(|w| w.current_monitor().ok().flatten());
+    main.or_else(|| app.primary_monitor().ok().flatten())
+}
+
+/// What the strip was last asked to be: the whole band and whether it is kept clear.
+#[derive(PartialEq, Clone, Copy)]
+struct Band {
+    area: Rect,
+    h: i32,
+    reserve: bool,
+}
+
+pub async fn run(app: AppHandle, st: Arc<AppState>) {
+    let mut band: Option<(Band, i32)> = None;
+    loop {
+        let set = |k: &str| st.svc.store().setting(k).ok().flatten();
+        let mode = set("float_tape").unwrap_or_else(|| "minimised".into());
+        let is_away = mode != "off" && away(&app, &mode);
+        if !is_away {
+            st.strip_dismissed.store(false, Ordering::SeqCst);
+        }
+        let mon = if is_away && !st.strip_dismissed.load(Ordering::SeqCst) { screen(&app) } else { None };
+        // Out of the way of full-screen video, games and slide shows on the same screen.
+        let mon = mon.filter(|m| !os::full_screen_on(Rect { x: m.position().x, y: m.position().y, w: m.size().width as i32, h: m.size().height as i32 }));
+        if let Some(m) = mon {
+            let reserve = set("float_reserve").as_deref() != Some("0");
+            let lines = if set("float_news").as_deref() == Some("1") { 2.0 } else { 1.0 };
+            let h = (line_height(set("tape_size").as_deref().unwrap_or("")) * lines * m.scale_factor()).round() as i32;
+            let work = m.work_area();
+            // Our own kept-clear band is taken out of the work area, so measure from the screen.
+            let y = if reserve { m.position().y } else { work.position.y };
+            let want = Band { area: Rect { x: work.position.x, y, w: work.size.width as i32, h: m.size().height as i32 }, h, reserve };
+            let _ = place(&app, &mut band, want, m.scale_factor());
+        } else if app.get_webview_window(LABEL).is_some() || band.is_some() {
+            release();
+            band = None;
+            if let Some(w) = app.get_webview_window(LABEL) {
+                let _ = w.destroy();
+            }
+        }
+        // While minimised, look again each second (full screen, the pinned panel, another screen).
+        let wait = Duration::from_secs(if is_away { 1 } else { 60 });
+        tokio::select! {
+            _ = tokio::time::sleep(wait) => {}
+            _ = st.strip.notified() => {}
+        }
+    }
+}
+
+/// Opens the strip if it isn't there and puts it in its place.
+fn place(app: &AppHandle, band: &mut Option<(Band, i32)>, want: Band, scale: f64) -> tauri::Result<()> {
+    let panel = app.get_webview_window("pinned").filter(|w| w.is_visible().unwrap_or(false) && !w.is_minimized().unwrap_or(false)).and_then(|w| bounds(&w));
+    let win = match app.get_webview_window(LABEL) {
+        Some(w) => w,
+        None => {
+            release();
+            *band = None;
+            let r = beside(want.area, want.h, panel);
+            // Never takes the keyboard from the window being worked in.
+            WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#strip".into()))
+                .title("MarketMonitor · ticker")
+                .decorations(false)
+                .shadow(false)
+                .resizable(false)
+                // Without this Windows won't make a window thinner than a title bar.
+                .min_inner_size(100.0, 16.0)
+                .skip_taskbar(true)
+                .always_on_top(true)
+                .focused(false)
+                .focusable(false)
+                .position(r.x as f64 / scale, r.y as f64 / scale)
+                .inner_size(r.w as f64 / scale, r.h as f64 / scale)
+                .build()?
+        }
+    };
+    let top = match *band {
+        Some((b, top)) if b == want => top,
+        _ => {
+            release();
+            let r = Rect { h: want.h, ..want.area };
+            let top = if want.reserve { os::reserve(&win, r).unwrap_or(r.y) } else { r.y };
+            *band = Some((want, top));
+            top
+        }
+    };
+    let r = beside(Rect { y: top, ..want.area }, want.h, panel);
+    if bounds(&win) != Some(r) {
+        win.set_size(PhysicalSize::new(r.w as u32, r.h as u32))?;
+        win.set_position(PhysicalPosition::new(r.x, r.y))?;
+    }
+    Ok(())
+}
+
+/// Gives back the space kept clear at the top of the screen. Also called when quitting.
+pub fn release() {
+    os::release();
+}
+
+/// Windows keeps a band of the screen clear for a registered "app bar", the way it does for the
+/// taskbar: maximised windows start below it.
+#[cfg(windows)]
+mod os {
+    use super::Rect;
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use tauri::WebviewWindow;
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::UI::Shell::{SHAppBarMessage, ABE_TOP, ABM_NEW, ABM_QUERYPOS, ABM_REMOVE, ABM_SETPOS, APPBARDATA};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetClassNameW, GetForegroundWindow, GetWindowLongW, GetWindowRect, IsZoomed, GWL_STYLE, WM_APP, WS_CAPTION};
+
+    /// The window holding the band; 0 when none.
+    static BAR: AtomicIsize = AtomicIsize::new(0);
+
+    fn data(hwnd: isize) -> APPBARDATA {
+        // SAFETY: APPBARDATA is plain numbers and handles, for which all zeros is valid.
+        let mut d: APPBARDATA = unsafe { std::mem::zeroed() };
+        d.cbSize = std::mem::size_of::<APPBARDATA>() as u32;
+        d.hWnd = hwnd as _;
+        d
+    }
+
+    /// Keeps `r` clear and returns where its top ended up (below a taskbar at the top).
+    pub fn reserve(win: &WebviewWindow, r: Rect) -> Option<i32> {
+        let hwnd = win.hwnd().ok()?.0 as isize;
+        let mut d = data(hwnd);
+        // The window ignores what Windows sends back; the strip checks its place itself.
+        d.uCallbackMessage = WM_APP + 0x2D1;
+        // SAFETY: `d` is a filled-in APPBARDATA that outlives each call.
+        unsafe {
+            if SHAppBarMessage(ABM_NEW, &mut d) == 0 {
+                return None;
+            }
+            BAR.store(hwnd, Ordering::SeqCst);
+            d.uEdge = ABE_TOP;
+            d.rc = RECT { left: r.x, top: r.y, right: r.x + r.w, bottom: r.y + r.h };
+            SHAppBarMessage(ABM_QUERYPOS, &mut d);
+            d.rc.bottom = d.rc.top + r.h;
+            SHAppBarMessage(ABM_SETPOS, &mut d);
+        }
+        Some(d.rc.top)
+    }
+
+    pub fn release() {
+        let hwnd = BAR.swap(0, Ordering::SeqCst);
+        if hwnd != 0 {
+            // SAFETY: as above; an unknown window is ignored.
+            unsafe { SHAppBarMessage(ABM_REMOVE, &mut data(hwnd)) };
+        }
+    }
+
+    /// Whether the window in use fills this whole screen (a maximised one does not count).
+    pub fn full_screen_on(m: Rect) -> bool {
+        // SAFETY: plain queries about a window handle; each copes with one that has just gone.
+        unsafe {
+            let w = GetForegroundWindow();
+            let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if w.is_null() || GetWindowRect(w, &mut r) == 0 {
+                return false;
+            }
+            if r.left > m.x || r.top > m.y || r.right < m.x + m.w || r.bottom < m.y + m.h {
+                return false;
+            }
+            if IsZoomed(w) != 0 && GetWindowLongW(w, GWL_STYLE) as u32 & WS_CAPTION == WS_CAPTION {
+                return false;
+            }
+            // The desktop and Windows' own task switcher fill the screen too.
+            let mut name = [0u16; 64];
+            let n = GetClassNameW(w, name.as_mut_ptr(), name.len() as i32).max(0) as usize;
+            let class = String::from_utf16_lossy(&name[..n]);
+            !["Progman", "WorkerW", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "ForegroundStaging", "Windows.UI.Core.CoreWindow"].contains(&class.as_str())
+        }
+    }
+}
+
+#[cfg(not(windows))]
+mod os {
+    use super::Rect;
+
+    pub fn reserve(_: &tauri::WebviewWindow, _: Rect) -> Option<i32> {
+        None
+    }
+    pub fn release() {}
+    pub fn full_screen_on(_: Rect) -> bool {
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SCREEN: Rect = Rect { x: 0, y: 0, w: 1920, h: 1080 };
+
+    #[test]
+    fn leaves_room_for_the_pinned_panel() {
+        let full = Rect { h: 30, ..SCREEN };
+        assert_eq!(beside(SCREEN, 30, None), full);
+        assert_eq!(beside(SCREEN, 30, Some(Rect { x: 1540, y: 0, w: 380, h: 900 })), Rect { w: 1540, ..full });
+        assert_eq!(beside(SCREEN, 30, Some(Rect { x: 0, y: 0, w: 380, h: 900 })), Rect { x: 380, w: 1540, ..full });
+        // Lower down, in the middle, on another screen, or leaving too little: across the top.
+        for p in [Rect { x: 1540, y: 200, w: 380, h: 700 }, Rect { x: 800, y: 0, w: 380, h: 900 }, Rect { x: 1920, y: 0, w: 380, h: 900 }, Rect { x: 200, y: 0, w: 1720, h: 900 }] {
+            assert_eq!(beside(SCREEN, 30, Some(p)), full);
+        }
+    }
+
+    #[test]
+    fn heights_match_the_screens() {
+        let ts = include_str!("../../src/tape.ts");
+        for size in ["small", "medium", "large", "huge"] {
+            assert!(ts.contains(&format!("{size}: [{},", line_height(size))), "{size} differs from tape.ts");
+        }
+    }
+}

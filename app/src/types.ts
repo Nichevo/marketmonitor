@@ -17,6 +17,9 @@ export interface Quote {
   error?: string | null;
 }
 
+/** One thing in the ticker; `open` is set for share market indexes only. */
+export interface TapeItem { symbol: string; open: boolean | null }
+
 export interface Item { id: number; symbol: string; label: string }
 export interface Watchlist { id: number; name: string; items: Item[] }
 export interface Pin { id: number; kind: string; symbol: string; range: string }

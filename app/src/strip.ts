@@ -1,0 +1,45 @@
+// The ticker strip: a thin window along the top of the screen while the main window is
+// minimised. Click a price or a company to come back to its chart; ✕ hides it until next time.
+
+import { api, on } from "./api";
+import { esc } from "./fmt";
+import { drawNewsTape, drawPrices, styleTapes } from "./tape";
+import type { Quote, TapeItem } from "./types";
+
+export async function startStrip(root: HTMLElement) {
+  root.innerHTML = `<div class="strip">
+    <button class="logo" title="Open MarketMonitor"><b>MM</b></button>
+    <div class="tapes"><div class="tape prices"><div class="tape-inner"></div></div><div class="tape news" hidden><div class="tape-inner"></div></div></div>
+    <button class="shut" title="Hide the ticker until MarketMonitor is next minimised (turn it off in Settings, F9)">✕</button>
+  </div>`;
+  const box = root.querySelector<HTMLElement>(".strip")!;
+  const prices = box.querySelector<HTMLElement>(".prices .tape-inner")!;
+  const newsTape = box.querySelector<HTMLElement>(".news")!, news = newsTape.querySelector<HTMLElement>(".tape-inner")!;
+  const open = (s?: string) => api.openMain(s).catch(() => undefined);
+  box.querySelector<HTMLButtonElement>(".logo")!.onclick = () => open();
+  box.querySelector<HTMLButtonElement>(".shut")!.onclick = () => api.hideStrip();
+
+  const info = await api.appInfo();
+  const labels = new Map([...info.markets, ...info.macro_board].map((f) => [f.symbol, f.label]));
+  const quotes = new Map<string, Quote>((await api.quotes()).map((q) => [q.symbol, q]));
+  let settings = await api.settings();
+  let items: TapeItem[] = [];
+  const draw = async (force = false) => {
+    items = await api.tape().catch(() => items);
+    drawPrices(prices, items, quotes, (s) => labels.get(s) ?? quotes.get(s)?.name ?? s, open);
+    if (!items.length) prices.innerHTML = `<span class="muted">${esc("The ticker is empty: add tickers to a watchlist, or turn indexes on in Settings.")}</span>`;
+    newsTape.hidden = settings.float_news !== "1";
+    if (!newsTape.hidden) await drawNewsTape(news, "", settings, quotes, open, force);
+    styleTapes(box, settings);
+  };
+  await draw();
+  // A tape starts empty and fills from the right. This one opens often, so it starts full.
+  box.querySelectorAll<HTMLElement>(".tape-inner").forEach((el) => {
+    if (el.scrollWidth) el.style.animationDelay = `-${(Number(el.dataset.secs) * el.parentElement!.clientWidth) / el.scrollWidth}s`;
+  });
+  on<Quote[]>("quotes", (qs) => { qs.forEach((q) => quotes.set(q.symbol, q)); draw(); });
+  on("settings-changed", async () => { settings = await api.settings(); draw(); });
+  // Markets open and shut, and news arrives, whether or not a price moved.
+  setInterval(() => draw(), 60_000);
+  setInterval(() => draw(true), 300_000);
+}

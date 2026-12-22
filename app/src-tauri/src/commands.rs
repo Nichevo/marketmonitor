@@ -749,6 +749,9 @@ pub async fn set_setting(app: AppHandle, st: St<'_>, key: String, value: String)
     if key == "pinned_on_top" {
         windows::set_pinned_on_top(&app, value != "0");
     }
+    if key.starts_with("float_") || key == "tape_size" {
+        st.strip.notify_one();
+    }
     if key == "fred_api_key" || key == "econ_series" || key == "worldmodel_url" {
         st.svc.retry_failed_series();
         let (state, app2) = (st.inner().clone(), app.clone());

@@ -1,5 +1,5 @@
 //! The ticker strip: a thin window along the top of the screen while the main window is
-//! minimised. One background task opens, places and closes it, so quick minimising and
+//! minimised, or all the time if chosen. One background task opens, places and closes it, so quick minimising and
 //! restoring can't race.
 
 use crate::AppState;
@@ -44,10 +44,36 @@ fn beside(area: Rect, h: i32, panel: Option<Rect>) -> Rect {
     if cut.w >= 400 { cut } else { full }
 }
 
-/// Whether the main window is out of the way in the sense chosen in Settings.
-fn away(app: &AppHandle, mode: &str) -> bool {
-    let Some(w) = app.get_webview_window("main") else { return false };
-    if w.is_visible().unwrap_or(true) { w.is_minimized().unwrap_or(false) } else { mode == "tray" }
+/// Where the main window is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Main {
+    Open,
+    Minimised,
+    Tray,
+}
+
+fn main_window(app: &AppHandle) -> Main {
+    match app.get_webview_window("main") {
+        Some(w) if !w.is_visible().unwrap_or(true) => Main::Tray,
+        Some(w) if w.is_minimized().unwrap_or(false) => Main::Minimised,
+        _ => Main::Open,
+    }
+}
+
+/// Whether the choice in Settings wants the strip with the main window there.
+fn wanted(mode: &str, main: Main) -> bool {
+    match mode {
+        "off" => false,
+        "always" => true,
+        "tray" => main != Main::Open,
+        _ => main == Main::Minimised,
+    }
+}
+
+/// Whether a strip closed with its ✕ may come back: once it isn't wanted any more, when the main
+/// window is next minimised, or when the choice in Settings changes.
+fn forget_closing(was: Option<&(String, Main)>, mode: &str, main: Main) -> bool {
+    !wanted(mode, main) || was.is_some_and(|(m, w)| m != mode || (*w == Main::Open && main != Main::Open))
 }
 
 fn bounds(w: &WebviewWindow) -> Option<Rect> {
@@ -71,14 +97,17 @@ struct Band {
 
 pub async fn run(app: AppHandle, st: Arc<AppState>) {
     let mut band: Option<(Band, i32)> = None;
+    let mut was: Option<(String, Main)> = None;
     loop {
         let set = |k: &str| st.svc.store().setting(k).ok().flatten();
         let mode = set("float_tape").unwrap_or_else(|| "minimised".into());
-        let is_away = mode != "off" && away(&app, &mode);
-        if !is_away {
+        let main = main_window(&app);
+        let up = wanted(&mode, main);
+        if forget_closing(was.as_ref(), &mode, main) {
             st.strip_dismissed.store(false, Ordering::SeqCst);
         }
-        let mon = if is_away && !st.strip_dismissed.load(Ordering::SeqCst) { screen(&app) } else { None };
+        was = Some((mode, main));
+        let mon = if up && !st.strip_dismissed.load(Ordering::SeqCst) { screen(&app) } else { None };
         // Out of the way of full-screen video, games and slide shows on the same screen.
         let mon = mon.filter(|m| !os::full_screen_on(Rect { x: m.position().x, y: m.position().y, w: m.size().width as i32, h: m.size().height as i32 }));
         if let Some(m) = mon {
@@ -97,8 +126,8 @@ pub async fn run(app: AppHandle, st: Arc<AppState>) {
                 let _ = w.destroy();
             }
         }
-        // While minimised, look again each second (full screen, the pinned panel, another screen).
-        let wait = Duration::from_secs(if is_away { 1 } else { 60 });
+        // While it is wanted, look again each second (full screen, the pinned panel, another screen).
+        let wait = Duration::from_secs(if up { 1 } else { 60 });
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
             _ = st.strip.notified() => {}
@@ -259,6 +288,27 @@ mod tests {
         for p in [Rect { x: 1540, y: 200, w: 380, h: 700 }, Rect { x: 800, y: 0, w: 380, h: 900 }, Rect { x: 1920, y: 0, w: 380, h: 900 }, Rect { x: 200, y: 0, w: 1720, h: 900 }] {
             assert_eq!(beside(SCREEN, 30, Some(p)), full);
         }
+    }
+
+    #[test]
+    fn when_the_strip_shows() {
+        let all = |mode| [Main::Open, Main::Minimised, Main::Tray].map(|m| wanted(mode, m));
+        assert_eq!(all("off"), [false, false, false]);
+        assert_eq!(all("minimised"), [false, true, false]);
+        assert_eq!(all("tray"), [false, true, true]);
+        assert_eq!(all("always"), [true, true, true]);
+    }
+
+    #[test]
+    fn closing_it_lasts_until_the_next_minimise() {
+        let was = |m: &str, w| Some((m.to_string(), w));
+        let forget = |was: Option<(String, Main)>, mode, main| forget_closing(was.as_ref(), mode, main);
+        assert!(!forget(was("always", Main::Open), "always", Main::Open));
+        assert!(forget(was("always", Main::Open), "always", Main::Minimised));
+        assert!(!forget(was("always", Main::Minimised), "always", Main::Open));
+        assert!(forget(was("off", Main::Open), "always", Main::Open));
+        assert!(!forget(was("minimised", Main::Minimised), "minimised", Main::Minimised));
+        assert!(forget(was("minimised", Main::Minimised), "minimised", Main::Open));
     }
 
     #[test]

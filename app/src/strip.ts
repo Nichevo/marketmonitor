@@ -1,5 +1,5 @@
 // The ticker strip: a thin window along the top of the screen while the main window is
-// minimised. Click a price or a company to come back to its chart; ✕ hides it until next time.
+// minimised, or all the time if chosen in Settings. Click a price or a company to come back to its chart; ✕ hides it until next time.
 
 import { api, on } from "./api";
 import { esc } from "./fmt";

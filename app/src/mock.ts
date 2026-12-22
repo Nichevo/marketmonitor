@@ -1,6 +1,7 @@
 // Made-up demo data for working on the screens in a browser. Nothing here is real: prices are
 // random walks from a fixed seed. The desktop app never uses this file.
 
+import { COUNTRIES_SHAPES } from "./worldmap";
 import type { Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 
 const MARKETS = [
@@ -294,6 +295,9 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "market_health": return demoHealth(a.symbol, a.period);
     case "health_board": return MK_NAMES.map((m) => demoHealth(m.symbol, a.period).row);
     case "sector_rotation": return demoRotation(a.symbol, a.short, a.long);
+    case "sector_race": return demoRace(a.symbol, a.weeks, a.step);
+    case "year_days": return demoDays(a.symbol);
+    case "world_map": return demoWorld(a.period);
     case "why": return demoWhy(a.symbol, a.period);
     case "peers": return demoPeers(a.symbol);
     case "people": return demoPeople(a.symbol);
@@ -889,7 +893,7 @@ function demoMarket(symbol: string, period: string): import("./types").MarketVie
     return {
       symbol: `DEMO${k + 1}${String(i + 1).padStart(2, "0")}`, name: `Demo Company ${String.fromCharCode(65 + (i % 26))}${i + 1}`, sector: MK_SECTORS[Math.floor(r() * MK_SECTORS.length)], industry: "Demo industry", currency: "NZD",
       price: 2 + r() * 90, change: i === 40 ? null : Math.max(-0.9, (move() + move() + move() - 1.45) * swing), weight: value, weight_known: i < 10, contribution: null, value, elsewhere: i === 12,
-      pe: r() < 0.1 ? null : 8 + r() * 40, forward_pe: 8 + r() * 30, dividend_yield: r() < 0.2 ? null : r() * 0.06, place52: r(), vs200: (r() - 0.45) * 0.4, rating: ["Buy", "Hold", "Strong Buy", "Sell"][Math.floor(r() * 4)],
+      pe: r() < 0.1 ? null : 8 + r() * 40, forward_pe: 8 + r() * 30, growth: r() < 0.1 ? null : (r() + r() + r() - 1.1) * 0.35, dividend_yield: r() < 0.2 ? null : r() * 0.06, place52: r(), vs200: (r() - 0.45) * 0.4, rating: ["Buy", "Hold", "Strong Buy", "Sell"][Math.floor(r() * 4)],
     };
   });
   const all = members.reduce((a, m) => a + m.weight, 0);
@@ -942,6 +946,56 @@ function demoRotation(symbol: string, short: number, long: number): import("./ty
     return { sector, count: s?.count ?? 0, weight: s?.weight ?? 0, corner: now, was: was === now ? null : was, trail };
   });
   return { symbol, label: v.label, short, long, sectors: sectors.sort((a, b) => b.trail[8].long - a.trail[8].long), quotes_at: NOW, error: null };
+}
+/** The same sums as mm-core's `race`. */
+function demoRace(symbol: string, weeks: number, step: number): import("./types").RaceView {
+  const h = demoBreadth(symbol), last = h.weeks.length - 1, start = last - Math.min(weeks, last), at: number[] = [];
+  for (let i = last; i > start; i -= step) at.unshift(i);
+  const runners = h.sectors.map(([sector, p]) => ({ sector, change: at.map((i) => p[i] / p[start] - 1), place: [] as number[] }));
+  at.forEach((_, k) => [...runners].sort((a, b) => b.change[k] - a.change[k]).forEach((r, i) => r.place.push(i + 1)));
+  runners.sort((a, b) => a.place[at.length - 1] - b.place[at.length - 1]);
+  return { symbol, label: MK_NAMES.find((m) => m.symbol === symbol)?.label ?? symbol, race: { start: h.weeks[start], times: at.map((i) => h.weeks[i]), market: at.map((i) => h.market[i] / h.market[start] - 1), runners }, quotes_at: NOW, error: null };
+}
+
+/** The same sums as mm-core's `yeardays`, for made-up prices. */
+function demoDays(symbol: string): import("./types").DaysView {
+  const all = daily(symbol).map((b) => ({ date: new Date(b.t * 1000).toISOString().slice(0, 10), close: b.c }));
+  const days = all.slice(1).map((b, i) => ({ ...b, change: b.close / all[i].close - 1 }));
+  const grow = (d: typeof days) => (d.length ? d.reduce((a, x) => a * (1 + x.change), 1) - 1 : null);
+  const last = Number(all[all.length - 1].date.slice(0, 4));
+  const year = (y: number): import("./types").ShareYear => {
+    const d = days.filter((x) => x.date.startsWith(String(y))), by = [...d].sort((a, b) => b.change - a.change);
+    let top = d[0], fall = { from: d[0].date, to: d[0].date, change: 0 };
+    for (const x of d) { if (x.close > top.close) top = x; if (x.close / top.close - 1 < fall.change) fall = { from: top.date, to: x.date, change: x.close / top.close - 1 }; }
+    return { year: y, change: grow(d), days: d, months: Array.from({ length: 12 }, (_, m) => grow(d.filter((x) => Number(x.date.slice(5, 7)) === m + 1))), up: d.filter((x) => x.change > 0).length, down: d.filter((x) => x.change < 0).length, best: by[0], worst: by[by.length - 1], fall };
+  };
+  const years = Array.from({ length: 20 }, (_, i) => year(last - i));
+  return {
+    symbol, name: MK_NAMES.find((m) => m.symbol === symbol)?.label ?? `Demo company ${symbol}`, price: all[all.length - 1].close, years: years.slice(0, 6),
+    seasons: Array.from({ length: 12 }, (_, m) => { const x = years.slice(1).map((y) => y.months[m]!); return { years: x.length, average: x.reduce((a, b) => a + b, 0) / x.length, rose: x.filter((v) => v > 0).length }; }), note: null,
+  };
+}
+
+/** Made-up figures for the map: nothing here is a real country's. */
+function demoWorld(period: string): import("./types").WorldView {
+  const codes = [...COUNTRIES_SHAPES.map((c) => c[0]).filter(Boolean), "SGP", "HKG"], r = rng(hash("world" + period)), f = rng(99);
+  const big = new Set(["NZL", "AUS", "USA", "CAN", "MEX", "BRA", "GBR", "IRL", "FRA", "DEU", "ITA", "ESP", "PRT", "NLD", "BEL", "CHE", "SWE", "NOR", "DNK", "FIN", "POL", "GRC", "TUR", "ISR", "SAU", "EGY", "ZAF", "IND", "CHN", "HKG", "TWN", "KOR", "JPN", "SGP", "MYS", "IDN", "THA", "PHL", "VNM"]);
+  const swing = 0.012 * Math.sqrt(MK_DAYS[period] ?? 1);
+  const place = (value: number, note: string | null = null, symbol: string | null = null) => ({ value, note, symbol });
+  const fill = (make: (c: string) => ReturnType<typeof place> | null) => codes.flatMap((code) => { const p = make(code); return p ? [{ code, ...p }] : []; });
+  const rate = new Map(codes.map((c) => [c, Math.round((f() ** 2 * 14 + 0.25) * 4) / 4]));
+  const some = codes.filter((c) => big.has(c));
+  return {
+    period, quotes_at: NOW, error: null, measures: [
+      { key: "market", when: "main share index", places: fill((c) => (big.has(c) ? place((r() + r() - 0.9) * swing, "Demo index", "^NZ50") : null)) },
+      { key: "inflation", when: "made-up figures", places: fill(() => (f() < 0.05 ? null : place(f() ** 3 * 25 + 0.5))) },
+      { key: "growth", when: "made-up figures", places: fill(() => (f() < 0.05 ? null : place((f() + f()) * 4.5 - 2))) },
+      { key: "jobless", when: "made-up figures", places: fill(() => (f() < 0.4 ? null : place(f() ** 2 * 18 + 2))) },
+      { key: "debt", when: "made-up figures", places: fill(() => (f() < 0.1 ? null : place(f() ** 1.5 * 150 + 10))) },
+      { key: "rate", when: "made-up figures", places: fill((c) => (some.includes(c) ? place(rate.get(c)!, "Nov 2031") : null)) },
+      { key: "moved", when: "made-up figures", places: fill((c) => (some.includes(c) ? place((Math.round(f() * 10) - 6) / 4, `now ${rate.get(c)!.toFixed(2)}%`) : null)) },
+    ],
+  };
 }
 /** Only the markets, sectors and yield of a question are read here; the app itself reads all of it. */
 function demoFind(question: string): import("./types").FindView {

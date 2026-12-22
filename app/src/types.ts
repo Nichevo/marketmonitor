@@ -343,7 +343,9 @@ export interface SectorSum {
 export interface MemberRow {
   symbol: string; name: string; sector: string; industry: string | null; currency: string | null;
   price: number | null; change: number | null; weight: number; weight_known: boolean; contribution: number | null;
-  value: number | null; elsewhere: boolean; pe: number | null; forward_pe: number | null; dividend_yield: number | null;
+  value: number | null; elsewhere: boolean; pe: number | null; forward_pe: number | null;
+  /** Earnings growth analysts expect. */
+  growth: number | null; dividend_yield: number | null;
   place52: number | null; vs200: number | null; rating: string | null;
 }
 export interface MarketView {
@@ -375,6 +377,20 @@ export interface Spot { t: number; long: number; short: number }
 export type Corner = "leading" | "slipping" | "lagging" | "catching up";
 export interface RotationSector { sector: string; count: number; weight: number; corner: Corner; was: Corner | null; trail: Spot[] }
 export interface RotationView { symbol: string; label: string; short: number; long: number; sectors: RotationSector[]; quotes_at: number; error: string | null }
+/** Sectors in order of their change since `start`, at each of `times`; the one first now comes first. */
+export interface Race { start: number; times: number[]; market: number[]; runners: { sector: string; change: number[]; place: number[] }[] }
+export interface RaceView { symbol: string; label: string; race: Race | null; quotes_at: number; error: string | null }
+/** A share's years by day (days.ts). */
+export interface YearDay { date: string; close: number; change: number }
+export interface ShareYear {
+  year: number; change: number | null; days: YearDay[]; months: (number | null)[]; up: number; down: number;
+  best: YearDay | null; worst: YearDay | null; fall: { from: string; to: string; change: number } | null;
+}
+export interface DaysView { symbol: string; name: string; price: number | null; years: ShareYear[]; seasons: { years: number; average: number | null; rose: number }[]; note: string | null }
+/** The Economy page's MAP view. Share markets are fractions, the rest percent as published. */
+export interface WorldPlace { code: string; value: number; note: string | null; symbol: string | null }
+export interface WorldMeasure { key: string; when: string; places: WorldPlace[] }
+export interface WorldView { period: string; measures: WorldMeasure[]; quotes_at: number; error: string | null }
 /** What the idea finder knows about a company. Fractions, not percentages. */
 export interface Facts {
   symbol: string; name: string; sector: string; industry: string | null; markets: string[]; currency: string | null; price: number | null;

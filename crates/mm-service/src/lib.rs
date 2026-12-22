@@ -31,5 +31,7 @@ pub mod rules;
 pub mod scan;
 pub mod sync;
 pub mod watchinfo;
+pub mod world;
+pub mod yeardays;
 
 pub use sync::Service;

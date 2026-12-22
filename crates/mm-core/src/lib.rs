@@ -22,5 +22,6 @@ pub mod report;
 pub mod screen;
 pub mod symbols;
 pub mod trend;
+pub mod yeardays;
 
 pub use bars::Bar;

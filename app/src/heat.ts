@@ -44,27 +44,28 @@ export function squarify(sizes: number[], r: Rect): Rect[] {
 const NONE = [230, 232, 227], UP = [10, 122, 61], DOWN = [194, 65, 12];
 
 /** Grey for no change, through to full green or orange at `top`. */
-function shade(change: number, top: number): number[] {
+export function shade(change: number, top: number): number[] {
   const k = Math.min(1, Math.abs(change) / top), to = change >= 0 ? UP : DOWN;
   return NONE.map((c, i) => Math.round(c + (to[i] - c) * k));
 }
 /** Black or white, whichever reads better on a colour. */
-function ink(rgb: number[]): string {
+export function ink(rgb: number[]): string {
   const [r, g, b] = rgb.map((c) => { const s = c / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
   return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.179 ? "#fff" : "#14171a";
 }
-const css = (rgb: number[]) => `rgb(${rgb.join(",")})`;
+export const css = (rgb: number[]) => `rgb(${rgb.join(",")})`;
 
-/** A round move that gets the full colour: about one company in ten is past it. */
-function fullColour(v: MarketView): number {
-  const a = v.members.flatMap((m) => (m.change == null ? [] : [Math.abs(m.change)])).sort((x, y) => x - y);
+/** A round move that gets the full colour: about one in ten is past it. */
+export function niceTop(moves: number[]): number {
+  const a = moves.map(Math.abs).sort((x, y) => x - y);
   const high = a[Math.floor(a.length * 0.9)] ?? 0;
   return [0.01, 0.02, 0.03, 0.05, 0.1, 0.15, 0.2, 0.3, 0.5, 1, 2].find((s) => s >= high) ?? 5;
 }
+const fullColour = (v: MarketView) => niceTop(v.members.flatMap((m) => (m.change == null ? [] : [m.change])));
 
-function legend(top: number): string {
+export function legend(top: number, what = "Boxes"): string {
   const step = [-1, -2 / 3, -1 / 3, 0, 1 / 3, 2 / 3, 1];
-  return `<span class="ht-key" title="Boxes past ${p1(top, 0)} either way have the full colour">${p1(-top, 0)} ${step.map((k) => `<i style="background:${css(shade(k * top, top))}"></i>`).join("")} ${p1(top, 0)}</span>`;
+  return `<span class="ht-key" title="${what} past ${p1(top, 0)} either way have the full colour">${p1(-top, 0)} ${step.map((k) => `<i style="background:${css(shade(k * top, top))}"></i>`).join("")} ${p1(top, 0)}</span>`;
 }
 
 // ── Drawing ──────────────────────────────────────────────────────────────

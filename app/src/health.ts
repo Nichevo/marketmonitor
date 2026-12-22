@@ -203,7 +203,7 @@ export async function renderRotationPage(el: HTMLElement, hooks: Hooks) {
 
 const IDEAS: [string, string, string][] = [
   ["Steady income", "yield > 5, pe < 25, above 200d, sort yield", "Pays over 5% and the price is holding up"],
-  ["Cheap and growing", "fpe < 15, growth > 15, buy, sort growth", "Low price for next year's earnings, which are expected to rise"],
+  ["Cheap and growing", "fpe < 15, growth > 15, buy, sort growth", "Low price for next financial year's expected profit, which is well above the last 12 months"],
   ["Strong and liked", "1Y > 30, above 200d, near high, buy, sort 1Y", "At a high after a strong year, and analysts still like it"],
   ["Out of favour", "near low, buy, value > 5b, sort 1Y", "Large companies near their year's low that analysts rate a buy"],
   ["Bouncing back", "1Y < 0, 1M > 10, above 50d, sort 1M", "Down over the year, up sharply this month"],
@@ -211,7 +211,7 @@ const IDEAS: [string, string, string][] = [
   ["Results this week", "results < 7, value > 5b, sort -results", "Large companies about to report"],
 ];
 const WORDS: [string, string][] = [
-  ["yield > 5", "dividends over a year, %"], ["pe < 20", "price against last year's earnings"], ["fpe < 15", "price against expected earnings"], ["growth > 10", "expected earnings growth, %"], ["pb < 2", "price against book value"], ["value > 10b", "company size in US dollars"],
+  ["yield > 5", "dividends over a year, %"], ["pe < 20", "price against the last 12 months' profit"], ["fpe < 15", "price against next financial year's expected profit"], ["growth > 10", "that expected profit against the last 12 months, %"], ["pb < 2", "price against book value"], ["value > 10b", "company size in US dollars"],
   ["1M > 5", "change over 1D 1W 1M 3M 6M YTD 1Y 3Y 5Y, %"], ["above 200d", "above its 200-day average (or 50d)"], ["200d > 10", "more than 10% above it"], ["near high", "in the top 5% of its year's range (or near low)"], ["52w < 30", "place in the year's range, 0 to 100"],
   ["buy", "analysts' average is buy or better (or strong buy)"], ["volume > 2", "times its usual volume"], ["results < 14", "days to the next results"], ["sort yield", "largest first (sort -yield: smallest first)"],
 ];
@@ -223,9 +223,9 @@ const FCOLS: { key: string; head: string; help: string; cell: (f: Facts) => stri
   { key: "price", head: "PRICE", help: "Latest price, in its own currency", num: true, cell: (f) => price(f.price), sort: "price" },
   ...[["1D", 0], ["1M", 2], ["3M", 3], ["1Y", 6]].map(([n, i]) => ({ key: String(n), head: String(n), help: `Change over ${n}`, num: true, cell: (f: Facts) => `<span class="${t1(f.changes[Number(i)])}">${p1(f.changes[Number(i)])}</span>`, sort: String(n) })),
   { key: "value", head: "VALUE US$", help: "What the company is worth, in US dollars", num: true, cell: (f) => money(f.value_usd, "USD"), sort: "value" },
-  { key: "pe", head: "P/E", help: "Price against last year's earnings", num: true, cell: (f) => f.pe?.toFixed(1) ?? "—", sort: "pe" },
-  { key: "fpe", head: "FWD P/E", help: "Price against expected earnings", num: true, cell: (f) => f.forward_pe?.toFixed(1) ?? "—", sort: "fpe" },
-  { key: "growth", head: "GROWTH", help: "Expected earnings growth: P/E against forward P/E", num: true, cell: (f) => `<span class="${t1(f.growth)}">${p1(f.growth, 0)}</span>`, sort: "growth" },
+  { key: "pe", head: "P/E", help: "Price against profit over the last 12 months", num: true, cell: (f) => f.pe?.toFixed(1) ?? "—", sort: "pe" },
+  { key: "fpe", head: "FWD P/E", help: "Price against the profit analysts expect in the next financial year", num: true, cell: (f) => f.forward_pe?.toFixed(1) ?? "—", sort: "fpe" },
+  { key: "growth", head: "GROWTH", help: "Profit per share expected in the next financial year against the last 12 months: one to two years ahead, not a yearly rate", num: true, cell: (f) => `<span class="${t1(f.growth)}">${p1(f.growth, 0)}</span>`, sort: "growth" },
   { key: "yield", head: "YIELD", help: "Dividends over a year against the price", num: true, cell: (f) => (f.dividend_yield ? share(f.dividend_yield) : "—"), sort: "yield" },
   { key: "52w", head: "52W", help: "Place between the year's low and high", cell: (f) => (f.place52 == null ? "—" : `<span class="mk-52"><i style="left:${(f.place52 * 100).toFixed(0)}%"></i></span>`), sort: "52w" },
   { key: "200d", head: "VS 200D", help: "Price against its 200-day average", num: true, cell: (f) => `<span class="${t1(f.vs200)}">${p1(f.vs200)}</span>`, sort: "200d" },

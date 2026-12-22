@@ -30,8 +30,8 @@ export const setYearBars = (on: boolean) => localStorage.setItem("mm.wyear", on 
 
 export const COLS: Col[] = [
   { key: "cap", head: "MKT VALUE", help: "Market value in the share's own currency; sorts in US dollars", show: (i) => (i.market_cap == null ? "—" : `${big(i.market_cap)}<small> ${esc(i.currency ?? "")}</small>`), value: (i) => i.market_cap_usd ?? null },
-  { key: "pe", head: "P/E", help: "Price over the last year's earnings per share", show: (i) => n1(i.pe), value: (i) => (i.pe && i.pe > 0 ? i.pe : null) },
-  { key: "fpe", head: "FWD P/E", help: "Price over the analysts' expected earnings", show: (i) => n1(i.forward_pe), value: (i) => (i.forward_pe && i.forward_pe > 0 ? i.forward_pe : null) },
+  { key: "pe", head: "P/E", help: "Price against profit over the last 12 months", show: (i) => n1(i.pe), value: (i) => (i.pe && i.pe > 0 ? i.pe : null) },
+  { key: "fpe", head: "FWD P/E", help: "Price against the profit analysts expect in the next financial year", show: (i) => n1(i.forward_pe), value: (i) => (i.forward_pe && i.forward_pe > 0 ? i.forward_pe : null) },
   { key: "yield", head: "YIELD", help: "Dividend yield", show: (i) => pc(i.dividend_yield, 2), value: (i) => i.dividend_yield ?? null },
   { key: "growth", head: "REV GROWTH", help: "Revenue growth on a year earlier", show: (i) => sp(i.revenue_growth, 0), value: (i) => i.revenue_growth ?? null, tone: (i) => i.revenue_growth ?? null },
   { key: "margin", head: "MARGIN", help: "Net profit margin", show: (i) => pc(i.profit_margin, 0), value: (i) => i.profit_margin ?? null },

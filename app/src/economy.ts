@@ -1,26 +1,26 @@
-// The Economy page (F12), in three views of the same figures. BRIEF: where things stand in a few
+// The Economy page (F12), in four views of the same figures. BRIEF: where things stand in a few
 // lines, what you might have missed, and the key figures. FIGURES: every indicator as a tile.
-// COMPARE: eight economies side by side. Clicking any figure charts its whole history; a second
+// COMPARE: eight economies side by side. BANKS: the central banks. Clicking any figure charts its whole history; a second
 // one can be drawn with it. BRIEF and FIGURES also show the country's recent releases against
 // forecast, with how its currency and share market moved that day, and what is coming up.
 
 import {
-  ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, createChart,
+  ColorType, CrosshairMode, HistogramSeries, LineSeries, LineStyle, LineType, createChart,
   type IChartApi, type ISeriesApi, type SeriesType, type Time,
 } from "lightweight-charts";
 import { api } from "./api";
 import { esc, miniChart, pct } from "./fmt";
 import { dayLabel, nzTime } from "./calendar";
-import type { CompareRow, EconBrief, EconHistory, EconItem, EconRelease, EconSummary, EconTile, EconomyPage } from "./types";
+import type { BanksPage, CentralBank, CompareRow, EconBrief, EconHistory, EconItem, EconRelease, EconSummary, EconTile, EconomyPage } from "./types";
 
 const COUNTRIES: [string, string][] = [["NZ", "New Zealand"], ["US", "United States"], ["AU", "Australia"], ["EU", "Euro area"], ["GB", "United Kingdom"], ["JP", "Japan"], ["CN", "China"], ["CA", "Canada"]];
 const RANGES: [string, number][] = [["2Y", 2], ["5Y", 5], ["10Y", 10], ["20Y", 20], ["MAX", 0]];
 const GROUPS = ["Rates", "Prices", "Jobs and growth", "Mood and spending", "Housing, trade and debt"];
-const VIEWS: [View, string][] = [["brief", "BRIEF"], ["figures", "FIGURES"], ["compare", "COMPARE"]];
+const VIEWS: [View, string][] = [["brief", "BRIEF"], ["figures", "FIGURES"], ["compare", "COMPARE"], ["banks", "BANKS"]];
 const short = (country: string) => (country === "GB" ? "UK" : country);
 const C = { navy: "#1e3a8a", amber: "#b45309", muted: "#5b6470", grid: "#eceee9", line: "#d0d4cc", up: "#0a7a3d", down: "#c2410c" };
 
-type View = "brief" | "figures" | "compare";
+type View = "brief" | "figures" | "compare" | "banks";
 interface State { view: View; country: string; key: string; compare: string; range: string }
 
 function load(): State {
@@ -46,7 +46,7 @@ function fmtChange(c: number | null, unit: string): string {
 }
 
 /** The period a figure is for: "2025", "Q3 2026", "Nov 2026" or "18 Dec". */
-function asOf(s: EconSummary): string {
+function asOf(s: { date: string; gap: number }): string {
   const [y, m, d] = s.date.split("-").map(Number);
   if (s.gap > 300) return String(y);
   if (s.gap > 80) return `Q${Math.ceil(m / 3)} ${y}`;
@@ -150,6 +150,55 @@ function compareHtml(rows: CompareRow[], st: State): string {
     <div class="eco-key"><span class="eco-hot2">well above</span><span class="eco-hot">above target, or weak</span><span class="eco-cool">below target, or strong</span><span class="eco-stale">out of date</span> <span class="muted">▲▼ against the figure before. Inflation is judged against each central bank's own target. Click a figure to chart it against ${esc(short(st.country))}.</span></div>`;
 }
 
+/** "0.25" with its direction, for a change in points. */
+const points = (v: number | null) => (v == null ? "" : Math.abs(v) < 0.005 ? `<span class="muted">0.00</span>` : fmtChange(v, "%"));
+const monthName = (m: string) => new Date(`${m}-01T00:00:00Z`).toLocaleDateString("en-NZ", { timeZone: "UTC", month: "short", year: "numeric" });
+const STANCE = { raising: ["▲ RAISING", "eco-hot"], cutting: ["▼ CUTTING", "eco-cool"], hold: ["ON HOLD", ""] } as const;
+
+/** Banks raising (up) and cutting (down) in each of the last 24 months. */
+function movesHtml(p: BanksPage): string {
+  const by = new Map(p.moves.map((m) => [m[0], m]));
+  const now = new Date();
+  // Months with no move at all are not listed, so count back from this one.
+  const months = Array.from({ length: 24 }, (_, i) => {
+    const key = new Date(Date.UTC(now.getFullYear(), now.getMonth() - 23 + i, 1)).toISOString().slice(0, 7);
+    return by.get(key) ?? ([key, 0, 0] as [string, number, number]);
+  });
+  while (months.length > 1 && !months[months.length - 1][1] && !months[months.length - 1][2]) months.pop();
+  const top = Math.max(1, ...months.map((m) => m[2])), low = Math.max(1, ...months.map((m) => m[1]));
+  const W = 420, H = 150, mid = 16 + (H - 46) * (top / (top + low)), k = (H - 46) / (top + low), w = W / months.length;
+  const bar = (x: number, y: number, h: number, cls: string) => (h ? `<rect class="${cls}" x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${(w - 3).toFixed(1)}" height="${h.toFixed(1)}"/>` : "");
+  return `<div class="eco-group"><h4>BANKS RAISING AND CUTTING <span class="muted">${p.counted} banks, by month</span></h4>
+    <svg class="eco-moves" viewBox="0 0 ${W} ${H}" role="img" aria-label="Number of central banks raising and cutting in each month">
+      ${months.map(([m, cut, up], i) => { const x = i * w + 1.5, c = (x + w / 2 - 1.5).toFixed(1); return `<g><title>${esc(monthName(m))}: ${up} raised, ${cut} cut</title><rect x="${x.toFixed(1)}" y="0" width="${(w - 3).toFixed(1)}" height="${H}" fill="transparent"/>
+        ${bar(x, mid - up * k, up * k, "up")}${bar(x, mid, cut * k, "cut")}
+        ${up ? `<text x="${c}" y="${(mid - up * k - 3).toFixed(1)}">${up}</text>` : ""}${cut ? `<text x="${c}" y="${(mid + cut * k + 10).toFixed(1)}">${cut}</text>` : ""}
+        ${i % 6 === 0 || m.endsWith("-01") && i % 6 > 1 && i % 6 < 5 ? `<text class="ax" x="${x.toFixed(1)}" y="${H - 2}">${esc(monthName(m))}</text>` : ""}</g>`; }).join("")}
+      <line x1="0" x2="${W}" y1="${mid.toFixed(1)}" y2="${mid.toFixed(1)}"/></svg>
+    <div class="eco-key"><span class="eco-hot">raised</span><span class="eco-cool">cut</span></div></div>`;
+}
+
+function banksHtml(p: BanksPage, st: State): string {
+  const row = (b: CentralBank) => {
+    const key = rowKey(b.code, "policy"), name = COUNTRIES.find((c) => c[0] === b.code)?.[1] ?? b.code;
+    const [word, cls] = STANCE[b.stance];
+    const infl = b.inflation == null ? "–" : b.real == null
+      ? `<span class="eco-old" title="No newer figure has been published where this app looks">${esc(fmtValue(b.inflation, "%"))} <small>${esc(asOf({ date: b.inflation_date!, gap: b.inflation_gap ?? 30 }))}</small></span>`
+      : `<span title="${esc(asOf({ date: b.inflation_date!, gap: b.inflation_gap ?? 30 }))}">${esc(fmtValue(b.inflation, "%"))}</span>`;
+    return `<tr class="link${key === st.key ? " on" : ""}" data-k="${esc(key)}" title="Click to chart it against inflation"><td>${esc(name)}</td>
+      <td class="num"><b>${esc(b.rate.toFixed(2))}%</b></td><td><span class="eco-stance ${cls}">${word}</span></td>
+      <td class="num">${points(b.moved_by)}</td><td class="muted">${b.moved ? esc(monthName(b.moved.slice(0, 7))) : ""}</td><td class="num">${points(b.year_change)}</td>
+      <td class="num">${infl}</td><td class="num${b.real != null && b.real < -0.05 ? " eco-hot" : ""}">${b.real == null ? `<span class="muted">unsure</span>` : `${b.real > 0 ? "+" : ""}${b.real.toFixed(1)}`}</td>
+      <td>${b.waiting ? `<span class="eco-old" title="The rate shown is from before this meeting">met ${esc(dayLabel(b.waiting))}, result not in yet</span><br>` : ""}${b.next ? esc(dayLabel(b.next)) : `<span class="muted">not listed</span>`}</td>
+      <td class="eco-path">${esc(b.path)}</td></tr>`;
+  };
+  const other = (b: BanksPage["others"][number]) => `<div title="${esc(monthName(b.month))}${b.year_change != null ? `. Over a year: ${b.year_change > 0 ? "+" : ""}${b.year_change.toFixed(2)} points` : ""}"><span>${esc(b.name)}</span><b>${b.rate.toFixed(2)}%</b><span>${b.moved_by != null && b.moved ? `${points(b.moved_by)} <span class="muted">${esc(monthName(b.moved))}</span>` : ""}</span></div>`;
+  return `<div class="eco-group"><h4>CENTRAL BANKS</h4>${p.lines.map((l) => `<div class="eco-pic"><b>${esc(l.title)}</b><span>${esc(l.text)}</span></div>`).join("")}</div>
+    <div class="eco-banks"><div class="eco-group">${p.banks.length ? `<table class="t eco-cb-t"><thead><tr><th></th><th class="num">RATE</th><th>DIRECTION</th><th class="num">LAST MOVE</th><th></th><th class="num">IN A YEAR</th><th class="num">INFLATION</th><th class="num" title="The rate less inflation, in points">AFTER INFLATION</th><th title="New Zealand dates">NEXT DECISION</th><th>PATH</th></tr></thead><tbody>${p.banks.map(row).join("")}</tbody></table>` : `<div class="muted">No rates saved yet. They come from Worldmodel when it is running.</div>`}</div>
+    ${movesHtml(p)}</div>
+    ${p.others.length ? `<div class="eco-group"><h4>OTHER BANKS <span class="muted">rate and last move, monthly</span></h4><div class="eco-others">${p.others.map(other).join("")}</div></div>` : ""}`;
+}
+
 let chart: IChartApi | null = null;
 let ro: ResizeObserver | null = null;
 
@@ -185,7 +234,7 @@ async function drawChart(box: HTMLElement, info: HTMLElement, st: State) {
       s.setData(data.map((x) => ({ ...x, color: x.value >= 0 ? C.up : C.down })));
       return s;
     }
-    const s = chart!.addSeries(LineSeries, { color, lineWidth: 2, priceScaleId: side, priceFormat: fmt, title: other ? (other.label === main.label ? short(h.country) : h.label) : "", priceLineVisible: false });
+    const s = chart!.addSeries(LineSeries, { color, lineWidth: 2, priceScaleId: side, priceFormat: fmt, lineType: rowOf(h.key) === "policy" ? LineType.WithSteps : LineType.Simple, title: other ? (other.label === main.label ? short(h.country) : h.label) : "", priceLineVisible: false });
     s.setData(data);
     return s;
   };
@@ -255,13 +304,15 @@ export async function renderEconomy(el: HTMLElement, openSymbol: (symbol: string
   let words: EconBrief | null = null;
   let fresh = new Set<string>();
   let grid: CompareRow[] | null = null;
+  let banks: BanksPage | null = null;
+  const wide = () => st.view === "compare" || st.view === "banks";
   const all = new Map<string, EconTile>();
 
   const header = () => {
     el.querySelectorAll<HTMLButtonElement>(".ec").forEach((b) => b.classList.toggle("on", b.dataset.c === st.country));
     el.querySelectorAll<HTMLButtonElement>(".er").forEach((b) => b.classList.toggle("on", b.dataset.r === st.range));
     el.querySelectorAll<HTMLButtonElement>(".ev").forEach((b) => b.classList.toggle("on", b.dataset.v === st.view));
-    bodyEl.classList.toggle("cmpview", st.view === "compare");
+    bodyEl.classList.toggle("cmpview", wide());
   };
   const refresh = () => { save(st); drawLeft(); fillCompare(); drawChart(chartEl, infoEl, st).catch((e) => { infoEl.textContent = String(e); }); };
   const pick = (key: string, second?: string) => {
@@ -277,6 +328,11 @@ export async function renderEconomy(el: HTMLElement, openSymbol: (symbol: string
         const home = rowKey(st.country, rowOf(x.dataset.k!));
         pick(x.dataset.k!, grid!.some((r) => r.cells.some((c) => c.key === home && c.summary)) ? home : "");
       }));
+      return;
+    }
+    if (st.view === "banks") {
+      tilesEl.innerHTML = banks ? banksHtml(banks, st) : `<div class="empty">Reading the figures…</div>`;
+      tilesEl.querySelectorAll<HTMLElement>("tr[data-k]").forEach((x) => (x.onclick = () => pick(x.dataset.k!, rowKey(countryOf(x.dataset.k!), "cpi"))));
       return;
     }
     if (!page) return;
@@ -334,15 +390,30 @@ export async function renderEconomy(el: HTMLElement, openSymbol: (symbol: string
     words = null;
     page.tiles.forEach((t) => all.set(t.key, t));
     settle();
+    if (st.view === "banks") chartBank();
     el.querySelector("#eco-note")!.textContent = page.note ?? `${page.name} · figures from Worldmodel, or FRED where it is newer`;
     el.querySelector(".eco-relbody")!.innerHTML = releasesHtml(page);
     el.querySelector(".eco-nextbody")!.innerHTML = upcomingHtml(page.upcoming);
     refresh();
-    const b = await api.economyBrief(want);
+    const [b] = await Promise.all([api.economyBrief(want), loadBanks()]);
     if (want !== st.country) return;
     words = b;
     fresh = markSeen(want, b.missed);
     if (st.view === "brief") drawLeft();
+  };
+  /** In BANKS the chart is a bank's rate with inflation. */
+  const chartBank = () => {
+    if (rowOf(st.key) === "policy" && countryOf(st.key) === st.country) return;
+    st.key = rowKey(st.country, "policy");
+    st.compare = rowKey(st.country, "cpi");
+  };
+  const loadBanks = async () => {
+    if (st.view !== "banks") return;
+    const want = st.country;
+    const got = await api.economyBanks(want);
+    if (want !== st.country) return;
+    banks = got;
+    if (st.view === "banks") drawLeft();
   };
   const loadGrid = async () => {
     if (st.view !== "compare" || grid) return;
@@ -357,8 +428,10 @@ export async function renderEconomy(el: HTMLElement, openSymbol: (symbol: string
   el.querySelectorAll<HTMLButtonElement>(".ev").forEach((b) => (b.onclick = () => {
     st.view = b.dataset.v as View;
     header();
-    if (page && st.view !== "compare") settle();
+    if (page && !wide()) settle();
+    if (page && st.view === "banks") { settle(); chartBank(); }
     refresh();
+    loadBanks().catch(oops);
     loadGrid().catch(oops);
   }));
   cmp.onchange = () => { st.compare = cmp.value; refresh(); };

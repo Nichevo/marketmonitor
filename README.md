@@ -86,7 +86,7 @@ starts afresh and keeps watchlists, pins and settings.
 - Stooq daily CSV as a fallback for US share history.
 - Calendar: ForexFactory's weekly calendar (every major economy, this week and next, every
   3 hours), interest.co.nz (NZ releases with actual figures, back six months), Nager.Date (public
-  holidays), central bank meeting dates built in (RBNZ, RBA, Fed, ECB, BoE, BoJ, through 2027).
+  holidays), central bank meeting dates built in (RBNZ, RBA, Fed, ECB, BoE, BoJ, BoC, through 2027).
 - Company dates: Yahoo (results with expected and reported earnings per share, ex-dividend
   dates, splits, US 10-K/10-Q filings), refreshed daily for watchlist shares.
 - Index members: Yahoo for most; a public list on GitHub for the S&P 500; lists built into the app for
@@ -100,8 +100,6 @@ starts afresh and keeps watchlists, pins and settings.
 
 - Economy (F12): Worldmodel's local API, default `http://127.0.0.1:8000` (Settings), with FRED for
   what it lacks and the IMF's outlook. The short read is written by rules in `mm-core`, not a model.
-
-Planned next: a central banks page.
 
 ## Build from source
 

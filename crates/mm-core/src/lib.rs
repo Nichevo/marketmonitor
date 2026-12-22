@@ -2,6 +2,7 @@
 //! same numbers come out every time and every function has tests.
 
 pub mod after;
+pub mod banks;
 pub mod bars;
 pub mod breadth;
 pub mod brief;

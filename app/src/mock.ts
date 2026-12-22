@@ -314,6 +314,7 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "report_models": return { models: ["demo-model:8b"], pick: "demo-model:8b", note: null };
     case "open_web": return;
     case "economy_brief": return demoBrief(a.country);
+    case "economy_banks": return demoBanks(a.country);
     case "economy_compare": return demoCompare();
     case "econ_history": return demoHistory(a.key);
     case "chart_events": return chartEvents(a.symbol);
@@ -535,6 +536,31 @@ function demoBrief(country: string) {
       item("d5", "GB", "UNUSUAL", "UK: consumer confidence at its lowest since 2023", "Now 97.1.", "gb_cci"),
       item("d6", "US", "SURPRISE", "US retail sales missed", "0.1% against 0.4% expected on 16 December.", ""),
     ],
+  };
+}
+
+function demoBanks(home: string) {
+  const mk = (code: string, rate: number, stance: string, path: string, moved: string, by: number, year: number, infl: number, next: string | null, extra = {}) =>
+    ({ code, rate, date: "2026-11-01", stance, path, moved, moved_by: by, year_change: year, inflation: infl, inflation_date: "2026-10-01", inflation_gap: 30, real: rate - infl, next, waiting: null, ...extra });
+  const moves = Array.from({ length: 24 }, (_, i) => [new Date(Date.UTC(2026, 11 - 23 + i, 1)).toISOString().slice(0, 7), Math.max(0, Math.round(9 - i * 0.5 + 2 * Math.sin(i))), Math.max(0, Math.round((i - 11) * 0.6 + 2 * Math.cos(i)))]);
+  return {
+    lines: [
+      { title: "Interest rates", text: `Made-up demo text. Rates are rising: 4 of 8 central banks have raised in six months and none has cut. In ${ECO_NAMES[home] ?? home} the policy rate is 1.0 points below inflation.` },
+      { title: "After inflation", text: "Rates are below inflation in New Zealand and Australia. China has the highest after inflation, at 2.1%." },
+      { title: "Next decisions", text: "Japan on 22 January; the US and Canada on 28 January; the UK and the euro area on 5 February (New Zealand dates)." },
+    ],
+    banks: [
+      mk("NZ", 2.5, "raising", "First rise after cuts to 2.25%.", "2026-09-01", 0.25, 0, 3.5, "2027-02-10", { waiting: "2026-12-09" }),
+      mk("US", 3.5, "hold", "Unchanged since March.", "2026-03-01", -0.25, -0.5, 2.9, "2027-01-28"),
+      mk("AU", 4.1, "raising", "Raised twice since August, from 3.60%.", "2026-11-01", 0.25, 0.5, 4.4, "2027-02-09"),
+      mk("EU", 2.25, "hold", "Unchanged since January.", "2026-01-01", 0.25, 0.25, 2, "2027-02-05", { real: null, inflation_date: "2025-12-01" }),
+      mk("GB", 3.75, "raising", "First rise after cuts to 3.50%.", "2026-10-01", 0.25, -0.25, 3.1, "2027-02-05"),
+      mk("JP", 1, "raising", "Raised 3 times since January, from 0.25%.", "2026-10-01", 0.25, 0.75, 1.8, "2027-01-22"),
+      mk("CN", 2.9, "hold", "Unchanged since May 2025.", "2025-05-01", -0.1, 0, 0.8, null),
+      mk("CA", 2.25, "cutting", "Cut once, from 2.50%.", "2026-10-01", -0.25, -0.25, 2.1, "2027-01-28"),
+    ],
+    others: ["Demoland", "Exampleton", "Placeholdia", "Samplestan", "Mockovia", "Testania", "Fictavia", "Notrealia", "Inventia"].map((name, i) => ({ place: `X${i}`, name, rate: 1.5 + i * 1.35, month: "2026-11", moved: i === 3 ? null : `2026-0${(i % 9) + 1}`, moved_by: i === 3 ? null : i % 2 ? 0.25 : -0.5, year_change: i % 2 ? 0.5 : -1 })),
+    moves, counted: 17,
   };
 }
 

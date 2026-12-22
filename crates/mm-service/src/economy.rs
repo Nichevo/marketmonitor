@@ -321,7 +321,7 @@ pub(crate) fn day_move(bars: &[mm_core::Bar], at: i64) -> Option<f64> {
 
 /// When Worldmodel was last read. The name changes when the figures asked for do, so a new
 /// version of the app reads them straight away.
-const WM_MARK: &str = "worldmodel:2";
+const WM_MARK: &str = "worldmodel:3";
 
 impl Service {
     fn series_for(&self, ind: &Indicator) -> String {
@@ -464,7 +464,7 @@ impl Service {
             }
         }
         let _ = self.store().mark_fetch(WM_MARK, now);
-        n + self.sync_expected(&base).await
+        n + self.sync_expected(&base).await + self.sync_banks(&base).await
     }
 
     /// The indicator's figures from Worldmodel, if it has recent ones (and no FRED series was

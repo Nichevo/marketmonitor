@@ -301,6 +301,8 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "ask_report": return { answer: "Made-up answer for the browser demo: costs rose with the new factory, but margins held.", pages: [14, 22], looked_at: [14, 22, 31] };
     case "report_models": return { models: ["demo-model:8b"], pick: "demo-model:8b", note: null };
     case "open_web": return;
+    case "economy_brief": return demoBrief(a.country);
+    case "economy_compare": return demoCompare();
     case "econ_history": return demoHistory(a.key);
     case "chart_events": return chartEvents(a.symbol);
     case "news": return { stories: demoNews(a.symbol, a.days), note: null };
@@ -421,17 +423,32 @@ const ECO: [string, string, string, string, string, number, number][] = [
   ["us_unemp", "US", "Jobs and growth", "Unemployment", "%", 4.2, 0.9], ["us_jobs", "US", "Jobs and growth", "Jobs added (month)", "k", 120, 140], ["us_gdp", "US", "Jobs and growth", "GDP growth (annualised)", "%", 2.0, 2.2], ["us_mood", "US", "Jobs and growth", "Consumer sentiment", "", 64, 12],
   ["au_3m", "AU", "Rates", "3-month rate", "%", 3.7, 1.3], ["au_10y", "AU", "Rates", "10-year government bond", "%", 4.3, 1], ["au_cpi", "AU", "Prices", "Inflation (year)", "%", 3.1, 1.5], ["au_house", "AU", "Prices", "House prices (year)", "%", 4, 6], ["au_unemp", "AU", "Jobs and growth", "Unemployment", "%", 4.3, 0.8], ["au_gdp", "AU", "Jobs and growth", "GDP growth (quarter)", "%", 0.5, 0.6],
 ];
+const ECO_NAMES: Record<string, string> = { NZ: "New Zealand", US: "United States", AU: "Australia", EU: "Euro area", GB: "United Kingdom", JP: "Japan", CN: "China", CA: "Canada" };
+const ECO_KEY_ROWS = ["policy", "swap", "mort2", "10y", "cpi", "core", "unemp", "jobs", "wage", "gdp", "bci", "cci", "median", "dairy", "twi", "trade"];
+const ECO_ROWS: [string, string, string, string, number, number][] = [
+  // row, group, label, unit, level, wiggle: filled in for each country that has none above
+  ["policy", "Rates", "Policy rate", "%", 3, 1.5], ["10y", "Rates", "10-year government bond", "%", 3.6, 1], ["cpi", "Prices", "Inflation (year)", "%", 2.4, 1.8], ["core", "Prices", "Core inflation (year)", "%", 2.5, 1],
+  ["unemp", "Jobs and growth", "Unemployment", "%", 5, 1], ["wage", "Jobs and growth", "Pay per worker (year)", "%", 3, 1], ["gdp", "Jobs and growth", "GDP growth (quarter)", "%", 0.4, 0.7],
+  ["bci", "Mood and spending", "Business confidence", "", 100, 2.5], ["cci", "Mood and spending", "Consumer confidence", "", 99.5, 3], ["retail", "Mood and spending", "Retail volumes (year)", "%", 1.2, 2.5],
+  ["twi", "Housing, trade and debt", "Real exchange rate", "", 98, 6], ["shares", "Housing, trade and debt", "Share prices (year)", "%", 7, 9], ["debt", "Housing, trade and debt", "Government debt (% of GDP)", "", 80, 40], ["ca", "Housing, trade and debt", "Current account (% of GDP)", "", -1, 4],
+];
+const ecoKey = (c: string, row: string) => (c === "US" && row === "policy" ? "us_fed" : c === "EU" && row === "policy" ? "eu_ecb" : c === "US" && row === "gdp" ? "us_gdpq" : `${c.toLowerCase()}_${row}`);
+for (const c of Object.keys(ECO_NAMES)) for (const [row, group, label, unit, level, wiggle] of ECO_ROWS) {
+  if (!ECO.some((r) => r[0] === ecoKey(c, row))) ECO.push([ecoKey(c, row), c, group, c === "NZ" && row === "policy" ? "OCR" : label, unit, level, wiggle]);
+}
+ECO.push(["nz_mort2", "NZ", "Rates", "2-year mortgage", "%", 5.1, 1], ["nz_median", "NZ", "Housing, trade and debt", "Median house price ($000)", "", 780, 60], ["nz_dairy", "NZ", "Housing, trade and debt", "Dairy prices (ANZ index)", "", 210, 40]);
 
 function ecoPoints(key: string): [string, number][] {
   const row = ECO.find((r) => r[0] === key)!;
+  const yearly = /_debt|_ca$/.test(key);
   const quarterly = /gdp|cpi|house|nz_unemp/.test(key) && !key.startsWith("us_");
-  const n = quarterly ? 100 : 300;
+  const n = yearly ? 40 : quarterly ? 100 : 300;
   let seed = [...key].reduce((a, c) => a + c.charCodeAt(0), 0);
   const phase = seed % 7;
   const rnd = () => ((seed = (seed * 9301 + 49297) % 233280) / 233280);
   const out: [string, number][] = [];
   for (let i = 0; i < n; i++) {
-    const months = quarterly ? (n - 1 - i) * 3 : n - 1 - i;
+    const months = yearly ? (n - 1 - i) * 12 + 10 : quarterly ? (n - 1 - i) * 3 + 1 : n - 1 - i;
     const d = new Date(Date.UTC(2026, 10 - months, 1)).toISOString().slice(0, 10);
     const v = row[5] + row[6] * Math.sin(i / (quarterly ? 9 : 27) + phase) * 0.8 + row[6] * 0.3 * Math.sin(i / 70) + (rnd() - 0.5) * row[6] * 0.06;
     out.push([d, Math.round(v * 100) / 100]);
@@ -439,32 +456,32 @@ function ecoPoints(key: string): [string, number][] {
   return out;
 }
 
-function ecoSummary(pts: [string, number][]) {
+function ecoSummary(pts: [string, number][], stale = false) {
+  const gap = Math.round((Date.parse(pts[1][0]) - Date.parse(pts[0][0])) / 86400000);
   const vals = pts.map((p) => p[1]);
   const last = vals[vals.length - 1], prev = vals[vals.length - 2];
   const ten = vals.slice(-Math.min(vals.length, pts[1] && Date.parse(pts[1][0]) - Date.parse(pts[0][0]) > 40 * 86400000 ? 40 : 120));
   const lo = Math.min(...ten), hi = Math.max(...ten);
   const notes = last >= hi ? ["Highest since Mar 2019"] : last <= lo ? ["Lowest since Aug 2020"] : [];
-  return { value: last, date: pts[pts.length - 1][0], prev, change: last - prev, year_ago: vals[vals.length - 13] ?? null, low10: lo, high10: hi, rank10: hi > lo ? (last - lo) / (hi - lo) : 0.5, streak: 0, stale: false, notes };
+  return { value: last, date: pts[pts.length - 1][0], prev, change: last - prev, year_ago: vals[vals.length - 1 - Math.round(365 / gap)] ?? null, low10: lo, high10: hi, rank10: hi > lo ? (last - lo) / (hi - lo) : 0.5, streak: 0, stale, notes, gap };
 }
 
 function demoHistory(key: string) {
   const r = ECO.find((x) => x[0] === key)!;
   const points = ecoPoints(key);
-  return { key, label: r[3], unit: r[4], why: "Made-up figures for the browser demo.", series: "DEMO", country: r[1], points, summary: ecoSummary(points) };
+  return { key, label: r[3], unit: r[4], why: "Made-up figures for the browser demo.", series: "DEMO", country: r[1], points, summary: ecoSummary(points), target: /_cpi$|_core$/.test(key) ? (["NZ", "CA"].includes(r[1]) ? [1, 3] : [2, 2]) : null };
 }
 
 function demoEconomy(country: string) {
-  const names: Record<string, string> = { NZ: "New Zealand", US: "United States", AU: "Australia" };
   const tiles = ECO.filter((r) => r[1] === country).map((r) => {
     const pts = ecoPoints(r[0]);
-    return { key: r[0], country: r[1], group: r[2], label: r[3], unit: r[4], why: "Made-up figures for the browser demo.", series: "DEMO", summary: ecoSummary(pts), spark: pts.slice(-60), problem: null };
+    return { key: r[0], country: r[1], group: r[2], label: r[3], unit: r[4], why: "Made-up figures for the browser demo.", series: "DEMO", summary: ecoSummary(pts), spark: pts.slice(-60), problem: null, order: ((i) => (i < 0 ? null : i))(ECO_KEY_ROWS.findIndex((k) => ecoKey(country, k) === r[0])) };
   });
-  const rel = (date: string, title: string, impact: number, kind: string, actual: string | null, forecast: string | null, previous: string | null, surprise: number | null, fx: number | null, ix: number | null) =>
-    ({ date, at: null, title, impact, kind, actual, forecast, previous, surprise, fx_move: fx, index_move: ix });
+  const rel = (date: string, title: string, impact: number, kind: string, actual: string | null, forecast: string | null, previous: string | null, surprise: number | null, fx: number | null, ix: number | null, expects: string | null = null) =>
+    ({ date, at: null, title, impact, kind, actual, forecast, previous, surprise, fx_move: fx, index_move: ix, expects, usual_miss: expects && "0.3", about: !!expects });
   const fx = { NZ: ["NZD", "NZX 50"], US: ["USD", "S&P 500"], AU: ["AUD", "ASX 200"] }[country] ?? ["USD", "S&P 500"];
   return {
-    country, name: names[country] ?? country, tiles, fx_label: fx[0], index_label: fx[1], note: null,
+    country, name: ECO_NAMES[country] ?? country, tiles, fx_label: fx[0], index_label: fx[1], note: null,
     outlook_years: [2022, 2023, 2024, 2025, 2026, 2027, 2028, 2029, 2030, 2031], outlook_from: 2026,
     outlook: [
       { label: "GDP growth", unit: "%", values: [2.4, 0.7, 0.3, 1.1, 1.6, 2.2, 2.4, 2.3, 2.2, 2.1] },
@@ -482,9 +499,45 @@ function demoEconomy(country: string) {
     upcoming: [
       rel("2026-12-23", "Trade balance", 2, "data", null, "-450M", "-1.2B", null, null, null),
       rel("2027-01-21", "CPI q/q", 3, "data", null, "0.5%", "0.6%", null, null, null),
+      rel("2027-01-21", "Inflation (year)", 3, "data", null, null, "2.6%", null, null, null, "2.4%"),
       rel("2027-02-18", "Rate decision", 3, "rates", null, null, null, null, null, null),
     ],
   };
+}
+
+function demoBrief(country: string) {
+  const place = ECO_NAMES[country] ?? country;
+  const item = (id: string, code: string, tag: string, head: string, detail: string, chart: string) => ({ id, code, tag, head, detail, chart });
+  return {
+    picture: [
+      { title: place, text: "Made-up demo text. Inflation is 2.6%, inside the 1% to 3% target and falling. The policy rate is 2.25%, and unemployment is 5.2%." },
+      { title: "Other economies", text: "Inflation is above target in 2 of the other 7. Rates went up last in Australia and down last in Canada." },
+      { title: "Growth", text: "Fastest over the last quarter: China, 1.1%. Shrinking: Japan." },
+      { title: "Markets, a month", text: "Demo index up 2.1%, S&P 500 up 1.4%, oil down 6.0%." },
+    ],
+    missed: [
+      item("d1", country, "RATES", `${place}: rate cut to 2.25% in November`, "The third cut in a row, from 3.00% in June.", "policy"),
+      item("d2", "AU", "PRICES", "Australia: inflation back above target", "3.4% in the year to October, from 2.9%. The target is 2% to 3%.", "cpi"),
+      item("d3", "JP", "GROWTH", "Japan: the economy shrank", "Down 0.2% over the quarter, after growing 0.4%.", "gdp"),
+      item("d4", "", "MARKETS", "Demo oil down 12% in a month", "Its biggest one-month fall since March 2025.", "BZ=F"),
+      item("d5", "GB", "UNUSUAL", "UK: consumer confidence at its lowest since 2023", "Now 97.1.", "gb_cci"),
+      item("d6", "US", "SURPRISE", "US retail sales missed", "0.1% against 0.4% expected on 16 December.", ""),
+    ],
+  };
+}
+
+function demoCompare() {
+  const rows: [string, string, string][] = [["policy", "Central bank rate", "%"], ["cpi", "Inflation (year)", "%"], ["core", "Core inflation (year)", "%"], ["10y", "10-year government bond", "%"], ["gdp", "GDP growth (quarter)", "%"], ["unemp", "Unemployment", "%"], ["wage", "Pay per worker (year)", "%"], ["retail", "Retail volumes (year)", "%"], ["bci", "Business confidence", ""], ["cci", "Consumer confidence", ""], ["shares", "Share prices (year)", "%"], ["debt", "Government debt (% of GDP)", ""], ["ca", "Current account (% of GDP)", ""]];
+  return rows.map(([row, label, unit]) => ({
+    row, label, unit,
+    cells: Object.keys(ECO_NAMES).map((country) => {
+      const key = ecoKey(country, row), old = country === "EU" && row === "core", none = country === "CN" && (row === "core" || row === "wage");
+      const summary = none ? null : ecoSummary(old ? ecoPoints(key).slice(0, -14) : ecoPoints(key), old);
+      const v = summary?.value ?? 0;
+      const tone = !summary || old ? "" : /cpi|core/.test(row) ? (v >= 4 ? "hot2" : v > 3 ? "hot" : v < 1.5 ? "cool" : "") : row === "gdp" && v < 0 ? "hot" : row === "debt" && v >= 100 ? "hot" : "";
+      return { country, key, summary, tone };
+    }),
+  }));
 }
 
 // ── Company (made-up figures) ──────────────────────────────────────────────

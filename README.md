@@ -72,7 +72,10 @@ starts afresh and keeps watchlists, pins and settings.
 - News: Newsdesk's local API (`/api/entity/company:SYMBOL/stories`), default
   `http://127.0.0.1:8020` (Settings).
 
-Planned next: economy and sector context from worldmodel, report reading with a local model.
+- Economy (F12): Worldmodel's local API, default `http://127.0.0.1:8000` (Settings), with FRED for
+  what it lacks and the IMF's outlook. The short read is written by rules in `mm-core`, not a model.
+
+Planned next: a central banks page.
 
 ## Build from source
 

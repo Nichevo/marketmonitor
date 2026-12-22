@@ -16,6 +16,8 @@ pub mod charts;
 pub mod company;
 pub mod congress;
 pub mod defaults;
+pub mod econ_brief;
+pub mod econ_figures;
 pub mod economy;
 pub mod markets;
 pub mod models;

@@ -61,11 +61,18 @@ pub fn monthly(points: &[Point]) -> Vec<Point> {
     out
 }
 
+/// No new figure for much longer than usual: the series may have stopped.
+pub fn is_stale(points: &[Point], today: NaiveDate) -> bool {
+    points.last().is_none_or(|p| (today - p.0).num_days() > gap_days(points) * 2 + 75)
+}
+
 /// Where the latest figure sits.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
     pub value: f64,
     pub date: NaiveDate,
+    /// Usual days between figures (1 daily, 30 monthly, 91 quarterly, 365 yearly).
+    pub gap: i64,
     pub prev: Option<f64>,
     /// Latest minus previous.
     pub change: Option<f64>,
@@ -117,7 +124,7 @@ pub fn summarize(points: &[Point], today: NaiveDate) -> Option<Summary> {
     if gap < 7 {
         streak = 0;
     }
-    let stale = (today - date).num_days() > gap * 2 + 75;
+    let stale = is_stale(points, today);
     let mut notes = vec![];
     if stale {
         notes.push(format!("No new figure since {}", month_year(date)));
@@ -140,7 +147,7 @@ pub fn summarize(points: &[Point], today: NaiveDate) -> Option<Summary> {
     } else if streak <= -3 {
         notes.push(format!("Down {} in a row", -streak));
     }
-    Some(Summary { value, date, prev, change: prev.map(|p| value - p), year_ago, low10, high10, rank10, streak, stale, notes })
+    Some(Summary { value, date, gap, prev, change: prev.map(|p| value - p), year_ago, low10, high10, rank10, streak, stale, notes })
 }
 
 /// At most `max` points spread evenly, always keeping the last.

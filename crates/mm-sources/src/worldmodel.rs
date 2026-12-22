@@ -4,6 +4,7 @@
 
 use crate::{Result, SourceError};
 use chrono::NaiveDate;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::BTreeMap;
 
@@ -65,9 +66,92 @@ pub async fn series_many(client: &reqwest::Client, base: &str, indicators: &[&st
     parse_series_many(&r.text().await?)
 }
 
+/// A release on Worldmodel's calendar, with what it expects.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Expected {
+    /// Worldmodel's place id: "NZL", "eu".
+    pub country: String,
+    pub title: String,
+    /// The figure it is about ("GDP growth on the quarter"), or empty.
+    pub what: String,
+    /// The New Zealand date.
+    pub date: NaiveDate,
+    /// The date is a guess from the usual timing.
+    pub estimated: bool,
+    pub before: Option<String>,
+    /// None where it only assumes no change.
+    pub value: Option<String>,
+    /// How far off this forecast has been on average.
+    pub miss: Option<String>,
+}
+
+pub fn expected_url(base: &str, places: &[&str]) -> Option<String> {
+    if !base_ok(base) || places.is_empty() || !places.iter().all(|x| id_ok(x)) {
+        return None;
+    }
+    Some(format!("{}/api/v1/outlook/calendar?countries={}&days_back=0&days_ahead=60", base.trim_end_matches('/'), places.join(",")))
+}
+
+/// Reads `{"items": [{"country", "title", "nz_date", "estimated", "figure": {...},
+/// "worldmodel_forecast", "worldmodel_track_record"}, ...]}`.
+pub fn parse_expected(body: &str) -> Result<Vec<Expected>> {
+    let v: Value = serde_json::from_str(body).map_err(|e| SourceError::Parse(e.to_string()))?;
+    let items = v["items"].as_array().ok_or_else(|| SourceError::Parse("not a Worldmodel calendar".into()))?;
+    let read = |r: &Value| {
+        let date = r["nz_date"].as_str().or(r["date"].as_str())?;
+        // Releases without a headline figure have nothing to expect.
+        let f = r.get("figure").filter(|f| f.is_object())?;
+        let unit = if f["unit"].as_str().is_some_and(|u| u.starts_with('%') || u == "percent") { "%" } else { "" };
+        let digits = f["decimals"].as_u64().unwrap_or(1).min(2) as usize;
+        let show = |x: &Value| x.as_f64().filter(|x| x.is_finite()).map(|x| format!("{x:.digits$}{unit}"));
+        // For rate decisions Worldmodel only assumes no change: not a forecast worth showing.
+        let assumed = r["kind"].as_str() == Some("rates");
+        Some(Expected {
+            country: r["country"].as_str()?.into(),
+            title: r["title"].as_str()?.into(),
+            what: f["label"].as_str().filter(|_| !assumed).unwrap_or_default().into(),
+            date: NaiveDate::parse_from_str(date.get(..10)?, "%Y-%m-%d").ok()?,
+            estimated: r["estimated"].as_bool().unwrap_or(false),
+            before: show(&f["before"]["value"]),
+            value: if assumed { None } else { show(&r["worldmodel_forecast"]) },
+            miss: r["worldmodel_track_record"]["mean_miss"].as_f64().map(|x| format!("{x:.1}")),
+        })
+    };
+    Ok(items.iter().filter_map(read).collect())
+}
+
+pub async fn expected(client: &reqwest::Client, base: &str, places: &[&str]) -> Result<Vec<Expected>> {
+    let u = expected_url(base, places).ok_or_else(|| SourceError::BadSymbol("worldmodel address".into()))?;
+    let r = client.get(u).timeout(std::time::Duration::from_secs(60)).send().await?;
+    if !r.status().is_success() {
+        return Err(SourceError::Status { source_name: "Worldmodel", status: r.status().as_u16() });
+    }
+    parse_expected(&r.text().await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_calendar() {
+        let j = r#"{"items":[
+            {"country":"AAA","title":"Price index","date":"2031-01-20","nz_date":"2031-01-21","kind":"prices","estimated":true,
+             "worldmodel_forecast":2.24,"worldmodel_track_record":{"mean_miss":0.417},
+             "figure":{"label":"Inflation","unit":"%","decimals":1,"before":{"value":2.1}}},
+            {"country":"AAA","title":"Rate decision","date":"2031-02-10","kind":"rates","worldmodel_forecast":2.75,
+             "figure":{"label":"Policy rate","unit":"percent","decimals":2,"before":{"value":2.75}}},
+            {"country":"AAA","title":"Building approvals","date":"2031-02-11","kind":"building","worldmodel_forecast":null},
+            {"country":"AAA","title":"No date","figure":{"label":"Growth"}}]}"#;
+        let x = parse_expected(j).unwrap();
+        assert_eq!(x.len(), 2);
+        assert_eq!((x[0].what.as_str(), x[0].value.as_deref(), x[0].before.as_deref(), x[0].miss.as_deref()), ("Inflation", Some("2.2%"), Some("2.1%"), Some("0.4")));
+        assert_eq!(x[0].date, NaiveDate::from_ymd_opt(2031, 1, 21).unwrap());
+        assert!(x[0].estimated);
+        assert_eq!((x[1].value.as_deref(), x[1].before.as_deref(), x[1].what.as_str()), (None, Some("2.75%"), ""));
+        assert!(parse_expected("[]").is_err());
+        assert!(expected_url("https://example.com", &["NZL"]).is_none());
+    }
 
     #[test]
     fn urls() {

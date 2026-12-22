@@ -158,16 +158,28 @@ export interface NewsFeed { symbol: string; this: Story[]; watchlist: Story[]; m
 export interface EconSummary {
   value: number; date: string; prev: number | null; change: number | null; year_ago: number | null;
   low10: number; high10: number; rank10: number; streak: number; stale: boolean; notes: string[];
+  /** Days between figures: about 1, 7, 30, 91 or 365. */
+  gap: number;
 }
 export interface EconTile {
   key: string; country: string; group: string; label: string; unit: string; why: string; series: string;
   summary: EconSummary | null; spark: [string, number][]; problem: string | null;
+  /** Its place among the BRIEF view's key figures. */
+  order: number | null;
 }
 export interface EconRelease {
   date: string; at: number | null; title: string; impact: number; kind: string;
   actual: string | null; forecast: string | null; previous: string | null;
   surprise: number | null; fx_move: number | null; index_move: number | null;
+  /** What Worldmodel expects, and how far off it usually is. */
+  expects: string | null; usual_miss: string | null;
+  /** The date is a guess from the usual timing. */
+  about: boolean;
 }
+export interface EconItem { id: string; code: string; tag: string; head: string; detail: string; chart: string }
+export interface EconBrief { picture: { title: string; text: string }[]; missed: EconItem[] }
+export interface CompareCell { country: string; key: string; summary: EconSummary | null; tone: string }
+export interface CompareRow { row: string; label: string; unit: string; cells: CompareCell[] }
 export interface EconomyPage {
   country: string; name: string; tiles: EconTile[]; releases: EconRelease[]; upcoming: EconRelease[];
   fx_label: string; index_label: string; note: string | null;
@@ -176,6 +188,8 @@ export interface EconomyPage {
 export interface EconHistory {
   key: string; label: string; unit: string; why: string; series: string; country: string;
   points: [string, number][]; summary: EconSummary | null;
+  /** The inflation target to draw, for inflation figures. */
+  target: [number, number] | null;
 }
 
 export interface CompanyProfile {

@@ -1,7 +1,9 @@
-//! The Economy page: headline indicators for eight economies with their
-//! whole history (from FRED, saved in the data folder and checked twice a day), recent
-//! releases against forecast with how the currency and share market moved, and what's next.
+//! The Economy page: indicators for eight economies with their whole history (from Worldmodel,
+//! or FRED where that is newer; saved in the data folder), a short read of what they add up to
+//! and what you might have missed, recent releases against forecast with how the currency and
+//! share market moved, and what's next.
 
+use crate::econ_figures::{indicators, more, row_key, target, KEY_ROWS};
 use crate::sync::Service;
 use chrono::{Duration, NaiveDate, Utc};
 use mm_core::calendar::{Event, Kind};
@@ -16,7 +18,7 @@ pub struct Indicator {
     pub country: &'static str,
     pub group: &'static str,
     pub label: &'static str,
-    /// The FRED series (the `econ_series` setting can swap it).
+    /// The FRED series (the `econ_series` setting can swap it); empty when only Worldmodel has it.
     pub series: &'static str,
     pub make: Make,
     pub unit: &'static str,
@@ -89,7 +91,7 @@ pub const INDICATORS: &[Indicator] = &[
 ];
 
 /// The currency and share index that show how markets took a country's news.
-fn market_pair(country: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+pub(crate) fn market_pair(country: &str) -> (&'static str, &'static str, &'static str, &'static str) {
     match country {
         "NZ" => ("NZDUSD=X", "NZD", "^NZ50", "NZX 50"),
         "AU" => ("AUDUSD=X", "AUD", "^AXJO", "ASX 200"),
@@ -103,7 +105,7 @@ fn market_pair(country: &str) -> (&'static str, &'static str, &'static str, &'st
 }
 
 pub fn indicator(key: &str) -> Option<&'static Indicator> {
-    INDICATORS.iter().find(|x| x.key == key)
+    indicators().iter().find(|x| x.key == key)
 }
 
 /// Where Worldmodel keeps an indicator: its figure ids (tried in order), the place, how to turn
@@ -134,6 +136,9 @@ pub fn wm_entity(country: &str) -> Option<&'static str> {
 pub fn wm_source(ind: &Indicator) -> Option<WmSource> {
     let entity = wm_entity(ind.country)?;
     let w = |ids: &'static [&'static str], make: Make| Some(WmSource { ids, entity, make, scale: 1.0 });
+    if let Some(x) = more(ind.key) {
+        return Some(WmSource { ids: x.ids, entity, make: Make::Level, scale: x.scale });
+    }
     match ind.key {
         // Not the same measure in Worldmodel (annualised GDP, Michigan sentiment) or not there.
         "us_gdp" | "us_mood" | "us_2y" => None,
@@ -180,13 +185,15 @@ pub struct Tile {
     pub why: String,
     pub series: String,
     pub summary: Option<Summary>,
+    /// Its place among the BRIEF view's key figures.
+    pub order: Option<usize>,
     /// The last five years, thinned, for the small graph.
     pub spark: Vec<(String, f64)>,
     /// Why there are no figures (download failed).
     pub problem: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Release {
     pub date: String,
     pub at: Option<i64>,
@@ -201,6 +208,11 @@ pub struct Release {
     /// How the currency and the share index moved that day (percent).
     pub fx_move: Option<f64>,
     pub index_move: Option<f64>,
+    /// What Worldmodel expects ("3.8%"), and how far off it usually is.
+    pub expects: Option<String>,
+    pub usual_miss: Option<String>,
+    /// The date is Worldmodel's guess from the usual timing.
+    pub about: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -278,6 +290,8 @@ pub struct EconHistory {
     pub country: String,
     pub points: Vec<(String, f64)>,
     pub summary: Option<Summary>,
+    /// The inflation target to draw, for inflation figures.
+    pub target: Option<(f64, f64)>,
 }
 
 /// "0.8%", "-650M", "1.2K", "<0.1" as numbers (suffixes kept to the same scale on both sides).
@@ -299,11 +313,15 @@ fn as_strings(p: &[Point]) -> Vec<(String, f64)> {
 
 /// Close-to-close move (percent) of the daily bar for a NZ date's release: the first market
 /// day that closes after the release.
-fn day_move(bars: &[mm_core::Bar], at: i64) -> Option<f64> {
+pub(crate) fn day_move(bars: &[mm_core::Bar], at: i64) -> Option<f64> {
     let i = bars.iter().position(|b| b.t + 86_400 > at)?;
     let prev = bars.get(i.checked_sub(1)?)?;
     (prev.c != 0.0).then(|| (bars[i].c / prev.c - 1.0) * 100.0)
 }
+
+/// When Worldmodel was last read. The name changes when the figures asked for do, so a new
+/// version of the app reads them straight away.
+const WM_MARK: &str = "worldmodel:2";
 
 impl Service {
     fn series_for(&self, ind: &Indicator) -> String {
@@ -317,12 +335,14 @@ impl Service {
         let now = Utc::now().timestamp();
         let mut n = 0;
         let mut seen = std::collections::HashSet::new();
-        for ind in INDICATORS {
-            if self.wm_points(ind).is_some() {
+        let today = Utc::now().date_naive();
+        for ind in indicators() {
+            // Worldmodel's figures come first, unless they have stopped.
+            if self.wm_points(ind).is_some_and(|(_, p)| !econ::is_stale(&p, today)) {
                 continue;
             }
             let series = self.series_for(ind);
-            if !seen.insert(series.clone()) {
+            if series.is_empty() || !seen.insert(series.clone()) {
                 continue;
             }
             let key = format!("fred:{series}");
@@ -358,7 +378,7 @@ impl Service {
         for k in keys {
             let _ = s.mark_fetch(&k, 0);
         }
-        let _ = s.mark_fetch("worldmodel", 0);
+        let _ = s.mark_fetch(WM_MARK, 0);
     }
 
     /// Downloads the IMF outlook for every country once a week (it changes in April and October).
@@ -403,16 +423,16 @@ impl Service {
         self.store().setting("worldmodel_url").ok().flatten().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| worldmodel::DEFAULT_URL.to_string())
     }
 
-    /// Downloads the Economy page's figures from Worldmodel every 6 hours (one call a country).
+    /// Downloads the Economy page's figures from Worldmodel every 6 hours (a few calls a country).
     /// Returns how many series were saved; 0 when Worldmodel isn't running.
     pub async fn sync_worldmodel(&self) -> usize {
         let now = Utc::now().timestamp();
-        if !self.store().fetched_at("worldmodel").ok().flatten().is_none_or(|t| now - t >= 6 * 3600) {
+        if !self.store().fetched_at(WM_MARK).ok().flatten().is_none_or(|t| now - t >= 6 * 3600) {
             return 0;
         }
         let base = self.worldmodel_url();
         let mut by_entity: std::collections::BTreeMap<&str, Vec<&str>> = Default::default();
-        for w in INDICATORS.iter().filter_map(wm_source) {
+        for w in indicators().iter().filter_map(wm_source) {
             let ids = by_entity.entry(w.entity).or_default();
             for id in w.ids {
                 if !ids.contains(id) {
@@ -421,7 +441,9 @@ impl Service {
             }
         }
         let mut n = 0;
-        for (entity, ids) in by_entity {
+        // A dozen figures a call: Worldmodel looks monthly ones up one at a time.
+        let calls: Vec<(&str, Vec<&str>)> = by_entity.iter().flat_map(|(e, ids)| ids.chunks(12).map(|c| (*e, c.to_vec()))).collect();
+        for (entity, ids) in calls {
             match worldmodel::series_many(&self.client, &base, &ids, &[entity], 1960).await {
                 Ok(figs) => {
                     let mut s = self.store();
@@ -435,14 +457,14 @@ impl Service {
                 }
                 Err(e) => {
                     // Not running: try again in half an hour.
-                    let _ = self.store().mark_fetch("worldmodel", now - 6 * 3600 + 1800);
+                    let _ = self.store().mark_fetch(WM_MARK, now - 6 * 3600 + 1800);
                     self.problems.lock().unwrap_or_else(|e| e.into_inner()).insert("worldmodel".into(), e.to_string());
                     return n;
                 }
             }
         }
-        let _ = self.store().mark_fetch("worldmodel", now);
-        n
+        let _ = self.store().mark_fetch(WM_MARK, now);
+        n + self.sync_expected(&base).await
     }
 
     /// The indicator's figures from Worldmodel, if it has recent ones (and no FRED series was
@@ -453,24 +475,40 @@ impl Service {
         if series_overrides(&set).iter().any(|(k, _)| k == ind.key) {
             return None;
         }
-        let recent = Utc::now().date_naive() - Duration::days(3 * 366);
+        let today = Utc::now().date_naive();
+        let recent = today - Duration::days(3 * 366);
+        // The first that is up to date, or else the first that has recent figures at all.
+        let mut old = None;
         for id in w.ids {
             let raw = to_points(self.store().series(&wm_key(id, w.entity)).unwrap_or_default());
             if raw.last().is_some_and(|p| p.0 >= recent) {
                 let scaled: Vec<Point> = raw.iter().map(|(d, v)| (*d, v * w.scale)).collect();
-                return Some((format!("Worldmodel {id}"), econ::transform(&scaled, w.make)));
+                let got = (format!("Worldmodel {id}"), econ::transform(&scaled, w.make));
+                if !econ::is_stale(&got.1, today) {
+                    return Some(got);
+                }
+                old.get_or_insert(got);
             }
         }
-        None
+        old
     }
 
-    fn shown_points(&self, ind: &Indicator) -> (String, Vec<Point>) {
-        if let Some(got) = self.wm_points(ind) {
-            return got;
+    pub(crate) fn shown_points(&self, ind: &Indicator) -> (String, Vec<Point>) {
+        let wm = self.wm_points(ind);
+        if let Some(got) = wm.as_ref().filter(|w| !econ::is_stale(&w.1, Utc::now().date_naive())) {
+            return got.clone();
         }
         let series = self.series_for(ind);
+        if series.is_empty() {
+            return wm.unwrap_or_else(|| ("Worldmodel".into(), vec![]));
+        }
         let raw = to_points(self.store().series(&series).unwrap_or_default());
-        (series, econ::transform(&raw, ind.make))
+        let fred = econ::transform(&raw, ind.make);
+        match wm {
+            // Worldmodel's has stopped: use FRED's only if it goes further.
+            Some(w) if fred.last().map(|p| p.0) <= w.1.last().map(|p| p.0) => w,
+            _ => (series, fred),
+        }
     }
 
     /// One country's page.
@@ -479,8 +517,12 @@ impl Service {
         let name = COUNTRIES.iter().find(|c| c.0 == country).map(|c| c.1).unwrap_or(country).to_string();
         let problems = self.problems.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut tiles = vec![];
-        for ind in INDICATORS.iter().filter(|x| x.country == country) {
+        for ind in indicators().iter().filter(|x| x.country == country) {
             let (series, pts) = self.shown_points(ind);
+            // Not every country has every Worldmodel figure: leave out the empty ones.
+            if pts.is_empty() && ind.series.is_empty() {
+                continue;
+            }
             let summary = econ::summarize(&pts, today);
             let from = today - Duration::days(5 * 365 + 120);
             let recent: Vec<Point> = pts.iter().copied().filter(|p| p.0 >= from).collect();
@@ -496,6 +538,7 @@ impl Service {
                 problem: if pts.is_empty() { problems.get(&format!("fred:{series}")).cloned().or_else(|| Some("Downloading…".into())) } else { None },
                 series,
                 summary,
+                order: KEY_ROWS.iter().position(|r| row_key(country, r) == ind.key),
             });
         }
         let failing = tiles.iter().filter(|t| t.summary.is_none() && t.problem.as_deref() != Some("Downloading…")).count();
@@ -526,6 +569,7 @@ impl Service {
         releases.sort_by(|a, b| b.date.cmp(&a.date).then(b.impact.cmp(&a.impact)));
         releases.dedup_by(|a, b| a.date == b.date && a.title == b.title);
         releases.truncate(40);
+        self.add_expected(country, today, &mut upcoming);
         upcoming.sort_by(|a, b| a.date.cmp(&b.date).then(a.at.cmp(&b.at)));
         upcoming.dedup_by(|a, b| a.date == b.date && a.title == b.title);
         upcoming.truncate(20);
@@ -558,6 +602,7 @@ impl Service {
             unit: ind.unit.into(),
             why: ind.why.into(),
             country: ind.country.into(),
+            target: (ind.key.ends_with("_cpi") || ind.key.ends_with("_core")).then(|| target(ind.country)),
             summary: econ::summarize(&pts, Utc::now().date_naive()),
             points: as_strings(&pts),
             series,
@@ -584,6 +629,7 @@ fn release(e: &Event, fx: &[mm_core::Bar], ix: &[mm_core::Bar]) -> Release {
         surprise,
         fx_move: if done { day_move(fx, at) } else { None },
         index_move: if done { day_move(ix, at) } else { None },
+        ..Release::default()
     }
 }
 
@@ -615,10 +661,10 @@ mod tests {
 
     #[test]
     fn indicators_are_sound() {
-        for x in INDICATORS {
-            assert!(fred::csv_url(x.series).is_some(), "{}", x.key);
+        for x in indicators() {
+            assert!(fred::csv_url(x.series).is_some() || (x.series.is_empty() && wm_source(x).is_some()), "{}", x.key);
             assert!(COUNTRIES.iter().any(|c| c.0 == x.country), "{}", x.key);
-            assert_eq!(INDICATORS.iter().filter(|y| y.key == x.key).count(), 1, "{}", x.key);
+            assert_eq!(indicators().iter().filter(|y| y.key == x.key).count(), 1, "{}", x.key);
         }
     }
 

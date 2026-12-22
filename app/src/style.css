@@ -304,6 +304,33 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .eco-next { border-left: 1px solid var(--line); }
 .eco-rel tr.eco-cb td, .eco-up-row.eco-cb { background: var(--amber-bg); }
 .eco-surp { color: var(--navy); font-weight: 600; }
+/* BRIEF and COMPARE */
+.eco-pic { display: grid; grid-template-columns: 110px 1fr; gap: 8px; padding: 3px 0; border-bottom: 1px solid var(--line2); line-height: 1.45; }
+.eco-miss { display: grid; grid-template-columns: 34px 66px 1fr; gap: 6px; padding: 4px 0; border-bottom: 1px solid var(--line2); line-height: 1.4; }
+.eco-miss.link, .eco-keys tbody tr, .eco-cmp td.link { cursor: pointer; }
+.eco-miss.link:hover, .eco-keys tbody tr:hover { background: var(--sel); }
+.eco-tag { font-weight: 700; color: var(--navy); }
+.eco-kind { font-size: 11px; color: var(--muted); }
+.eco-new { background: var(--amber-bg); color: var(--amber); }
+.eco-group h4 .muted { font-weight: 400; }
+.eco-keys td { vertical-align: middle; }
+.eco-keys tr.on td:first-child, .eco-cmp td.on { box-shadow: inset 3px 0 0 var(--navy); }
+.eco-keys tr.cmp td:first-child, .eco-cmp td.cmp { box-shadow: inset 3px 0 0 #b45309; }
+.eco-old { color: var(--amber); }
+.eco-exp { color: var(--navy); font-size: 11px; }
+.eco-body.cmpview { grid-template-columns: 1fr; grid-template-rows: auto minmax(0, 1fr); }
+.eco-body.cmpview .eco-tiles { border-right: 0; border-bottom: 1px solid var(--line); max-height: 60vh; }
+.eco-body.cmpview .eco-right { grid-template-rows: auto minmax(160px, 1fr); }
+.eco-body.cmpview .eco-bottom { display: none; }
+.eco-cmp { width: 100%; }
+.eco-cmp th.on { color: var(--navy); }
+.eco-cmp small { display: inline-block; min-width: 14px; margin-left: 4px; font-size: 10px; color: var(--muted); }
+.eco-hot { background: #fdeedd; }
+.eco-hot2 { background: #f8d3b4; }
+.eco-cool { background: #e3edf9; }
+.eco-stale { color: var(--muted); background: repeating-linear-gradient(135deg, var(--line2) 0 3px, transparent 3px 7px); }
+.eco-key { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; padding: 6px 0 2px; font-size: 11px; }
+.eco-key > span:not(.muted) { padding: 0 6px; }
 .eco-up-row { padding: 2px 0; border-bottom: 1px solid var(--line2); }
 table.t td.num { text-align: right; }
 

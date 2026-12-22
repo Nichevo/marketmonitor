@@ -30,6 +30,14 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   fallers, or the sectors, add up to the index's move.
 - **Heat map** (`HEAT`, or `HEAT S&P 500`): a box for every company in a market, grouped by sector,
   sized by its weight and coloured by its move.
+- **Value map** (`VALUE`, or `VALUE NZX 50`): a dot for every company, by its P/E and the earnings growth
+  analysts expect, with the cheap and growing ones listed.
+- **Ranking race** (`RACE`, or `RACE S&P 500`): how a market's sectors changed places over 3 months to
+  2 years.
+- **Year by day** (`DAYS NVDA`, `DAYS NZX 50`): every trading day of the last six years as a coloured
+  square, each month's move and how that month usually goes.
+- **World map** (`MAP`, on the Economy page): countries coloured by share market, inflation, growth,
+  unemployment, government debt or central bank rate.
 - **Sectors** (`SECT`): what each sector gained or lost over the period, its best and worst company,
   the companies in it, private companies in the same line of business, and sectors compared
   across markets.

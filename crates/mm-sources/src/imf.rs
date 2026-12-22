@@ -11,12 +11,13 @@ fn code_ok(c: &str) -> bool {
     !c.is_empty() && c.len() <= 20 && c.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// The address for one indicator and several countries (IMF codes such as NZL, USA, EURO).
+/// The address for one indicator and several countries (IMF codes such as NZL, USA, EURO), or
+/// for every country when none are named.
 pub fn url(indicator: &str, countries: &[&str]) -> Option<String> {
-    if !code_ok(indicator) || countries.is_empty() || !countries.iter().all(|c| code_ok(c)) {
+    if !code_ok(indicator) || !countries.iter().all(|c| code_ok(c)) {
         return None;
     }
-    Some(format!("{BASE}/{indicator}/{}", countries.join("/")))
+    Some([&[BASE, indicator], countries].concat().join("/"))
 }
 
 /// Country code -> (year, value), oldest first.
@@ -61,7 +62,7 @@ mod tests {
     fn urls() {
         assert_eq!(url("NGDP_RPCH", &["NZL", "EURO"]).unwrap(), "https://www.imf.org/external/datamapper/api/v1/NGDP_RPCH/NZL/EURO");
         assert!(url("X/..", &["NZL"]).is_none());
-        assert!(url("X", &[]).is_none());
+        assert_eq!(url("X", &[]).unwrap(), "https://www.imf.org/external/datamapper/api/v1/X");
     }
 
     #[test]

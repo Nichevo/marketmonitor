@@ -1,6 +1,6 @@
-// The Economy page (F12), in four views of the same figures. BRIEF: where things stand in a few
+// The Economy page (F12), in five views of the same figures. BRIEF: where things stand in a few
 // lines, what you might have missed, and the key figures. FIGURES: every indicator as a tile.
-// COMPARE: eight economies side by side. BANKS: the central banks. Clicking any figure charts its whole history; a second
+// COMPARE: eight economies side by side. BANKS: the central banks. MAP: the world (world.ts). Clicking any figure charts its whole history; a second
 // one can be drawn with it. BRIEF and FIGURES also show the country's recent releases against
 // forecast, with how its currency and share market moved that day, and what is coming up.
 
@@ -11,16 +11,17 @@ import {
 import { api } from "./api";
 import { esc, miniChart, pct } from "./fmt";
 import { dayLabel, nzTime } from "./calendar";
+import { renderWorld } from "./world";
 import type { BanksPage, CentralBank, CompareRow, EconBrief, EconHistory, EconItem, EconRelease, EconSummary, EconTile, EconomyPage } from "./types";
 
 const COUNTRIES: [string, string][] = [["NZ", "New Zealand"], ["US", "United States"], ["AU", "Australia"], ["EU", "Euro area"], ["GB", "United Kingdom"], ["JP", "Japan"], ["CN", "China"], ["CA", "Canada"]];
 const RANGES: [string, number][] = [["2Y", 2], ["5Y", 5], ["10Y", 10], ["20Y", 20], ["MAX", 0]];
 const GROUPS = ["Rates", "Prices", "Jobs and growth", "Mood and spending", "Housing, trade and debt"];
-const VIEWS: [View, string][] = [["brief", "BRIEF"], ["figures", "FIGURES"], ["compare", "COMPARE"], ["banks", "BANKS"]];
+const VIEWS: [View, string][] = [["brief", "BRIEF"], ["figures", "FIGURES"], ["compare", "COMPARE"], ["banks", "BANKS"], ["map", "MAP"]];
 const short = (country: string) => (country === "GB" ? "UK" : country);
 const C = { navy: "#1e3a8a", amber: "#b45309", muted: "#5b6470", grid: "#eceee9", line: "#d0d4cc", up: "#0a7a3d", down: "#c2410c" };
 
-type View = "brief" | "figures" | "compare" | "banks";
+type View = "brief" | "figures" | "compare" | "banks" | "map";
 interface State { view: View; country: string; key: string; compare: string; range: string }
 
 function load(): State {
@@ -273,8 +274,11 @@ function outlookHtml(p: EconomyPage): string {
     <tbody>${rows.map((r) => `<tr><td>${esc(r.label)} <span class="muted">${esc(r.unit)}</span></td>${r.values.map((v, i) => cell(v, years[i])).join("")}</tr>`).join("")}</tbody></table></div>`;
 }
 
-export async function renderEconomy(el: HTMLElement, openSymbol: (symbol: string) => void, country?: string) {
+export async function renderEconomy(el: HTMLElement, openSymbol: (symbol: string) => void, country?: string, view?: View) {
   const st = load();
+  if (view) st.view = view;
+  // A country was asked for: the map isn't about one.
+  else if (country && st.view === "map") st.view = "brief";
   if (country && COUNTRIES.some((c) => c[0] === country)) st.country = country;
   if (!VIEWS.some((v) => v[0] === st.view)) st.view = "brief";
   el.innerHTML = `<div class="full"><section class="pane grow eco" id="p-eco">
@@ -305,16 +309,18 @@ export async function renderEconomy(el: HTMLElement, openSymbol: (symbol: string
   let fresh = new Set<string>();
   let grid: CompareRow[] | null = null;
   let banks: BanksPage | null = null;
-  const wide = () => st.view === "compare" || st.view === "banks";
+  const wide = () => st.view === "compare" || st.view === "banks" || st.view === "map";
   const all = new Map<string, EconTile>();
 
   const header = () => {
-    el.querySelectorAll<HTMLButtonElement>(".ec").forEach((b) => b.classList.toggle("on", b.dataset.c === st.country));
+    el.querySelectorAll<HTMLButtonElement>(".ec").forEach((b) => b.classList.toggle("on", b.dataset.c === st.country && st.view !== "map"));
     el.querySelectorAll<HTMLButtonElement>(".er").forEach((b) => b.classList.toggle("on", b.dataset.r === st.range));
     el.querySelectorAll<HTMLButtonElement>(".ev").forEach((b) => b.classList.toggle("on", b.dataset.v === st.view));
     bodyEl.classList.toggle("cmpview", wide());
+    // The map has its own buttons, so the header's don't apply.
+    el.querySelector("#p-eco")!.classList.toggle("mapping", st.view === "map");
   };
-  const refresh = () => { save(st); drawLeft(); fillCompare(); drawChart(chartEl, infoEl, st).catch((e) => { infoEl.textContent = String(e); }); };
+  const refresh = () => { save(st); drawLeft(); if (st.view === "map") return; fillCompare(); drawChart(chartEl, infoEl, st).catch((e) => { infoEl.textContent = String(e); }); };
   const pick = (key: string, second?: string) => {
     st.key = key;
     if (second !== undefined) st.compare = second;
@@ -322,6 +328,11 @@ export async function renderEconomy(el: HTMLElement, openSymbol: (symbol: string
     refresh();
   };
   const drawLeft = () => {
+    if (st.view === "map") {
+      // Drawn once, and left alone by the rest of the page.
+      if (!tilesEl.querySelector(".wm")) renderWorld(tilesEl, { openSymbol, openCountry: (c) => { st.country = c; st.view = "brief"; loadCountry().catch(oops); } }, () => tilesEl.isConnected && st.view === "map").catch(oops);
+      return;
+    }
     if (st.view === "compare") {
       tilesEl.innerHTML = grid ? compareHtml(grid, st) : `<div class="empty">Reading the figures…</div>`;
       tilesEl.querySelectorAll<HTMLElement>("td[data-k]").forEach((x) => (x.onclick = () => {
@@ -423,7 +434,7 @@ export async function renderEconomy(el: HTMLElement, openSymbol: (symbol: string
   const oops = (e: unknown) => { el.querySelector("#eco-note")!.textContent = String(e); };
   // Every country's tiles, for the second line's list.
   Promise.all(COUNTRIES.filter((c) => c[0] !== st.country).map((c) => api.economy(c[0]))).then((ps) => { ps.forEach((p) => p.tiles.forEach((t) => all.set(t.key, t))); fillCompare(); }).catch(() => undefined);
-  el.querySelectorAll<HTMLButtonElement>(".ec").forEach((b) => (b.onclick = () => { st.country = b.dataset.c!; loadCountry().catch(oops); }));
+  el.querySelectorAll<HTMLButtonElement>(".ec").forEach((b) => (b.onclick = () => { st.country = b.dataset.c!; if (st.view === "map") st.view = "brief"; loadCountry().catch(oops); }));
   el.querySelectorAll<HTMLButtonElement>(".er").forEach((b) => (b.onclick = () => { st.range = b.dataset.r!; header(); refresh(); }));
   el.querySelectorAll<HTMLButtonElement>(".ev").forEach((b) => (b.onclick = () => {
     st.view = b.dataset.v as View;

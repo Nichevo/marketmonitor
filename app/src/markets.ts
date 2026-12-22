@@ -9,7 +9,7 @@ import { drawSwarm } from "./swarm";
 import type { GridRow, MarketName, MarketView, MemberRow, PrivateRow, PrivateView, SectorSum } from "./types";
 
 /** The pages that share a market and a period. */
-export type MarketPage = "mkt" | "heat" | "sect" | "health" | "rot" | "find";
+export type MarketPage = "mkt" | "heat" | "value" | "sect" | "race" | "health" | "rot" | "find";
 export type Hooks = { openSymbol: (s: string) => void; setStatus: (m: string) => void; show: (page: MarketPage) => void };
 
 export const PERIODS = ["1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y"];
@@ -88,7 +88,9 @@ export function breadth(up: number, down: number): string {
 const TABS: [MarketPage, string, string][] = [
   ["mkt", "COMPANIES", "The companies in this market and what moved it (MKT)"],
   ["heat", "HEAT MAP", "Every company as a box: size is weight, colour is its move (HEAT)"],
+  ["value", "VALUE MAP", "Every company by its P/E and expected growth: cheap and growing in one corner (VALUE)"],
   ["sect", "SECTORS", "Sector totals, their companies, and private ones (SECT)"],
+  ["race", "RACE", "How the sectors have changed places (RACE)"],
   ["health", "HEALTH", "How many companies are behind the move (HEALTH)"],
   ["rot", "ROTATION", "Which sectors are gaining or losing ground (ROT)"],
   ["find", "FIND", "Look through every company in every market (FIND)"],

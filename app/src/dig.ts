@@ -1,4 +1,4 @@
-// One share looked into, on four tabs. WHY: what was behind its move. PEERS: beside its closest
+// One share looked into, on five tabs (the fifth, DAYS, is in days.ts). WHY: what was behind its move. PEERS: beside its closest
 // rivals. INS: what insiders and analysts did. MOVE: how far option prices say it could go.
 // And ALERT: price levels to be told about, what else to be told about, and past alerts.
 
@@ -7,7 +7,7 @@ import { ago, dateStr, esc, pct, price, resolveSymbol, tone } from "./fmt";
 import { PERIODS, PERIOD_WORDS, bar, bare, keep, money, p1, pts, share, t1 } from "./markets";
 import type { AlertsView, Fixed, MoveView, PeersView, PeopleView, PeerRow, Reason, WhyView } from "./types";
 
-export type DigPage = "why" | "peers" | "people" | "move" | "alerts";
+export type DigPage = "why" | "peers" | "people" | "move" | "days" | "alerts";
 export type DigHooks = { openSymbol: (s: string) => void; setStatus: (m: string) => void; show: (page: DigPage) => void; openCompany: (s: string) => void; fixed: Fixed[] };
 
 /** The share and period the pages are on, kept between visits. */
@@ -22,22 +22,26 @@ const TABS: [DigPage, string, string][] = [
   ["peers", "PEERS", "Beside its closest rivals, private ones included (PEERS)"],
   ["people", "INSIDERS + ANALYSTS", "Directors' and officers' trades, and analysts' changes (INS)"],
   ["move", "EXPECTED MOVE", "How far option prices say it could go, and on its results (MOVE)"],
+  ["days", "YEAR BY DAY", "Every day of its last years as a coloured square, and how each month usually goes (DAYS)"],
 ];
 
-const day = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-NZ", { timeZone: "UTC", day: "numeric", month: "short", year: "2-digit" });
+export const day = (iso: string) => new Date(iso + "T00:00:00Z").toLocaleDateString("en-NZ", { timeZone: "UTC", day: "numeric", month: "short", year: "2-digit" });
 const size = (x: number, d = 1) => `${Math.abs(x * 100).toFixed(d)}%`;
-const shell = (page: DigPage, extra: string, body: string, foot: string) => `<div class="cg-page mk-page dg-page dg-${page}">
-  <div class="cg-bar"><input class="dg-sym" spellcheck="false" title="Type a share and press Enter" value="${esc(D.symbol)}"/><span class="mk-tabs">${TABS.map(([k, n, help]) => `<button class="tool dg-tab ${k === page ? "on" : ""}" data-t="${k}" title="${help}">${n}</button>`).join("")}</span><span class="sep"></span><button class="tool dg-chart">CHART</button><button class="tool dg-co">COMPANY</button>${extra}<span class="mk-sum"></span></div>
+/** An index, currency or coin rather than a company: only DAYS works for those. */
+export const MARKET = /[\^=]|-USD$|\.NYB$/;
+export const shell = (page: DigPage, extra: string, body: string, foot: string) => `<div class="cg-page mk-page dg-page dg-${page}">
+  <div class="cg-bar"><input class="dg-sym" spellcheck="false" title="Type a share and press Enter" value="${esc(D.symbol)}"/><span class="mk-tabs">${TABS.filter(([k]) => k === "days" || !MARKET.test(D.symbol)).map(([k, n, help]) => `<button class="tool dg-tab ${k === page ? "on" : ""}" data-t="${k}" title="${help}">${n}</button>`).join("")}</span><span class="sep"></span><button class="tool dg-chart">CHART</button>${MARKET.test(D.symbol) ? "" : `<button class="tool dg-co">COMPANY</button>`}${extra}<span class="mk-sum"></span></div>
   <div class="mk-body mk-half"><div class="empty">${body}</div></div><div class="cg-foot muted">${foot}</div></div>`;
 
-function bind(el: HTMLElement, hooks: DigHooks, again: () => void) {
+export function bind(el: HTMLElement, hooks: DigHooks, again: () => void) {
   el.querySelectorAll<HTMLButtonElement>(".dg-tab").forEach((b) => (b.onclick = () => hooks.show(b.dataset.t as DigPage)));
   el.querySelector<HTMLButtonElement>(".dg-chart")!.onclick = () => hooks.openSymbol(D.symbol);
-  el.querySelector<HTMLButtonElement>(".dg-co")!.onclick = () => hooks.openCompany(D.symbol);
+  const co = el.querySelector<HTMLButtonElement>(".dg-co");
+  if (co) co.onclick = () => hooks.openCompany(D.symbol);
   const input = el.querySelector<HTMLInputElement>(".dg-sym")!;
   input.onkeydown = (e) => { if (e.key === "Enter" && input.value.trim()) { digSymbol(resolveSymbol(input.value.trim(), hooks.fixed)); again(); } };
 }
-const pane = (code: string, title: string, note: string, body: string, cls = "mk-grow", key = code) => `<section class="pane ${cls}"><header><span class="code">${code}</span><span class="title">${title}</span><span class="sp"></span><span class="muted">${note}</span></header><div class="body" data-keep="${key}">${body}</div></section>`;
+export const pane = (code: string, title: string, note: string, body: string, cls = "mk-grow", key = code) => `<section class="pane ${cls}"><header><span class="code">${code}</span><span class="title">${title}</span><span class="sp"></span><span class="muted">${note}</span></header><div class="body" data-keep="${key}">${body}</div></section>`;
 const opens = (el: HTMLElement, hooks: DigHooks) => el.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => (r.onclick = () => hooks.openSymbol(r.dataset.s!)));
 
 // ── Why ──────────────────────────────────────────────────────────────────

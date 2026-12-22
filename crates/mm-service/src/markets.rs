@@ -17,7 +17,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const LIST_KEEP: i64 = 7 * 86_400;
-const STARTS_KEEP: i64 = 12 * 3_600;
+pub(crate) const STARTS_KEEP: i64 = 12 * 3_600;
 const QUOTES_KEEP: i64 = 60;
 const PARALLEL: usize = 4;
 /// Everything without a sector label (funds, a few trusts).
@@ -174,6 +174,8 @@ pub struct MemberRow {
     pub elsewhere: bool,
     pub pe: Option<f64>,
     pub forward_pe: Option<f64>,
+    /// Earnings growth analysts expect.
+    pub growth: Option<f64>,
     pub dividend_yield: Option<f64>,
     pub place52: Option<f64>,
     pub vs200: Option<f64>,
@@ -239,7 +241,7 @@ pub struct GridRow {
 }
 
 /// Whether Yahoo refused because its cookie and crumb ran out.
-fn signed_out(e: &anyhow::Error) -> bool {
+pub(crate) fn signed_out(e: &anyhow::Error) -> bool {
     matches!(e.downcast_ref::<SourceError>(), Some(SourceError::Status { status: 401 | 403, .. }))
 }
 
@@ -366,6 +368,7 @@ fn view(def: &Def, s: &Saved, period: &str, error: Option<String>) -> MarketView
                 elsewhere: ELSEWHERE.contains(&q.symbol.as_str()),
                 pe: q.pe,
                 forward_pe: q.forward_pe,
+                growth: crate::finder::expected_growth(q.pe, q.forward_pe),
                 dividend_yield: q.dividend_yield,
                 place52: match (q.price, q.low52, q.high52) {
                     (Some(p), Some(l), Some(h)) if h > l => Some(((p - l) / (h - l)).clamp(0.0, 1.0)),

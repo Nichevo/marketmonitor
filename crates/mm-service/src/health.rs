@@ -4,7 +4,7 @@
 use crate::markets::{analyse, change_of, def_for, Def, Saved, DEFS, OTHER};
 use crate::Service;
 use anyhow::{anyhow, Result};
-use mm_core::breadth::{self, corner, trail, verdict, History, Spot, NEAR};
+use mm_core::breadth::{self, corner, race, trail, verdict, History, Race, Spot, NEAR};
 use mm_core::market::{period_index, PERIODS};
 use serde::Serialize;
 
@@ -77,6 +77,16 @@ pub struct RotationView {
     pub short: usize,
     pub long: usize,
     pub sectors: Vec<RotationSector>,
+    pub quotes_at: i64,
+    pub error: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct RaceView {
+    pub symbol: String,
+    pub label: String,
+    /// None until there is enough history.
+    pub race: Option<Race>,
     pub quotes_at: i64,
     pub error: Option<String>,
 }
@@ -193,6 +203,14 @@ impl Service {
         let short = short.clamp(1, long - 1);
         let (def, s, e) = self.market_now(symbol).await?;
         Ok(rotation(def, &s, short, long, e))
+    }
+
+    /// How a market's sectors changed places over the last `weeks`, every `step` weeks.
+    pub async fn sector_race(&self, symbol: &str, weeks: usize, step: usize) -> Result<RaceView> {
+        let (def, s, error) = self.market_now(symbol).await?;
+        // The history can be a week or so short of the longest stretch.
+        let weeks = weeks.min(s.hist.weeks.len().saturating_sub(1));
+        Ok(RaceView { symbol: def.symbol.into(), label: def.label.into(), race: race(&s.hist, weeks, step, OTHER), quotes_at: s.quotes_at, error })
     }
 }
 

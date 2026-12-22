@@ -381,17 +381,22 @@ impl Service {
         let _ = s.mark_fetch(WM_MARK, 0);
     }
 
-    /// Downloads the IMF outlook for every country once a week (it changes in April and October).
+    /// Downloads the IMF outlook once a week (it changes in April and October): every country, for
+    /// the map, or only the page's own when that fails.
     pub async fn sync_outlook(&self) -> usize {
         let now = Utc::now().timestamp();
         let codes: Vec<&str> = COUNTRIES.iter().filter_map(|c| imf_code(c.0)).collect();
         let mut n = 0;
         for (m, _, _) in IMF_MEASURES {
-            let key = format!("imf:{m}");
+            let key = format!("imfw:{m}");
             if self.store().blob(&key).ok().flatten().is_some_and(|(at, _)| now - at < 7 * 86_400) {
                 continue;
             }
-            match imf::fetch(&self.client, m, &codes).await {
+            let got = match imf::fetch(&self.client, m, &[]).await {
+                Ok(y) if y.contains_key("NZL") => Ok(y),
+                _ => imf::fetch(&self.client, m, &codes).await,
+            };
+            match got {
                 Ok(y) => {
                     if let Ok(j) = serde_json::to_string(&y) {
                         let _ = self.store().put_blob(&key, now, &j);
@@ -408,11 +413,19 @@ impl Service {
         n
     }
 
+    /// A saved IMF measure by country (`imf:` holds the page's own countries from older versions).
+    pub(crate) fn imf_saved(&self, measure: &str) -> Option<imf::Yearly> {
+        ["imfw", "imf"].iter().find_map(|k| {
+            let (_, j) = self.store().blob(&format!("{k}:{measure}")).ok().flatten()?;
+            serde_json::from_str(&j).ok()
+        })
+    }
+
     fn outlook(&self, country: &str, from: i32, to: i32) -> Vec<OutlookRow> {
         let Some(code) = imf_code(country) else { return vec![] };
         let saved: Vec<Option<imf::Yearly>> = IMF_MEASURES
             .iter()
-            .map(|(m, _, _)| self.store().blob(&format!("imf:{m}")).ok().flatten().and_then(|(_, j)| serde_json::from_str(&j).ok()))
+            .map(|(m, _, _)| self.imf_saved(m))
             .collect();
         let measures: Vec<Measure> =
             IMF_MEASURES.iter().zip(&saved).map(|((_, l, u), y)| (*l, *u, y.as_ref().and_then(|y| y.get(code)))).collect();

@@ -11,8 +11,11 @@ import { renderCongress, renderCongressBox } from "./congress";
 import { renderAfter } from "./after";
 import { M, PERIODS, save as saveMarket, pickMarket, range52, renderMarketPage, renderSectorPage, type MarketPage } from "./markets";
 import { renderHeatPage } from "./heat";
+import { renderValuePage } from "./valuemap";
+import { renderRacePage } from "./race";
+import { renderDays } from "./days";
 import { askFinder, renderFindPage, renderHealthPage, renderRotationPage } from "./health";
-import { digSymbol, renderAlerts, renderMove, renderPeers, renderPeople, renderWhy, startAlert, D, type DigPage } from "./dig";
+import { MARKET, digSymbol, renderAlerts, renderMove, renderPeers, renderPeople, renderWhy, startAlert, D, type DigPage } from "./dig";
 import { destroyG2, g2Open, g2Pane, g2State, g2Style, mountG2, setG2 } from "./chart2";
 import { renderRegimeBox, renderRisk } from "./models";
 import { getFeed, renderNewsPane, renderNewsView } from "./news";
@@ -314,7 +317,7 @@ const fixedSymbols = () => [...(S.info?.markets ?? []), ...(S.info?.macro_board 
 /** One share's WHY, PEERS, INS or MOVE page; with nothing typed, for the share on the chart. */
 function openDig(typed: string, page: DigPage) {
   const sym = typed.trim() ? resolveSymbol(typed.trim(), fixedSymbols()) : S.symbol;
-  if (/[\^=]|-USD$|\.NYB$/.test(sym)) {
+  if (page !== "days" && MARKET.test(sym)) {
     if (typed.trim() || page !== "why") return setStatus(`${label(sym)} is not a company. Type a share, such as ${page.toUpperCase()} NVDA.`);
     return openMarket(sym);
   }
@@ -330,6 +333,8 @@ let riskTab: "corr" | "mix" | "vs" | undefined;
 
 /** The country asked for with ECON US, for the next Economy page. */
 let ecoCountry = "";
+/** The view asked for with MAP. */
+let ecoView: "map" | undefined;
 
 function show(v: View) {
   S.view = v;
@@ -351,15 +356,17 @@ function show(v: View) {
   else if (v === "risk") { renderRisk(el, { openSymbol, setStatus }, riskLists(), S.list, riskTab).catch((e) => setStatus(String(e))); riskTab = undefined; }
   else if (v === "mkt") renderMarketPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
   else if (v === "heat") renderHeatPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
+  else if (v === "value") renderValuePage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
+  else if (v === "race") renderRacePage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
   else if (v === "sect") renderSectorPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
   else if (v === "health") renderHealthPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
   else if (v === "rot") renderRotationPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
   else if (v === "find") renderFindPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
-  else if (v === "why" || v === "peers" || v === "people" || v === "move" || v === "alerts") {
-    const draw = { why: renderWhy, peers: renderPeers, people: renderPeople, move: renderMove, alerts: renderAlerts }[v];
+  else if (v === "why" || v === "peers" || v === "people" || v === "move" || v === "days" || v === "alerts") {
+    const draw = { why: renderWhy, peers: renderPeers, people: renderPeople, move: renderMove, days: renderDays, alerts: renderAlerts }[v];
     draw(el, { openSymbol, setStatus, show, openCompany, fixed: fixedSymbols() }).catch((e) => setStatus(String(e)));
   }
-  else if (v === "eco") { renderEconomy(el, openSymbol, ecoCountry || undefined).catch((e) => setStatus(String(e))); ecoCountry = ""; }
+  else if (v === "eco") { renderEconomy(el, openSymbol, ecoCountry || undefined, ecoView).catch((e) => setStatus(String(e))); ecoCountry = ""; ecoView = undefined; }
   else renderHelp(el);
   renderTape();
 }
@@ -530,6 +537,7 @@ async function contextMenu(e: MouseEvent) {
     items.push([`Open chart`, () => openSymbol(sym)]);
     if (!/[\^=]|-USD$|\.NYB$/.test(sym)) items.push([`Company details`, () => openCompany(sym)], [`Why did it move?`, () => openDig(sym, "why")], [`Closest rivals`, () => openDig(sym, "peers")], [`Insiders and analysts`, () => openDig(sym, "people")], [`Expected move`, () => openDig(sym, "move")]);
     if (/^\^|^(ES|NQ)=F$|^000300\.SS$/.test(sym) && sym !== "^VIX") items.push([`Companies in this market`, () => openMarket(sym)]);
+    items.push([`Year by day`, () => openDig(sym, "days")]);
     const pinned = S.pins.find((p) => p.symbol === sym);
     items.push(pinned
       ? [`Unpin from side panel`, async () => { await api.removePin(pinned.id); S.pins = await api.pins(); setStatus(`Unpinned ${sym}`); }]
@@ -1114,6 +1122,10 @@ function renderHelp(el: HTMLElement) {
     ["SECT / SECT NZX 50", "Sectors: totals up or down over a period, the companies in each, and private companies beside them"],
     ["HEAT / HEAT S&P 500", "A box for every company, grouped by sector: bigger means more weight, green is up, orange is down"],
     ["CONTRIB / CONTRIB NZX 50", "How the biggest risers and fallers add up to the index's move, as bars"],
+    ["VALUE / VALUE NZX 50", "Every company by its P/E and the growth analysts expect: cheap and growing is the bottom right corner"],
+    ["RACE / RACE S&P 500", "How the sectors changed places over 3 months to 2 years"],
+    ["DAYS NVDA / DAYS NZX 50", "Every day of the last years as a coloured square, with each month's move and how it usually goes"],
+    ["MAP", "The world coloured by share markets, inflation, growth, unemployment, debt or interest rates"],
     ["SWARM / SWARM S&P 500", "Every company as a dot, by sector and by how far it moved; bigger dots weigh more in the index"],
     ["HEALTH / HEALTH NZX 50", "Whether most companies or only a few are behind a market's rise or fall, over two years, for every market"],
     ["ROT / ROT S&P 500", "Sector rotation: which sectors are gaining or losing ground on their market"],
@@ -1225,6 +1237,10 @@ async function run(raw: string) {
       case "SECT": case "SECTOR": case "SECTORS": case "PRIVATE": return U.trim() ? openMarket(arg.trim(), "sect") : show("sect");
       case "HEAT": case "HEATMAP": case "TREEMAP": return U.trim() ? openMarket(arg.trim(), "heat") : show("heat");
       case "CONTRIB": case "WATERFALL": M.push = "company"; saveMarket(); return U.trim() ? openMarket(arg.trim()) : show("mkt");
+      case "VALUE": case "VALUEMAP": return U.trim() ? openMarket(arg.trim(), "value") : show("value");
+      case "RACE": case "RANKING": return U.trim() ? openMarket(arg.trim(), "race") : show("race");
+      case "DAYS": case "YEARS": case "SEASONS": return openDig(arg, "days");
+      case "MAP": case "WORLD": ecoView = "map"; return show("eco");
       case "SWARM": case "BEESWARM": M.swarm = true; saveMarket(); return U.trim() ? openMarket(arg.trim(), "sect") : show("sect");
       case "HEALTH": case "BREADTH": return U.trim() ? openMarket(arg.trim(), "health") : show("health");
       case "ROT": case "ROTATION": return U.trim() ? openMarket(arg.trim(), "rot") : show("rot");

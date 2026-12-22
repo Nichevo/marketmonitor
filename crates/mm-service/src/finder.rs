@@ -57,7 +57,7 @@ pub(crate) fn facts(m: &Share, rates: &HashMap<String, f64>, now: i64) -> Facts 
         value_usd: q.market_cap.zip(usd(rates, q.currency.as_deref())).map(|(v, k)| v * k),
         pe: q.pe,
         forward_pe: q.forward_pe,
-        growth: q.pe.zip(q.forward_pe).map(|(a, b)| a / b - 1.0),
+        growth: expected_growth(q.pe, q.forward_pe),
         price_to_book: q.price_to_book,
         dividend_yield: q.dividend_yield,
         place52: match (q.price, q.low52, q.high52) {
@@ -71,6 +71,12 @@ pub(crate) fn facts(m: &Share, rates: &HashMap<String, f64>, now: i64) -> Facts 
         volume_x: q.volume.zip(q.avg_volume).map(|(v, a)| v / a),
         results_days: q.results_at.map(|t| (t - now) as f64 / 86_400.0).filter(|d| *d > -0.5).map(|d| d.max(0.0)),
     }
+}
+
+/// Earnings growth analysts expect: the P/E on past earnings against that on expected ones.
+pub(crate) fn expected_growth(pe: Option<f64>, forward_pe: Option<f64>) -> Option<f64> {
+    let (a, b) = (pe.filter(|x| *x > 0.0)?, forward_pe.filter(|x| *x > 0.0)?);
+    Some(a / b - 1.0)
 }
 
 impl Service {

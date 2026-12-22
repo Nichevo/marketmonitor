@@ -145,6 +145,50 @@ pub fn corner(s: &Spot) -> &'static str {
     }
 }
 
+/// Sectors placed against each other again and again over a stretch.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Race {
+    /// The moment the stretch starts, and each moment the order is taken.
+    pub start: i64,
+    pub times: Vec<i64>,
+    /// The market's own change since the start at each moment.
+    pub market: Vec<f64>,
+    /// First the one that is first now.
+    pub runners: Vec<Runner>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Runner {
+    pub sector: String,
+    /// Change since the start, and the place that gives it (1 = best), at each moment.
+    pub change: Vec<f64>,
+    pub place: Vec<usize>,
+}
+
+/// The order of the sectors by their change since `weeks` ago, taken every `step` weeks up to
+/// now. None when the history is too short. `skip` names a group that isn't a sector.
+pub fn race(h: &History, weeks: usize, step: usize, skip: &str) -> Option<Race> {
+    let step = step.max(1);
+    let last = h.weeks.len().checked_sub(1)?;
+    let start = last.checked_sub(weeks)?;
+    let mut at: Vec<usize> = (0..).map_while(|k| last.checked_sub(k * step)).take_while(|i| *i > start).collect();
+    at.reverse();
+    let since = |p: &[f64]| -> Option<Vec<f64>> {
+        let from = *p.get(start).filter(|x| **x > 0.0)?;
+        at.iter().map(|i| Some(p.get(*i)? / from - 1.0)).collect()
+    };
+    let mut runners: Vec<Runner> = h.sectors.iter().filter(|s| s.0 != skip).filter_map(|(s, p)| Some(Runner { sector: s.clone(), change: since(p)?, place: vec![] })).collect();
+    for k in 0..at.len() {
+        let mut order: Vec<usize> = (0..runners.len()).collect();
+        order.sort_by(|a, b| runners[*b].change[k].total_cmp(&runners[*a].change[k]));
+        for (place, i) in order.into_iter().enumerate() {
+            runners[i].place.push(place + 1);
+        }
+    }
+    runners.sort_by_key(|r| r.place.last().copied());
+    (!at.is_empty() && !runners.is_empty()).then_some(Race { start: h.weeks[start], times: at.iter().map(|i| h.weeks[*i]).collect(), market: since(&h.market)?, runners })
+}
+
 /// Whether many companies made the move or only a few. `change` is the market's move, `average`
 /// the plain average company's, `up` and `down` how many rose and fell.
 pub fn verdict(change: f64, average: f64, up: usize, down: usize) -> &'static str {
@@ -171,6 +215,29 @@ mod tests {
     use super::*;
 
     const LAST: i64 = 1_936_641_600;
+
+    #[test]
+    fn sectors_change_places() {
+        let h = History {
+            weeks: (0..9).collect(),
+            market: vec![100.0; 9],
+            // One jumps early, one climbs all the way.
+            sectors: vec![
+                ("Early".into(), vec![50.0, 100.0, 120.0, 120.0, 120.0, 120.0, 120.0, 120.0, 120.0]),
+                ("Steady".into(), (0..9).map(|i| 100.0 + 5.0 * (i as f64 - 1.0)).collect()),
+                ("Other".into(), vec![1.0; 9]),
+            ],
+            ..Default::default()
+        };
+        let r = race(&h, 7, 2, "Other").unwrap();
+        assert_eq!((r.start, r.times.as_slice()), (1, [2, 4, 6, 8].as_slice()));
+        assert_eq!(r.runners[0].sector, "Steady");
+        assert_eq!(r.runners[0].place, [2, 2, 1, 1]);
+        assert_eq!(r.runners[1].place, [1, 1, 2, 2]);
+        assert!((r.runners[1].change[3] - 0.2).abs() < 1e-9);
+        assert_eq!(race(&h, 9, 1, "Other"), None);
+        assert_eq!(race(&History::default(), 4, 1, ""), None);
+    }
 
     /// Made-up closes for `n` days to LAST, `f` giving the price on each.
     fn bars(n: usize, f: impl Fn(usize) -> f64) -> Vec<(i64, f64)> {

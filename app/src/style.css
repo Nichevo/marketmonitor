@@ -755,3 +755,55 @@ table.t td.dg-wrap .hl-tag { font-size: 10px; }
 .mk-52 i.d { background: var(--down); width: 4px; }
 .wl-yr { display: block; height: 8px; padding-top: 3px; line-height: 0; }
 .wl-yr .mk-52 i { top: -2px; height: 7px; }
+
+/* Value map, ranking race, year by day and world map */
+.vm-good { fill: var(--up-bg); opacity: 0.55; }
+.vm-zone { fill: var(--faint); font-size: 10px; font-weight: 700; pointer-events: none; }
+.vm-zone.good { fill: var(--up); }
+.vm-dot { fill: var(--navy); fill-opacity: 0.45; stroke: #fff; stroke-width: 0.8; }
+.vm-dot.good { fill: var(--up); fill-opacity: 0.75; }
+.vm-dot.off { fill-opacity: 0.2; }
+.vm-dot.mine { stroke: #14171a; stroke-width: 1.8; }
+.vm-dot.dim { opacity: 0.12; }
+.vm-sec { font: inherit; border: 1px solid var(--line); background: #fff; height: 18px; }
+.vm text { font-size: 10px; pointer-events: none; }
+.rc-s { cursor: pointer; }
+.rc-s text { font-size: 12px; }
+.rc-line { fill: none; stroke-width: 2; opacity: 0.45; }
+.rc-hit { fill: none; stroke: transparent; stroke-width: 14; }
+.rc-s circle { stroke: #fff; stroke-width: 1; }
+.rc-s.u .rc-line { stroke: var(--up); } .rc-s.u circle, .rc-s.u .rc-mv { fill: var(--up); }
+.rc-s.d .rc-line { stroke: var(--down); } .rc-s.d circle, .rc-s.d .rc-mv { fill: var(--down); }
+.rc-s.s .rc-line { stroke: #9aa1aa; } .rc-s.s circle, .rc-s.s .rc-mv { fill: #6b7280; }
+.rc-s.strong .rc-line, .rc-s.on .rc-line { stroke-width: 4; opacity: 0.9; }
+.rc-s.strong text, .rc-s.on text { font-weight: 700; }
+.rc-s.dim { opacity: 0.18; }
+.rc-no { font-weight: 700; }
+.dy-year { font-weight: 700; font-size: 14px; }
+.dy-edge { fill: none; stroke: #6b7280; stroke-width: 1; }
+.dy rect:hover { stroke: #14171a; stroke-width: 1.5; }
+.dy-body { grid-template-columns: minmax(0, 1fr) minmax(630px, 0.6fr); }
+.dy-body > .mk-col { overflow: auto; }
+table.dy-m td, table.dy-m th { padding: 3px 4px; }
+.mapping .eco-body.cmpview { grid-template-rows: minmax(0, 1fr); }
+.mapping .eco-body .eco-right { display: none; }
+.mapping .eco-body.cmpview .eco-tiles { max-height: none; overflow: hidden; border-bottom: 0; }
+.mapping .er, .mapping header label, .mapping #eco-note, .mapping .ec + .sep, .mapping .er + .sep { display: none; }
+.wm { height: 100%; display: flex; flex-direction: column; gap: 6px; }
+.wm-bar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
+.wm-main { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 380px); gap: 8px; }
+.wm-map { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.wm-map svg { flex: 1; min-height: 0; width: 100%; }
+.wm-map path, .wm-map circle { stroke: #fff; stroke-width: 0.5; }
+.wm-map .none { fill: #fff; stroke: #b9beb4; }
+.wm-map .go { cursor: pointer; }
+.wm-map .lit { stroke: #14171a; stroke-width: 1.4; }
+.wm-foot { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; font-size: 11px; }
+.wm-key { gap: 10px; margin-left: 0; }
+.wm-key span { display: inline-flex; align-items: center; gap: 4px; }
+.wm-key i, .wm-none { display: inline-block; margin: 0 !important; }
+.wm-none { background: #fff; border: 1px solid #b9beb4; }
+.wm-list { overflow: auto; min-height: 0; border-left: 1px solid var(--line); }
+.wm-list tr.lit td { background: var(--sel); }
+.wm-chip { display: inline-block; width: 10px; height: 10px; margin-right: 6px; vertical-align: -1px; border: 1px solid var(--line); }
+@media (max-width: 1100px) { .wm-main { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1.4fr) minmax(0, 1fr); } }

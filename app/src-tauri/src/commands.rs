@@ -210,6 +210,24 @@ pub async fn sector_rotation(st: St<'_>, symbol: String, short: usize, long: usi
     st.svc.sector_rotation(&symbol, short, long).await.map_err(e)
 }
 
+/// How a market's sectors changed places over a stretch.
+#[tauri::command]
+pub async fn sector_race(st: St<'_>, symbol: String, weeks: usize, step: usize) -> Res<mm_service::health::RaceView> {
+    st.svc.sector_race(&symbol, weeks, step).await.map_err(e)
+}
+
+/// Every day of a symbol's last years, and how each month usually goes.
+#[tauri::command]
+pub async fn year_days(st: St<'_>, symbol: String) -> Res<mm_service::yeardays::DaysView> {
+    st.svc.year_days(&symbol).await.map_err(e)
+}
+
+/// Share markets and economic figures by country, for the Economy page's MAP view.
+#[tauri::command]
+pub async fn world_map(st: St<'_>, period: String) -> Res<mm_service::world::WorldView> {
+    Ok(st.svc.world_map(&period).await)
+}
+
 /// Companies in the downloaded markets that fit a typed question.
 #[tauri::command]
 pub async fn find_ideas(st: St<'_>, question: String) -> Res<mm_service::finder::FindView> {

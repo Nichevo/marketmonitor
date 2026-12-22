@@ -1,5 +1,6 @@
 //! Background work: fresh quotes every few seconds for markets that are open (every 15 minutes
-//! for closed ones), history top-ups every 30 minutes, the calendar, and move alerts.
+//! for closed ones), history top-ups every 30 minutes, prices for every other share mentioned,
+//! the calendar, and move alerts.
 
 use crate::AppState;
 use chrono::Utc;
@@ -17,6 +18,8 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     tauri::async_runtime::spawn(async move { quotes_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { history_loop(a, s).await });
+    let (a, s) = (app.clone(), st.clone());
+    tauri::async_runtime::spawn(async move { mentioned_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { economy_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
@@ -169,5 +172,33 @@ async fn history_loop(app: AppHandle, st: Arc<AppState>) {
             last_tidy = now;
         }
         tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+    }
+}
+
+/// Prices for every share any screen names (Congress, markets and sectors, news...). The first
+/// time through takes a few hours; after that it is mostly one request a share a day.
+async fn mentioned_loop(app: AppHandle, st: Arc<AppState>) {
+    // After the followed shares and the first market lists.
+    tokio::time::sleep(Duration::from_secs(120)).await;
+    loop {
+        let due = st.svc.mentioned_due(Utc::now().timestamp());
+        let mut wait = 10 * 60;
+        for (i, d) in due.iter().enumerate() {
+            if i % 25 == 0 {
+                let _ = app.emit("status", format!("Prices for every share mentioned: {} to go", due.len() - i));
+            }
+            match st.svc.sync_mentioned(d).await {
+                Ok(true) => {
+                    let _ = app.emit("history", &d.symbol);
+                }
+                Ok(false) => {}
+                Err(e) => {
+                    let _ = app.emit("status", format!("Prices for shares mentioned: {} to go, trying again in 15 minutes ({e})", due.len() - i));
+                    wait = 15 * 60;
+                    break;
+                }
+            }
+        }
+        tokio::time::sleep(Duration::from_secs(wait)).await;
     }
 }

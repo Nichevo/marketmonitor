@@ -13,7 +13,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
 /// Country, Yahoo symbol and name of its main share index.
-const INDEXES: &[(&str, &str, &str)] = &[
+pub(crate) const INDEXES: &[(&str, &str, &str)] = &[
     ("NZL", "^NZ50", "NZX 50"),
     ("AUS", "^AXJO", "ASX 200"),
     ("USA", "^GSPC", "S&P 500"),

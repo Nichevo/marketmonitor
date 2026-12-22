@@ -87,6 +87,10 @@ years, 5-minute for 60 days). After that only new bars are fetched. 5-minute bar
 days are folded into hourly bars to keep the file small. Settings → *Delete downloaded prices*
 starts afresh and keeps watchlists, pins and settings.
 
+Every share the screens name (Congress trades, index and sector members, shares in the news) gets
+the same history in the background, then its daily prices every day. The first time takes a few
+hours and a few GB.
+
 ## Data sources
 
 - Yahoo Finance chart and search endpoints (unofficial, free, may be delayed or change).

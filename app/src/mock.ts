@@ -291,6 +291,10 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "market_names": return MK_NAMES;
     case "market_view": return demoMarket(a.symbol, a.period);
     case "private_market": return demoPrivate(a.period);
+    case "market_health": return demoHealth(a.symbol, a.period);
+    case "health_board": return MK_NAMES.map((m) => demoHealth(m.symbol, a.period).row);
+    case "sector_rotation": return demoRotation(a.symbol, a.short, a.long);
+    case "find_ideas": return demoFind(a.question);
     case "sector_grid": return MK_NAMES.map((m) => { const v = demoMarket(m.symbol, a.period); return { symbol: m.symbol, label: m.label, change: v.index_change, sectors: v.sectors.map((s) => [s.sector, s.change]), quotes_at: v.quotes_at }; });
     case "correlations": return demoCorr(a.query);
     case "mix": return demoMix(a.query);
@@ -874,4 +878,44 @@ function demoPrivate(period: string): import("./types").PrivateView {
   });
   const { sectors, total } = demoSums(rows);
   return { companies: rows, sectors, total, fetched_at: NOW, error: null };
+}
+
+function demoBreadth(symbol: string): import("./types").BreadthHistory {
+  const r = rng(hash("hist" + symbol)), n = 100;
+  const walk = (lo: number, hi: number, from: number) => { let x = (lo + hi) / 2; return Array.from({ length: n }, (_, i) => { x = Math.min(hi, Math.max(lo, x + (r() - 0.5) * 0.12)); return i < from ? null : x; }); };
+  const path = (drift: number) => { let x = 100; return Array.from({ length: n }, (_, i) => { if (i) x *= 1 + drift + (r() - 0.5) * 0.03; return x; }); };
+  return { weeks: Array.from({ length: n }, (_, i) => NOW - (n - 1 - i) * 7 * 86400), above50: walk(0.15, 0.9, 10), above200: walk(0.3, 0.8, 41), highs: walk(0, 0.2, 52), lows: walk(0, 0.1, 52), market: path(0.002), equal: path(0.0012), sectors: MK_SECTORS.map((s) => [s, path(0.0015)]) };
+}
+function demoHealth(symbol: string, period: string): import("./types").HealthView {
+  const v = demoMarket(symbol, period), history = demoBreadth(symbol);
+  const part = (rows: import("./types").MemberRow[], test: (m: import("./types").MemberRow) => boolean) => rows.filter(test).length / Math.max(1, rows.length);
+  const stand = (rows: import("./types").MemberRow[]) => ({ count: rows.length, above50: part(rows, (m) => (m.vs200 ?? 0) > 0.03), above200: part(rows, (m) => (m.vs200 ?? 0) > 0), highs: rows.filter((m) => m.place52! > 0.95).length, lows: rows.filter((m) => m.place52! < 0.04).length });
+  const change = v.total.change ?? 0, up = change >= 0, share = (up ? v.total.up : v.total.down) / v.members.length;
+  const by = [...v.members].sort((a, b) => ((b.contribution ?? 0) - (a.contribution ?? 0)) * (up ? 1 : -1)).slice(0, 10);
+  return {
+    period, history, error: null, leaders: by.map((m) => [m.symbol, m.change]), leaders_points: by.reduce((a, m) => a + (m.contribution ?? 0), 0),
+    row: { symbol, label: v.label, change: v.index_change, average: v.average, up: v.total.up, down: v.total.down, above200_then: history.above200[86], verdict: `${share >= 0.6 ? "Broad" : share < 0.5 ? "Narrow" : "Mixed"} ${up ? "rise" : "fall"}`, quotes_at: NOW, ...stand(v.members) },
+    sectors: v.sectors.map((s) => ({ sector: s.sector, change: s.change, ...stand(v.members.filter((m) => m.sector === s.sector)) })),
+  };
+}
+function demoRotation(symbol: string, short: number, long: number): import("./types").RotationView {
+  const h = demoBreadth(symbol), v = demoMarket(symbol, "1D"), n = h.weeks.length;
+  const corner = (s: import("./types").Spot): import("./types").Corner => (s.long >= 0 ? (s.short >= 0 ? "leading" : "slipping") : s.short >= 0 ? "catching up" : "lagging");
+  const sectors = h.sectors.map(([sector, p]) => {
+    const lead = (i: number, k: number) => p[i] / p[i - k] / (h.market[i] / h.market[i - k]) - 1;
+    const trail = Array.from({ length: 9 }, (_, k) => n - 9 + k).map((i) => ({ t: h.weeks[i], long: lead(i, long), short: lead(i, short) }));
+    const now = corner(trail[8]), was = corner(trail[4]), s = v.sectors.find((x) => x.sector === sector);
+    return { sector, count: s?.count ?? 0, weight: s?.weight ?? 0, corner: now, was: was === now ? null : was, trail };
+  });
+  return { symbol, label: v.label, short, long, sectors: sectors.sort((a, b) => b.trail[8].long - a.trail[8].long), quotes_at: NOW, error: null };
+}
+/** Only the markets, sectors and yield of a question are read here; the app itself reads all of it. */
+function demoFind(question: string): import("./types").FindView {
+  const all = MK_NAMES.flatMap((k) => { const v = demoMarket(k.symbol, "1Y"), m = demoMarket(k.symbol, "1M"), d = demoMarket(k.symbol, "1D"), q = demoMarket(k.symbol, "3M");
+    return v.members.map((x, i): import("./types").Facts => ({ symbol: x.symbol, name: x.name, sector: x.sector, industry: x.industry, markets: [k.label], currency: x.currency, price: x.price, changes: [d.members[i].change, null, m.members[i].change, q.members[i].change, null, null, x.change, null, null], value_usd: (x.value ?? 0) * 0.6, pe: x.pe, forward_pe: x.forward_pe, growth: x.pe && x.forward_pe ? x.pe / x.forward_pe - 1 : null, price_to_book: 2, dividend_yield: x.dividend_yield, place52: x.place52, vs50: x.vs200, vs200: x.vs200, rating: 2, rating_text: x.rating, volume_x: 0.4 + ((i * 7) % 20) / 8, results_days: (i * 5) % 80 })); });
+  const parts = question.split(",").map((s) => s.trim()).filter(Boolean), low = parts.map((s) => s.toLowerCase());
+  const markets = MK_NAMES.filter((m) => low.includes(m.label.toLowerCase())).map((m) => m.label);
+  const least = Number(/yield > ([\d.]+)/.exec(question)?.[1] ?? 0) / 100;
+  const rows = all.filter((f) => (!markets.length || markets.includes(f.markets[0])) && (f.dividend_yield ?? 0) >= least && (!low.includes("above 200d") || f.vs200! > 0)).sort((a, b) => (least ? b.dividend_yield! - a.dividend_yield! : b.value_usd! - a.value_usd!));
+  return { rows: rows.slice(0, 300), found: rows.length, of: all.length, read: parts.length ? parts : ["every market"], problems: [], waiting: [], oldest: NOW - 3000 };
 }

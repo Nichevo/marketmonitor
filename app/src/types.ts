@@ -341,3 +341,30 @@ export interface PrivateRow {
 }
 export interface PrivateView { companies: PrivateRow[]; sectors: SectorSum[]; total: SectorSum; fetched_at: number; error: string | null }
 export interface GridRow { symbol: string; label: string; change: number | null; sectors: [string, number | null][]; quotes_at: number }
+
+/** Two years of weekly breadth; every list is as long as `weeks`. */
+export interface BreadthHistory {
+  weeks: number[]; above50: (number | null)[]; above200: (number | null)[]; highs: (number | null)[]; lows: (number | null)[];
+  market: number[]; equal: number[]; sectors: [string, number[]][];
+}
+export interface HealthRow {
+  symbol: string; label: string; count: number; change: number | null; average: number | null; up: number; down: number;
+  above50: number | null; above200: number | null; above200_then: number | null; highs: number; lows: number; verdict: string | null; quotes_at: number;
+}
+export interface SectorHealth { sector: string; count: number; change: number | null; above50: number | null; above200: number | null; highs: number; lows: number }
+export interface HealthView {
+  period: string; row: HealthRow; leaders: [string, number | null][]; leaders_points: number | null; sectors: SectorHealth[]; history: BreadthHistory; error: string | null;
+}
+export interface Spot { t: number; long: number; short: number }
+export type Corner = "leading" | "slipping" | "lagging" | "catching up";
+export interface RotationSector { sector: string; count: number; weight: number; corner: Corner; was: Corner | null; trail: Spot[] }
+export interface RotationView { symbol: string; label: string; short: number; long: number; sectors: RotationSector[]; quotes_at: number; error: string | null }
+/** What the idea finder knows about a company. Fractions, not percentages. */
+export interface Facts {
+  symbol: string; name: string; sector: string; industry: string | null; markets: string[]; currency: string | null; price: number | null;
+  /** 1D 1W 1M 3M 6M YTD 1Y 3Y 5Y */
+  changes: (number | null)[];
+  value_usd: number | null; pe: number | null; forward_pe: number | null; growth: number | null; price_to_book: number | null; dividend_yield: number | null;
+  place52: number | null; vs50: number | null; vs200: number | null; rating: number | null; rating_text: string | null; volume_x: number | null; results_days: number | null;
+}
+export interface FindView { rows: Facts[]; found: number; of: number; read: string[]; problems: string[]; waiting: string[]; oldest: number | null }

@@ -18,7 +18,7 @@ pub const SPARK_MAX: usize = 20;
 /// Symbols per quotes call (Yahoo takes at least 500; this keeps the address short).
 pub const QUOTE_MAX: usize = 200;
 
-const QUOTE_FIELDS: &str = "longName,shortName,sector,industry,marketCap,regularMarketPrice,regularMarketPreviousClose,regularMarketTime,trailingPE,forwardPE,dividendYield,fiftyTwoWeekHigh,fiftyTwoWeekLow,twoHundredDayAverage,averageAnalystRating,regularMarketVolume,averageDailyVolume3Month";
+const QUOTE_FIELDS: &str = "longName,shortName,sector,industry,marketCap,regularMarketPrice,regularMarketPreviousClose,regularMarketTime,trailingPE,forwardPE,dividendYield,fiftyTwoWeekHigh,fiftyTwoWeekLow,twoHundredDayAverage,averageAnalystRating,regularMarketVolume,averageDailyVolume3Month,fiftyDayAverage,priceToBook,earningsTimestampStart";
 
 /// A share's price and size, from the many-at-once quotes call.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -43,6 +43,13 @@ pub struct ShareQuote {
     pub rating: Option<String>,
     pub volume: Option<f64>,
     pub avg_volume: Option<f64>,
+    #[serde(default)]
+    pub avg50: Option<f64>,
+    #[serde(default)]
+    pub price_to_book: Option<f64>,
+    /// When the next results are due (or the last ones came out, once they have).
+    #[serde(default)]
+    pub results_at: Option<i64>,
 }
 
 /// A private company: Yahoo's estimated share price (from private share sales and funding
@@ -118,6 +125,9 @@ pub fn parse_quotes(text: &str) -> Result<Vec<ShareQuote>> {
                 rating: text_of(&q["averageAnalystRating"]),
                 volume: n("regularMarketVolume"),
                 avg_volume: positive("averageDailyVolume3Month"),
+                avg50: positive("fiftyDayAverage"),
+                price_to_book: positive("priceToBook"),
+                results_at: q["earningsTimestampStart"].as_i64(),
             })
         })
         .collect())
@@ -256,7 +266,7 @@ impl Session {
     }
 }
 
-/// Closes for up to [`SPARK_MAX`] symbols: `range` "1y" with `interval` "1d", or "5y" with "1wk".
+/// Closes for up to [`SPARK_MAX`] symbols: `range` "2y" with `interval` "1d", or "5y" with "1wk".
 pub async fn fetch_spark(client: &reqwest::Client, symbols: &[String], range: &str, interval: &str) -> Result<Closes> {
     let mut last = SourceError::NoData("closes".into());
     for host in HOSTS {

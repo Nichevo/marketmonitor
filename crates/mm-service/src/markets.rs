@@ -7,6 +7,7 @@ use crate::Service;
 use anyhow::{anyhow, Result};
 use chrono::Utc;
 use futures::stream::{self, StreamExt};
+use mm_core::breadth::{self, History};
 use mm_core::market::{breakdown, close_at, listed_sector, period_index, start_closes, weights, Breakdown, Input, SectorSum};
 use mm_sources::company::Session;
 use mm_sources::markets::{self as src, Closes, PrivateCompany, ShareQuote};
@@ -20,7 +21,7 @@ const STARTS_KEEP: i64 = 12 * 3_600;
 const QUOTES_KEEP: i64 = 60;
 const PARALLEL: usize = 4;
 /// Everything without a sector label (funds, a few trusts).
-const OTHER: &str = "Other";
+pub(crate) const OTHER: &str = "Other";
 
 /// Where an index's member list comes from.
 #[derive(Debug, Clone, Copy)]
@@ -35,9 +36,9 @@ enum List {
     Fixed(&'static [&'static str], &'static str),
 }
 
-struct Def {
-    symbol: &'static str,
-    label: &'static str,
+pub(crate) struct Def {
+    pub(crate) symbol: &'static str,
+    pub(crate) label: &'static str,
     list: List,
     /// An index fund whose ten biggest holdings give real weights.
     fund: Option<&'static str>,
@@ -49,7 +50,7 @@ const fn d(symbol: &'static str, label: &'static str, list: List, fund: Option<&
     Def { symbol, label, list, fund, by_price: false }
 }
 
-const DEFS: &[Def] = &[
+pub(crate) const DEFS: &[Def] = &[
     d("^NZ50", "NZX 50", List::Fixed(NZX50, "November 2026"), None),
     d("^GSPC", "S&P 500", List::Sp500, Some("IVV")),
     d("^AXJO", "ASX 200", List::Yahoo(200), Some("STW.AX")),
@@ -94,11 +95,14 @@ const STOXX50: &[&str] = &[
 /// market, so their whole value is left out of its totals (they still count in the move).
 const ELSEWHERE: &[&str] = &["ANZ.NZ", "WBC.NZ", "NEM.AX", "XYZ.AX", "AMC.AX", "NWS.AX", "RMD.AX", "LNW.AX", "JHX.AX", "FPH.AX", "MCY.AX", "MEL.AX", "0005.HK", "1299.HK"];
 
-/// Markets downloaded in the background, so their pages open at once and the sector grid fills.
-const KEEP_FRESH: &[&str] = &["^NZ50", "^GSPC", "^AXJO", "^FTSE", "^GDAXI", "^HSI", "^N225"];
+/// The order markets are downloaded in the background, so their pages open at once, the sector
+/// grid fills and the idea finder has something to look through.
+const KEEP_FRESH: &[&str] = &["^NZ50", "^GSPC", "^AXJO", "^FTSE", "^GDAXI", "^HSI", "^N225", "^STOXX50E", "^KS11", "^TWII", "000300.SS", "^NSEI", "^NDX", "^IXIC", "^DJI", "^SOX"];
+/// Parts of the US market, left out of the grid of sectors against markets.
+const US_PARTS: &[&str] = &["^NDX", "^IXIC", "^DJI", "^SOX"];
 
 /// The market behind a symbol: futures stand for their index.
-fn def_for(symbol: &str) -> Option<&'static Def> {
+pub(crate) fn def_for(symbol: &str) -> Option<&'static Def> {
     let s = match symbol {
         "ES=F" => "^GSPC",
         "NQ=F" => "^NDX",
@@ -119,34 +123,37 @@ pub fn market_names() -> Vec<MarketName> {
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct Share {
-    q: ShareQuote,
+pub(crate) struct Share {
+    pub(crate) q: ShareQuote,
     /// The close each period is measured from.
-    starts: [Option<f64>; 9],
+    pub(crate) starts: [Option<f64>; 9],
 }
 
 /// What is saved for a market (key `mk:SYMBOL`).
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct Saved {
-    index: Share,
-    members: Vec<Share>,
+pub(crate) struct Saved {
+    pub(crate) index: Share,
+    pub(crate) members: Vec<Share>,
     /// Real weights from an index fund, by symbol.
-    known: Vec<(String, f64)>,
+    pub(crate) known: Vec<(String, f64)>,
     /// Your own list from Settings, as it was when the members were last read.
     #[serde(default)]
-    own: String,
-    listed_at: i64,
-    starts_at: i64,
+    pub(crate) own: String,
+    pub(crate) listed_at: i64,
+    pub(crate) starts_at: i64,
     /// The latest price the periods were counted back from.
     #[serde(default)]
-    starts_from: i64,
-    quotes_at: i64,
+    pub(crate) starts_from: i64,
+    pub(crate) quotes_at: i64,
+    /// Two years of weekly breadth and sector paths.
+    #[serde(default)]
+    pub(crate) hist: History,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct SavedPrivate {
-    c: PrivateCompany,
-    starts: [Option<f64>; 9],
+pub(crate) struct SavedPrivate {
+    pub(crate) c: PrivateCompany,
+    pub(crate) starts: [Option<f64>; 9],
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -236,7 +243,7 @@ fn signed_out(e: &anyhow::Error) -> bool {
     matches!(e.downcast_ref::<SourceError>(), Some(SourceError::Status { status: 401 | 403, .. }))
 }
 
-fn change_of(s: &Share, period: usize) -> Option<f64> {
+pub(crate) fn change_of(s: &Share, period: usize) -> Option<f64> {
     let start = if period == 0 { s.q.prev_close } else { s.starts[period] };
     Some(s.q.price? / start.filter(|x| *x > 0.0)? - 1.0)
 }
@@ -275,7 +282,7 @@ fn listings(m: &[Share]) -> HashMap<&str, usize> {
     n
 }
 
-fn analyse(def: &Def, s: &Saved, period: usize) -> (Breakdown, Vec<f64>) {
+pub(crate) fn analyse(def: &Def, s: &Saved, period: usize) -> (Breakdown, Vec<f64>) {
     let n = listings(&s.members);
     let size: Vec<Option<f64>> = s.members.iter().map(|m| if def.by_price { m.q.price } else { m.q.market_cap.map(|c| c / n[m.q.name.as_str()] as f64) }).collect();
     let known: Vec<(usize, f64)> = s.known.iter().filter_map(|(k, w)| Some((s.members.iter().position(|m| m.q.symbol == *k)?, *w))).collect();
@@ -292,6 +299,18 @@ fn analyse(def: &Def, s: &Saved, period: usize) -> (Breakdown, Vec<f64>) {
         })
         .collect();
     (breakdown(&inputs), w)
+}
+
+/// Breadth and sector paths from the members' daily closes.
+fn weekly_history(def: &Def, s: &Saved, daily: &Closes, last: i64) -> History {
+    let (_, w) = analyse(def, s, 0);
+    let members: Vec<breadth::Member> = s
+        .members
+        .iter()
+        .zip(&w)
+        .filter_map(|(m, w)| Some(breadth::Member { sector: m.q.sector.as_deref().unwrap_or(OTHER), weight: *w, bars: daily.get(&m.q.symbol)? }))
+        .collect();
+    breadth::history(&members, last)
 }
 
 fn notes(def: &Def, s: &Saved) -> Vec<String> {
@@ -406,23 +425,23 @@ fn private_view(list: &[SavedPrivate], period: &str, fetched_at: i64, error: Opt
 }
 
 impl Service {
-    fn saved_market(&self, symbol: &str) -> Option<Saved> {
+    pub(crate) fn saved_market(&self, symbol: &str) -> Option<Saved> {
         let (_, j) = self.store().blob(&format!("mk:{symbol}")).ok().flatten()?;
         serde_json::from_str(&j).ok()
     }
 
-    fn saved_private(&self) -> Option<(i64, Vec<SavedPrivate>)> {
+    pub(crate) fn saved_private(&self) -> Option<(i64, Vec<SavedPrivate>)> {
         let (at, j) = self.store().blob("mk:private").ok().flatten()?;
         Some((at, serde_json::from_str(&j).ok()?))
     }
 
-    /// Daily closes for a year and weekly ones for five, for any number of symbols. Symbols that
+    /// Daily closes for two years and weekly ones for five, for any number of symbols. Symbols that
     /// fail are missing; an error only when nothing came.
-    async fn closes(&self, symbols: &[String]) -> Result<(Closes, Closes)> {
+    pub(crate) async fn closes(&self, symbols: &[String]) -> Result<(Closes, Closes)> {
         let jobs: Vec<(Vec<String>, bool)> = symbols.chunks(src::SPARK_MAX).flat_map(|c| [(c.to_vec(), true), (c.to_vec(), false)]).collect();
         let got: Vec<_> = stream::iter(jobs)
             .map(|(s, days)| async move {
-                let (range, interval) = if days { ("1y", "1d") } else { ("5y", "1wk") };
+                let (range, interval) = if days { ("2y", "1d") } else { ("5y", "1wk") };
                 (days, src::fetch_spark(&self.client, &s, range, interval).await)
             })
             .buffer_unordered(PARALLEL)
@@ -515,7 +534,7 @@ impl Service {
         }
         let last = s.members.iter().filter_map(|m| m.q.time).max().unwrap_or(now);
         // Also when a new trading day has begun since.
-        if now - s.starts_at >= STARTS_KEEP || last - s.starts_from > 18 * 3_600 {
+        if now - s.starts_at >= STARTS_KEEP || s.hist.weeks.is_empty() || last - s.starts_from > 18 * 3_600 {
             let (daily, weekly) = self.closes(&symbols).await?;
             for m in s.members.iter_mut().chain([&mut s.index]) {
                 let get = |c: &Closes| c.get(&m.q.symbol).cloned().unwrap_or_default();
@@ -534,6 +553,7 @@ impl Service {
                 let price = |k: &str| s.members.iter().find(|m| m.q.symbol == k).and_then(|m| m.q.price);
                 s.known = moved_on(NZX50_WEIGHTS, |k| Some(price(k)? / then(k)?));
             }
+            s.hist = weekly_history(def, s, &daily, last);
             s.starts_at = now;
             s.starts_from = last;
         }
@@ -541,7 +561,7 @@ impl Service {
     }
 
     /// Brings a market up to date and saves it. Returns what is saved with any error.
-    async fn update_market(&self, def: &Def) -> (Option<Saved>, Option<String>) {
+    pub(crate) async fn update_market(&self, def: &Def) -> (Option<Saved>, Option<String>) {
         let _one = self.markets.lock().await;
         let mut s = self.saved_market(def.symbol).unwrap_or_default();
         let mut error = None;
@@ -631,6 +651,7 @@ impl Service {
     pub fn sector_grid(&self, period: &str) -> Vec<GridRow> {
         let p = period_index(period);
         DEFS.iter()
+            .filter(|def| !US_PARTS.contains(&def.symbol))
             .filter_map(|def| {
                 let s = self.saved_market(def.symbol)?;
                 let (b, _) = analyse(def, &s, p);
@@ -651,7 +672,7 @@ impl Service {
         let now = Utc::now().timestamp();
         let mut n = 0;
         for symbol in KEEP_FRESH {
-            if self.saved_market(symbol).is_some_and(|s| now - s.starts_at < STARTS_KEEP) {
+            if self.saved_market(symbol).is_some_and(|s| now - s.starts_at < STARTS_KEEP && !s.hist.weeks.is_empty()) {
                 continue;
             }
             if let Some(def) = def_for(symbol) {
@@ -662,6 +683,7 @@ impl Service {
         if self.saved_private().is_none_or(|(at, _)| now - at >= STARTS_KEEP) {
             n += usize::from(self.update_private().await.1.is_none());
         }
+        n += usize::from(self.sync_usd().await);
         n
     }
 }

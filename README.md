@@ -29,6 +29,13 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Sectors** (`SECT`): what each sector gained or lost over the period, its best and worst company,
   the companies in it, private companies in the same line of business, and sectors compared
   across markets.
+- **Market health** (`HEALTH`): whether most companies or only a few are behind a rise or fall. The share
+  of companies above their 50- and 200-day averages over two years, the index against the average
+  company, and new highs and lows, for every market and sector.
+- **Sector rotation** (`ROT`): sectors placed by how they did against their market over a longer stretch
+  and lately: leading, slipping, lagging or catching up, with their path over the last weeks.
+- **Idea finder** (`FIND NZX, yield > 5, above 200d`): every company in the sixteen markets that fits
+  typed conditions, with ready-made ideas and saved searches.
 - **Tray and pinned panel**: closing the window keeps it in the tray. Pin charts (F6) to a narrow
   always-on-top panel (F7) docked to the right edge of the screen.
 - **Alerts**: a notification when a watchlist share moves 3% in a day (and 6%, 9%…).

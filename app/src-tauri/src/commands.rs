@@ -190,6 +190,31 @@ pub async fn sector_grid(st: St<'_>, period: String) -> Res<Vec<mm_service::mark
     tauri::async_runtime::spawn_blocking(move || svc.sector_grid(&period)).await.map_err(e)
 }
 
+/// How many companies are behind a market's move.
+#[tauri::command]
+pub async fn market_health(st: St<'_>, symbol: String, period: String) -> Res<mm_service::health::HealthView> {
+    st.svc.market_health(&symbol, &period).await.map_err(e)
+}
+
+/// Every downloaded market's health in a line.
+#[tauri::command]
+pub async fn health_board(st: St<'_>, period: String) -> Res<Vec<mm_service::health::HealthRow>> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.health_board(&period)).await.map_err(e)
+}
+
+/// Which sectors are gaining or losing ground on their market.
+#[tauri::command]
+pub async fn sector_rotation(st: St<'_>, symbol: String, short: usize, long: usize) -> Res<mm_service::health::RotationView> {
+    st.svc.sector_rotation(&symbol, short, long).await.map_err(e)
+}
+
+/// Companies in the downloaded markets that fit a typed question.
+#[tauri::command]
+pub async fn find_ideas(st: St<'_>, question: String) -> Res<mm_service::finder::FindView> {
+    Ok(st.svc.find_ideas(&question).await)
+}
+
 /// Calm / normal / stressed readings for the regime markets (workspace box).
 #[tauri::command]
 pub async fn regimes(st: St<'_>) -> Res<Vec<mm_service::models::RegimeRead>> {

@@ -3,6 +3,7 @@
 
 pub mod after;
 pub mod bars;
+pub mod breadth;
 pub mod brief;
 pub mod calendar;
 pub mod congress;
@@ -15,6 +16,7 @@ pub mod longview;
 pub mod market;
 pub mod models;
 pub mod report;
+pub mod screen;
 pub mod symbols;
 pub mod trend;
 

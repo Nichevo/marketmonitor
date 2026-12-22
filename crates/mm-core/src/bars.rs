@@ -59,9 +59,87 @@ pub fn fold(bars: &[Bar], secs: i64) -> Vec<Bar> {
     out
 }
 
+/// Daily bars closer together than this are for the same day. Real ones are a day apart, or a bit
+/// over half a day around a short holiday session on the futures markets.
+pub const SAME_DAY: i64 = 12 * 3600;
+
+/// Yahoo ends daily and monthly history with a bar for the latest trade, stamped with the time of
+/// that trade, often beside the real bar for the same day. Real bars start on a whole 5 minutes.
+fn is_live(b: &Bar) -> bool {
+    b.t.rem_euclid(300) != 0
+}
+
+/// Runs of bars that belong to one day or month: each real bar with the live ones after it.
+/// `near` is the closest two real bars can be and `far` the longest a day or month lasts.
+fn periods(bars: &[Bar], near: i64, far: i64) -> Vec<&[Bar]> {
+    let mut out = Vec::new();
+    let mut from = 0;
+    for i in 1..bars.len() {
+        let gap = bars[i].t - bars[from].t;
+        let joins = if is_live(&bars[i]) { gap < far } else { gap < near && !is_live(&bars[from]) };
+        if !joins {
+            out.push(&bars[from..i]);
+            from = i;
+        }
+    }
+    if from < bars.len() {
+        out.push(&bars[from..]);
+    }
+    out
+}
+
+/// Daily bars with one bar a day. The day's real bar is kept; where there is none yet, the newest
+/// live one is. Bars must be in time order.
+pub fn one_a_day(bars: &[Bar]) -> Vec<Bar> {
+    let pick = |p: &[Bar]| if is_live(&p[0]) { Bar { t: p[0].t, ..p[p.len() - 1] } } else { p[0] };
+    periods(bars, SAME_DAY, 86_400).into_iter().map(pick).collect()
+}
+
+/// Monthly bars with one bar a month, the latest month brought up to the newest live bar.
+pub fn one_a_month(bars: &[Bar]) -> Vec<Bar> {
+    let periods = periods(bars, 27 * 86_400, 31 * 86_400);
+    let mut out: Vec<Bar> = periods.iter().map(|p| p[0]).collect();
+    if let (Some(last), Some([_, .., live])) = (out.last_mut(), periods.last()) {
+        last.h = last.h.max(live.h);
+        last.l = last.l.min(live.l);
+        last.c = live.c;
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn live_bars_do_not_repeat_a_day() {
+        let day = 86_400;
+        let b = |t: i64, c: f64| Bar::new(t, c, c, c, c, 1.0);
+        // Real bars at 21:00; live ones at the close, one of them on a whole hour.
+        let o = 21 * 3600;
+        let bars = [b(o, 10.0), b(o + 7 * 3600, 10.5), b(o + day, 11.0), b(o + day + 7 * 3600 + 17, 11.5), b(o + 2 * day, 12.0)];
+        assert_eq!(one_a_day(&bars), vec![bars[0], bars[2], bars[4]]);
+        // A market open all day, with a live bar late in it.
+        let fx = [b(0, 1.0), b(23 * 3600 + 7, 1.1), b(day, 1.2)];
+        assert_eq!(one_a_day(&fx), vec![fx[0], fx[2]]);
+        // No real bar yet: the newest live one. The next day's real bar still counts.
+        let live = [b(day + 7, 1.0), b(day + 607, 2.0), b(day + 18 * 3600, 3.0)];
+        assert_eq!(one_a_day(&live), vec![b(day + 7, 2.0), live[2]].into_iter().map(|x| Bar { o: x.c, h: x.c, l: x.c, ..x }).collect::<Vec<_>>());
+        // Daylight saving makes a 23-hour day: both bars are real.
+        assert_eq!(one_a_day(&[b(0, 1.0), b(23 * 3600, 2.0)]).len(), 2);
+        assert!(one_a_day(&[]).is_empty());
+    }
+
+    #[test]
+    fn live_bars_do_not_repeat_a_month() {
+        let day = 86_400;
+        let b = |t: i64, c: f64| Bar::new(t, c, c + 1.0, c - 1.0, c, 1.0);
+        let bars = [b(0, 10.0), b(20 * day + 7, 50.0), b(31 * day, 11.0), b(40 * day + 7, 30.0), b(41 * day + 7, 12.0)];
+        let got = one_a_month(&bars);
+        assert_eq!(got.len(), 2);
+        assert_eq!(got[0], bars[0]);
+        assert_eq!((got[1].t, got[1].o, got[1].h, got[1].c), (31 * day, 11.0, 13.0, 12.0));
+    }
 
     #[test]
     fn year_range_includes_today() {

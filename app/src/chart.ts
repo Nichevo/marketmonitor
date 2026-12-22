@@ -39,9 +39,25 @@ interface Drawn { kind: "line" | "hline"; t1: number; p1: number; t2?: number; p
 
 const localOffset = () => -new Date().getTimezoneOffset() * 60;
 
+const isIntraday = (range: string) => ["1D", "5D", "1M"].includes(range);
+
 /** Chart time for a bar: intraday bars in local time, daily and longer bars on their trading date. */
 function toTime(t: number, intraday: boolean): UTCTimestamp {
   return (intraday ? t + localOffset() : Math.floor((t + 12 * 3600) / 86400) * 86400) as UTCTimestamp;
+}
+
+/** The data with only the last of any bars that fall on the same date. The chart library draws
+ *  nothing at all when two bars share a time. */
+export function onePerTime(d: ChartData): ChartData {
+  const intra = isIntraday(d.range);
+  const at = d.bars.map((b) => toTime(b.t, intra));
+  const keep = at.map((t, i) => i === at.length - 1 || t < at[i + 1]);
+  if (keep.every(Boolean)) return d;
+  const cut = <T>(a: T[]) => a.filter((_, i) => keep[i]);
+  return {
+    ...d, bars: cut(d.bars), sma20: cut(d.sma20), sma50: cut(d.sma50), sma200: cut(d.sma200), kalman: cut(d.kalman),
+    bands: cut(d.bands), rsi: cut(d.rsi), macd: cut(d.macd), market: d.market && cut(d.market),
+  };
 }
 
 export class Studio {
@@ -122,6 +138,7 @@ export class Studio {
   /** Swaps in a longer range, keeping the right edge where it was and showing some of the
    *  newly loaded history on the left. */
   extend(d: ChartData, a: Analysis | null) {
+    d = onePerTime(d);
     const old = this.data;
     const ts = this.chart.timeScale();
     const r = ts.getVisibleLogicalRange();
@@ -143,11 +160,11 @@ export class Studio {
   }
 
   private intraday() {
-    return this.data ? ["1D", "5D", "1M"].includes(this.data.range) : false;
+    return this.data ? isIntraday(this.data.range) : false;
   }
 
   setData(d: ChartData, a: Analysis | null) {
-    this.data = d;
+    this.data = onePerTime(d);
     this.analysis = a;
     this.askedMore = false;
     this.render();

@@ -21,11 +21,12 @@ import { MARKET, digSymbol, renderAlerts, renderMove, renderPeers, renderPeople,
 import { destroyG2, g2Open, g2Pane, g2State, g2Style, mountG2, setG2 } from "./chart2";
 import { renderRegimeBox, renderRisk } from "./models";
 import { closeScreens, toggleScreens } from "./menu";
-import { getFeed, renderNewsPane, renderNewsView } from "./news";
+import { renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
-import type { WatchInfo } from "./types";
+import type { TapeItem, WatchInfo } from "./types";
+import { drawNewsTape, drawPrices, styleTapes } from "./tape";
 import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, setYearBars, sortValue, sorted, yearBars, yearWords } from "./watchcols";
 
@@ -184,8 +185,10 @@ export async function startTerminal(root: HTMLElement) {
   });
   on<string>("status", (m) => setStatus(m));
   on<Alert>("alert", alertToast);
+  // A price clicked on the ticker strip while this window was minimised.
+  on<string>("open-symbol", (s) => openSymbol(s));
   on("pins-changed", async () => (S.pins = await api.pins()));
-  on("settings-changed", async () => { S.settings = await api.settings(); applyTape(); renderNewsTape(); if (S.view === "alerts") show("alerts"); });
+  on("settings-changed", async () => { S.settings = await api.settings(); renderTape(); renderNewsTape(); if (S.view === "alerts") show("alerts"); });
   // New calendar data: redraw the calendar page, or the chart's markers.
   on("economy", () => { if (S.view === "eco") show("eco"); });
   on("watch-info", async () => { await loadWatchInfo(); renderWatchlist(); });
@@ -242,6 +245,7 @@ async function loadWatchInfo() {
 let sparkTimer = 0;
 function onQuotes() {
   renderTape();
+  renderNewsTape();
   const all = [...S.quotes.values()];
   const newest = Math.max(0, ...all.map((q) => q.updated_at));
   // Only what is followed: a delisted share opened from the Congress list isn't a problem to fix.
@@ -265,66 +269,24 @@ function onQuotes() {
   }, 300);
 }
 
-function renderTape() {
-  const syms = [...(S.info?.markets ?? []).map((m) => m.symbol), ...(S.info?.macro_board ?? []).map((m) => m.symbol), ...allWatched()];
-  const html = [...new Set(syms)].map((s) => {
-    const q = S.quotes.get(s);
-    const c = change(q);
-    return `<span data-s="${esc(s)}"><b>${esc(label(s))}</b>${price(q?.price)} <span class="${tone(c)}">${c == null ? "" : (c >= 0 ? "▲" : "▼") + pct(c).replace(/^[+−]/, "")}</span></span>`;
-  }).join("");
-  const el = $(".tape:not(.news) .tape-inner");
-  if (el.dataset.html !== html) {
-    el.innerHTML = html;
-    el.dataset.html = html;
-    el.querySelectorAll<HTMLElement>("span[data-s]").forEach((x) => (x.onclick = () => openSymbol(x.dataset.s!)));
-  }
+let tapeItems: TapeItem[] = [];
+async function renderTape() {
+  tapeItems = await api.tape().catch(() => tapeItems);
+  drawPrices($(".tape:not(.news) .tape-inner"), tapeItems, S.quotes, label, openSymbol);
   applyTape();
 }
 
-/** Ticker tape size and speed from Settings. Speed is in screen pixels a second, so a longer
- *  list does not scroll faster. */
-const TAPE_SIZE: Record<string, [number, number]> = { small: [24, 12], medium: [30, 14], large: [38, 18], huge: [46, 22] };
-const TAPE_SPEED: Record<string, number> = { "very slow": 20, slow: 35, medium: 60, fast: 100 };
 function applyTape() {
   const shell = document.querySelector<HTMLElement>(".shell");
   if (!shell) return;
   shell.classList.toggle("no-news", S.settings.news_tape === "0");
-  const [h, f] = TAPE_SIZE[S.settings.tape_size] ?? TAPE_SIZE.medium;
-  shell.style.setProperty("--tape-h", `${h}px`);
-  shell.style.setProperty("--tape-font", `${f}px`);
-  const speed = TAPE_SPEED[S.settings.tape_speed] ?? TAPE_SPEED.slow;
-  // The animation moves the strip by its own width (which includes one screen of padding).
-  document.querySelectorAll<HTMLElement>(".tape-inner").forEach((el) => {
-    const secs = Math.max(20, Math.round(el.scrollWidth / speed));
-    if (el.dataset.secs !== String(secs)) {
-      el.dataset.secs = String(secs);
-      el.style.animationDuration = `${secs}s`;
-    }
-  });
+  styleTapes(shell, S.settings);
 }
 
-/** The news ticker: market-moving and the most important markets stories, then your
- *  watchlist companies' stories, from Newsdesk. */
 async function renderNewsTape(force = false) {
   const el = document.querySelector<HTMLElement>(".tape.news .tape-inner");
   if (!el || S.settings.news_tape === "0") return;
-  const f = await getFeed(S.symbol, 3, force);
-  let html: string;
-  if (!f || f.note) {
-    html = `<span class="muted">News ticker: ${esc(f?.note ?? "loading")}. News comes from Newsdesk on this PC.</span>`;
-  } else {
-    const day = Date.now() / 1000 - 36 * 3600;
-    const market = f.market.filter((s) => s.at >= day).slice(0, 15);
-    const mine = f.watchlist.filter((s) => s.at >= day || s.market_moving).slice(0, 25);
-    const item = (s: (typeof market)[number], tag: string) =>
-      `<span data-link="${esc(s.link)}">${s.market_moving ? `<span class="star">★</span>` : ""}${s.symbols.length ? s.symbols.slice(0, 2).map((x) => `<span class="cc co">${esc(x.replace(/\.(NZ|AX)$/, ""))}</span>`).join("") : `<span class="tag">${tag}</span>`}${esc(s.title)}</span>`;
-    html = [...market.map((s) => item(s, "MARKETS")), ...mine.map((s) => item(s, ""))].join("") || `<span class="muted">No news in the last day and a half.</span>`;
-  }
-  if (el.dataset.html !== html) {
-    el.innerHTML = html;
-    el.dataset.html = html;
-    el.querySelectorAll<HTMLElement>("span[data-link]").forEach((x) => (x.onclick = () => { if (x.dataset.link) api.openStory(x.dataset.link).catch(() => undefined); }));
-  }
+  await drawNewsTape(el, S.symbol, S.settings, S.quotes, openSymbol, force);
   applyTape();
 }
 
@@ -1114,6 +1076,8 @@ function drawScan() {
 
 // ── Settings and help ──────────────────────────────────────────────────────
 
+const pick = (now: string, list: [string, string][]) => list.map(([v, words]) => `<option value="${v}" ${now === v ? "selected" : ""}>${words}</option>`).join("");
+
 function renderSettings(el: HTMLElement) {
   const s = S.settings;
   el.innerHTML = `<div class="full"><section class="pane grow"><header><span class="code">F9</span><span class="title">SETTINGS</span></header><div class="body settings">
@@ -1124,11 +1088,20 @@ function renderSettings(el: HTMLElement) {
     <div class="box"><h4>Alerts</h4>
       <label><button class="tool" id="alertpage">Choose alerts</button><span class="muted">what to be told about, for which shares, pop-ups or not, quiet hours, pausing (ALERTS)</span></label>
     </div>
+    <div class="box"><h4>Ticker</h4>
+      <label>Size <select data-k="tape_size">${["small", "medium", "large", "huge"].map((v) => `<option ${(s.tape_size || "medium") === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+        speed <select data-k="tape_speed">${["very slow", "slow", "medium", "fast"].map((v) => `<option ${(s.tape_speed || "slow") === v ? "selected" : ""}>${v}</option>`).join("")}</select> <span class="muted">hover the ticker to pause it</span></label>
+      <label>Share market indexes among the companies <select data-k="tape_indexes">${pick(s.tape_indexes || "mostly", [["mostly", "mostly ones whose market is open"], ["open", "only while their market is open"], ["all", "all of them, open or not"], ["none", "none"]])}</select></label>
+      <div class="muted">Open ones (green dot) come round every few companies. "Mostly" also shows the last close of the NZX 50, ASX 200, S&amp;P 500 and Nasdaq once each while they are shut.</div>
+      <label><input type="checkbox" data-k="tape_other" ${s.tape_other !== "0" ? "checked" : ""}> Currencies, rates, commodities and crypto too</label>
+      <label><input type="checkbox" data-k="news_tape" ${s.news_tape !== "0" ? "checked" : ""}> News ticker under it</label>
+      <label><input type="checkbox" data-k="news_prices" ${s.news_prices !== "0" ? "checked" : ""}> Show the company's price and move beside its news</label>
+      <label>Keep the ticker along the top of the screen <select data-k="float_tape">${pick(s.float_tape || "minimised", [["minimised", "when the window is minimised"], ["tray", "when it is minimised or closed to the tray"], ["off", "never"]])}</select></label>
+      <label><input type="checkbox" data-k="float_reserve" ${s.float_reserve !== "0" ? "checked" : ""}> Other windows start below it <span class="muted">off: it lies over the top of them, title bars and browser tabs included</span></label>
+      <label><input type="checkbox" data-k="float_news" ${s.float_news === "1" ? "checked" : ""}> With the news ticker as a second line there</label>
+    </div>
     <div class="box"><h4>Window</h4>
       <label>Workspace blocks: drag a title bar to move one, or pick its place in the BLOCKS menu; drag the edges between them to resize; ▁ shrinks one to its title; double-click a title to fill the workspace (Esc to put it back). <button class="tool" id="reset-layout">Reset layout</button></label>
-      <label>Ticker tape size <select data-k="tape_size">${["small", "medium", "large", "huge"].map((v) => `<option ${(s.tape_size || "medium") === v ? "selected" : ""}>${v}</option>`).join("")}</select>
-        <input type="checkbox" data-k="news_tape" ${s.news_tape !== "0" ? "checked" : ""}> news ticker under it
-        speed <select data-k="tape_speed">${["very slow", "slow", "medium", "fast"].map((v) => `<option ${(s.tape_speed || "slow") === v ? "selected" : ""}>${v}</option>`).join("")}</select> <span class="muted">hover the tape to pause it</span></label>
       <label><input type="checkbox" data-k="close_to_tray" ${s.close_to_tray !== "0" ? "checked" : ""}> Closing the window keeps MarketMonitor running in the tray</label>
       <label><input type="checkbox" data-k="pinned_on_top" ${s.pinned_on_top !== "0" ? "checked" : ""}> Pinned panel stays on top of other windows</label>
       <label><button class="tool" id="openpin">Open pinned panel</button><button class="tool" id="closepin">Close pinned panel</button></label>
@@ -1159,8 +1132,8 @@ function renderSettings(el: HTMLElement) {
     const v = i.type === "checkbox" ? (i.checked ? i.dataset.on ?? "1" : i.dataset.off ?? "0") : i.value;
     await api.setSetting(i.dataset.k!, v);
     S.settings[i.dataset.k!] = v;
-    applyTape();
-    if (i.dataset.k === "news_tape") renderNewsTape();
+    renderTape();
+    renderNewsTape();
     setStatus(`Saved ${i.dataset.k}`);
   }));
   $("#alertpage").onclick = () => show("alerts");
@@ -1182,6 +1155,7 @@ function renderHelp(el: HTMLElement) {
     ["SEARCH fisher paykel", "Find a symbol by name (also ? fisher)"],
     ["PIN / PIN NVDA 1D", "Pin a chart to the side panel; UNPIN NVDA removes it"],
     ["PANEL", "Open the pinned side panel"],
+    ["TICKER", "Choose what the ticker shows, and whether it stays on screen when minimised (Settings)"],
     ["MENU", "Every screen, grouped by what it's for (also ☰ ALL SCREENS at the top, or Ctrl+K)"],
     ["WALL / SCAN / SET / HELP", "Graph wall, trend scanner, settings, this page"],
     ["REFRESH", "Fetch prices now"],
@@ -1239,6 +1213,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>Economy (F12).</b> New Zealand, the US, Australia, the euro area, the UK, Japan, China and Canada, in four views. <b>BRIEF</b> starts with the picture in a few lines, then what you might have missed: rate moves, inflation crossing or leaving its target, jobs turning, figures at a multi-year high or low, markets that moved far more than usual in a month, and releases that missed their forecast. These are written by fixed rules from the published figures, not by an AI model; NEW marks what appeared in the last day. Below are the key figures. <b>FIGURES</b> has every figure as a tile, with a five-year graph, where it sits in its ten-year range, and the IMF outlook. <b>COMPARE</b> puts the eight economies side by side; striped figures are out of date. <b>BANKS</b> shows the central banks: each rate, whether it is being raised, cut or held, what is left after inflation, the next decision (New Zealand dates), how many banks raised and cut each month, and the rates of every other bank Worldmodel follows. Rates are monthly; a decision made since is added when the calendar has its result, and marked as not in yet when it does not. Click any figure for its whole history (2Y to MAX); right-click another, or use SECOND LINE, to draw two together. Dashed lines mark the central bank's inflation target. Below the chart: recent releases against forecast with how the currency and share index moved that day, and what's coming up, with what Worldmodel expects and how far off it usually is. Figures come from Worldmodel when it is running (Settings, <code>Worldmodel address</code>), and from FRED where that is newer or Worldmodel has none, which needs a free API key (Settings, <code>FRED API key</code>). All are saved in the data folder. To use a different FRED series for a tile, set <code>econ_series</code> in Settings, e.g. <code>nz_cpi=CPALTT01NZQ659N</code>.</p>
     <p><b>Events and news on charts.</b> EVENTS marks results (R, square), dividends (D), splits (S), annual and quarterly reports (AR, Q) above the bars, and the big releases and rate decisions for the share's own market (OCR, FED, CPI, GDP, JOBS) below them. NEWS marks Newsdesk stories (N; bigger for market-moving news). Point at a bar to read what happened. The strip under the price lists what is coming up.</p>
     <p><b>News.</b> From Newsdesk on this PC. The NEWS pane under the chart lists stories about your watchlist companies, Newsdesk's markets and finance stories, and the share on screen; F11 shows all three side by side. Click a headline to open the story in Newsdesk, a ticker to chart it. ★ marks market-moving stories; the number is how many outlets covered it.</p>
+    <p><b>Ticker.</b> Your watchlist companies with share market indexes mixed in. An index with a green dot is trading now and comes round every few companies; one with a grey dot is shut and shows its last close. US index futures stand in while New York is shut. In the news ticker each company's story carries its latest price and the day's move; click the company for its chart, or the headline for the story. When you minimise MarketMonitor the ticker stays along the top of the screen: click a price to come back to its chart, MM to come back where you were, or ✕ to hide it until next time. It steps aside for full-screen video. All of this can be changed in Settings (TICKER).</p>
     <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top.</p>
     <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, and again at 6%, 9%… The ALERT page (ALERTS) sets how each kind tells you: a Windows pop-up, a note in MarketMonitor only, just a line on the list, or not at all. It also picks the watchlists that count, quiet hours, and what each kind needs to go off. <code>ALERT NVDA 8%</code> gives a share its own step and <code>MUTE NVDA</code> silences it (price levels set for it still go off); both are on the right-click menu or the ALERT page. Alerts that come while paused or in quiet hours are summed up in one afterwards. Pause from the ALERT page or the tray.</p>
   </div></section></div>`;
@@ -1306,7 +1281,7 @@ async function run(raw: string) {
       case "HELP": case "H": return show("help");
       case "WALL": case "GRAPHS": return show("wall");
       case "SCAN": case "SCANNER": return show("scan");
-      case "SET": case "SETTINGS": return show("settings");
+      case "SET": case "SETTINGS": case "TICKER": return show("settings");
       case "MENU": case "SCREENS": return openScreens();
       case "WORK": case "HOME": return show("work");
       case "NEWS": case "N": return show("news");

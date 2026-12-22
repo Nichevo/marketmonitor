@@ -9,6 +9,7 @@
 //! - [`markets`]: what makes up an index, by company and sector, and private companies.
 //! - [`deep`]: ten years of a company's accounts and its annual reports.
 //! - [`mentioned`]: price history for every share any screen names.
+//! - [`tape`]: what the ticker shows and in which order.
 //! - [`sync`]: fetches quotes and history and saves them (network).
 
 pub mod after;
@@ -37,6 +38,7 @@ pub mod reports;
 pub mod rules;
 pub mod scan;
 pub mod sync;
+pub mod tape;
 pub mod watchinfo;
 pub mod world;
 pub mod yeardays;

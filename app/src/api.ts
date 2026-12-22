@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { DeepList, DeepView, HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { DeepList, DeepView, HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -30,6 +30,9 @@ export const api = {
   addItems: (id: number, text: string) => call<number>("add_items", { id, text }),
   removeItem: (id: number) => call<void>("remove_item", { id }),
   quotes: () => call<Quote[]>("quotes"),
+  tape: () => call<TapeItem[]>("tape"),
+  openMain: (symbol?: string) => call<void>("open_main", { symbol: symbol ?? null }),
+  hideStrip: () => call<void>("hide_strip"),
   chart: (symbol: string, range: string) => call<ChartData>("chart", { symbol, range }),
   calendarMonth: (year: number, month: number) => call<CalMonth>("calendar_month", { year, month }),
   company: (symbol: string, refresh = false) => call<CompanyPage>("company", { symbol, refresh }),

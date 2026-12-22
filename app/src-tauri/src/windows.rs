@@ -15,6 +15,7 @@ pub fn show_main(app: &AppHandle) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
+        app.state::<Arc<AppState>>().strip.notify_one();
     }
 }
 

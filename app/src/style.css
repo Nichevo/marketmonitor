@@ -160,6 +160,18 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .help code { background: var(--line2); padding: 0 4px; }
 .help td { padding: 1px 12px 1px 0; vertical-align: top; }
 
+.tape .dot { margin-right: 6px; vertical-align: middle; }
+.tape .ix.shut b { color: var(--muted); }
+.tape.news .who { margin-right: 10px; }
+
+/* ── Ticker strip (main window minimised) ────────────── */
+.strip { --tape-h: 30px; --tape-font: 14px; display: flex; height: 100%; background: var(--head); }
+.strip .tapes { flex: 1; min-width: 0; }
+.strip .tape[hidden] { display: none; }
+.strip > button { border: 0; background: var(--panel); padding: 0 8px; cursor: pointer; border-bottom: 1px solid var(--line); }
+.strip > button:hover { background: var(--sel); }
+.strip .logo b { margin: 0; }
+
 /* ── Pinned panel ────────────────────────────────────── */
 .pinned { display: flex; flex-direction: column; height: 100%; }
 .pinned-head { display: flex; align-items: center; gap: 6px; padding: 4px 6px; background: var(--panel); border-bottom: 1px solid var(--line); }

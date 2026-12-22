@@ -143,6 +143,12 @@ pub async fn movers(st: St<'_>, symbols: Vec<String>, n: usize) -> Res<Movers> {
     Ok(mm_service::scan::movers(&q, n))
 }
 
+/// What the ticker shows, in order.
+#[tauri::command]
+pub async fn tape(st: St<'_>) -> Res<Vec<mm_core::tape::TapeItem>> {
+    st.svc.tape(chrono::Utc::now()).map_err(e)
+}
+
 #[tauri::command]
 pub async fn sparklines(st: St<'_>, symbols: Vec<String>) -> Res<HashMap<String, Vec<(i64, f64)>>> {
     symbols.into_iter().map(|s| st.svc.sparkline(&s).map(|v| (s, v)).map_err(e)).collect()
@@ -662,6 +668,24 @@ pub async fn pinned_on_top(app: AppHandle, on: bool) -> Res<()> {
     Ok(())
 }
 
+/// Brings the main window back from the ticker strip, on a symbol's chart when one was clicked.
+#[tauri::command]
+pub async fn open_main(app: AppHandle, symbol: Option<String>) -> Res<()> {
+    windows::show_main(&app);
+    if let Some(s) = symbol {
+        app.emit_to("main", "open-symbol", s).map_err(e)?;
+    }
+    Ok(())
+}
+
+/// Closes the ticker strip until the main window is next minimised.
+#[tauri::command]
+pub async fn hide_strip(st: St<'_>) -> Res<()> {
+    st.strip_dismissed.store(true, Ordering::SeqCst);
+    st.strip.notify_one();
+    Ok(())
+}
+
 #[tauri::command]
 pub async fn pause_alerts(app: AppHandle, st: St<'_>, how: String) -> Res<()> {
     st.svc.pause_alerts(&how).map_err(e)?;
@@ -684,6 +708,12 @@ const SETTINGS: &[(&str, &str)] = &[
     ("tape_size", "medium"),
     ("tape_speed", "slow"),
     ("news_tape", "1"),
+    ("news_prices", "1"),
+    ("tape_indexes", "mostly"),
+    ("tape_other", "1"),
+    ("float_tape", "minimised"),
+    ("float_news", "0"),
+    ("float_reserve", "1"),
     ("pinned_movers", "0"),
     ("chart_news", "1"),
     ("calendar_countries", "NZ,AU,US,EU,GB,JP,CN"),

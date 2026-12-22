@@ -4,8 +4,10 @@ import "@fontsource/jetbrains-mono/700.css";
 import "@fontsource/jetbrains-mono/800.css";
 import "./style.css";
 import { startPinned } from "./pinned";
+import { startStrip } from "./strip";
 import { startTerminal } from "./terminal";
 
 const root = document.getElementById("app")!;
 if (location.hash === "#pinned") startPinned(root);
+else if (location.hash === "#strip") startStrip(root);
 else startTerminal(root);

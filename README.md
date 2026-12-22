@@ -75,6 +75,9 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   changes, and a sector pulling away from its market, with a list of past alerts. Each kind can pop
   up in Windows, show in the app only, just go on the list, or be off, with its own limits, for the
   watchlists you pick. Quiet hours, pausing, a share's own step (`ALERT NVDA 8%`) and `MUTE NVDA`.
+- **Ticker** (`TICKER`): watchlist companies with share market indexes mixed in, mostly the ones
+  trading now, and a news ticker with each company's price beside its story. When the window is
+  minimised it can stay along the top of the screen, with other windows starting below it.
 - **Tray and pinned panel**: closing the window keeps it in the tray. Pin charts (F6) to a narrow
   always-on-top panel (F7) docked to the right edge of the screen.
 - **Alerts**: a notification when a watchlist share moves 3% in a day (and 6%, 9%…).

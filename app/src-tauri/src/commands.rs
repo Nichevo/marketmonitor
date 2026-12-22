@@ -678,6 +678,12 @@ pub async fn open_main(app: AppHandle, symbol: Option<String>) -> Res<()> {
     Ok(())
 }
 
+/// The ticker's right-click menu, at the mouse.
+#[tauri::command]
+pub async fn ticker_menu(window: tauri::WebviewWindow, st: St<'_>, showing: tauri::State<'_, crate::ticker_menu::Showing>) -> Res<()> {
+    crate::ticker_menu::show(&window, st.inner(), &showing).map_err(e)
+}
+
 /// Closes the ticker strip until the main window is next minimised.
 #[tauri::command]
 pub async fn hide_strip(st: St<'_>) -> Res<()> {
@@ -734,6 +740,15 @@ const SETTINGS: &[(&str, &str)] = &[
     ("limit_group", "25"),
 ];
 
+pub fn default_setting(key: &str) -> Option<&'static str> {
+    SETTINGS.iter().find(|(k, _)| *k == key).map(|(_, d)| *d)
+}
+
+/// A setting as it is now: saved, or its default.
+pub fn setting_now(st: &AppState, key: &str) -> String {
+    st.svc.store().setting(key).ok().flatten().unwrap_or_else(|| default_setting(key).unwrap_or_default().to_string())
+}
+
 #[tauri::command]
 pub async fn settings(st: St<'_>) -> Res<HashMap<String, String>> {
     let s = st.svc.store();
@@ -742,19 +757,24 @@ pub async fn settings(st: St<'_>) -> Res<HashMap<String, String>> {
 
 #[tauri::command]
 pub async fn set_setting(app: AppHandle, st: St<'_>, key: String, value: String) -> Res<()> {
-    if !SETTINGS.iter().any(|(k, _)| *k == key) {
+    change_setting(&app, st.inner(), &key, &value)
+}
+
+/// Saves a setting and puts it into effect.
+pub fn change_setting(app: &AppHandle, st: &Arc<AppState>, key: &str, value: &str) -> Res<()> {
+    if default_setting(key).is_none() {
         return Err(format!("unknown setting {key}"));
     }
-    st.svc.store().set_setting(&key, &value).map_err(e)?;
+    st.svc.store().set_setting(key, value).map_err(e)?;
     if key == "pinned_on_top" {
-        windows::set_pinned_on_top(&app, value != "0");
+        windows::set_pinned_on_top(app, value != "0");
     }
     if key.starts_with("float_") || key == "tape_size" {
         st.strip.notify_one();
     }
     if key == "fred_api_key" || key == "econ_series" || key == "worldmodel_url" {
         st.svc.retry_failed_series();
-        let (state, app2) = (st.inner().clone(), app.clone());
+        let (state, app2) = (st.clone(), app.clone());
         tauri::async_runtime::spawn(async move {
             if state.svc.sync_worldmodel().await + state.svc.sync_indicators().await > 0 {
                 let _ = app2.emit("economy", ());

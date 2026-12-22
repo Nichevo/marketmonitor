@@ -1,0 +1,105 @@
+//! The ticker's right-click menu, in the window and on the strip. A Windows menu rather than one
+//! drawn in the page, because the strip is too thin to hold one.
+
+use crate::{commands, strip, windows, AppState};
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Mutex};
+use tauri::menu::{CheckMenuItem, IsMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::{AppHandle, Emitter, Manager, WebviewWindow, Wry};
+
+/// The menu showing now. Its clicks are only heard while it is kept.
+#[derive(Default)]
+pub struct Showing(Mutex<Option<Menu<Wry>>>);
+
+type Choices = &'static [(&'static str, &'static str)];
+
+/// Settings with several choices: key, heading, then each value and its words.
+const PICKS: &[(&str, &str, Choices)] = &[
+    ("tape_size", "Size", &[("small", "Small"), ("medium", "Medium"), ("large", "Large"), ("huge", "Huge")]),
+    ("tape_speed", "Speed", &[("very slow", "Very slow"), ("slow", "Slow"), ("medium", "Medium"), ("fast", "Fast")]),
+    ("tape_indexes", "Share market indexes", &[("mostly", "Mostly ones whose market is open"), ("open", "Only while their market is open"), ("all", "All of them, open or not"), ("none", "None")]),
+    ("float_tape", "Keep along the top of the screen", &[("minimised", "When the window is minimised"), ("tray", "When it is minimised or closed to the tray"), ("always", "Always, even with the window open"), ("off", "Never")]),
+];
+
+/// Settings that are on or off.
+const SWITCHES: &[(&str, &str)] = &[
+    ("tape_other", "Currencies, rates, commodities and crypto"),
+    ("news_prices", "Prices beside company news"),
+    ("news_tape", "News ticker in the MarketMonitor window"),
+    ("float_news", "News as a second line at the top of the screen"),
+    ("float_reserve", "Other windows start below it"),
+];
+
+/// What clicking an item does: "tick:key=value" sets a setting.
+fn setting_of(id: &str) -> Option<(&str, &str)> {
+    id.strip_prefix("tick:")?.split_once('=')
+}
+
+pub fn show(win: &WebviewWindow, st: &Arc<AppState>, showing: &Showing) -> tauri::Result<()> {
+    let app = win.app_handle();
+    let menu = Menu::new(app)?;
+    let line = || PredefinedMenuItem::separator(app);
+    for (key, head, choices) in PICKS {
+        let now = commands::setting_now(st, key);
+        let items = choices.iter().map(|(v, words)| CheckMenuItem::with_id(app, format!("tick:{key}={v}"), words, true, now == *v, None::<&str>)).collect::<tauri::Result<Vec<_>>>()?;
+        let refs: Vec<&dyn IsMenuItem<Wry>> = items.iter().map(|i| i as _).collect();
+        menu.append(&Submenu::with_items(app, head, true, &refs)?)?;
+    }
+    menu.append(&line()?)?;
+    for (key, words) in SWITCHES {
+        let on = commands::setting_now(st, key) != "0";
+        menu.append(&CheckMenuItem::with_id(app, format!("tick:{key}={}", if on { "0" } else { "1" }), words, true, on, None::<&str>)?)?;
+    }
+    menu.append(&line()?)?;
+    if win.label() == strip::LABEL {
+        menu.append(&MenuItem::with_id(app, "ticker:hide", "Hide until next minimised", true, None::<&str>)?)?;
+    }
+    menu.append(&MenuItem::with_id(app, "ticker:settings", "All ticker settings…", true, None::<&str>)?)?;
+    *showing.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(menu.clone());
+    win.popup_menu(&menu)
+}
+
+pub fn clicked(app: &AppHandle, st: &Arc<AppState>, id: &str) {
+    match id {
+        "ticker:hide" => {
+            st.strip_dismissed.store(true, Ordering::SeqCst);
+            st.strip.notify_one();
+        }
+        "ticker:settings" => {
+            windows::show_main(app);
+            let _ = app.emit_to("main", "open-settings", ());
+        }
+        _ => {
+            let Some((key, value)) = setting_of(id).map(|(k, v)| (k.to_string(), v.to_string())) else { return };
+            // Off the window thread, which must never wait for the store.
+            let (app, st) = (app.clone(), st.clone());
+            tauri::async_runtime::spawn(async move {
+                if commands::change_setting(&app, &st, &key, &value).is_ok() {
+                    let _ = app.emit_to("main", "ticker-menu", ());
+                }
+            });
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_item_is_a_setting_that_saves() {
+        let page = include_str!("../../src/terminal.ts");
+        for (key, _, choices) in PICKS {
+            let default = commands::default_setting(key).expect(key);
+            assert!(choices.iter().any(|(v, _)| *v == default), "{key} has no {default}");
+            for (v, _) in *choices {
+                assert!(page.contains(&format!("\"{v}\"")), "{v} is not on the Settings page");
+            }
+        }
+        for (key, _) in SWITCHES {
+            assert!(matches!(commands::default_setting(key), Some("0" | "1")), "{key}");
+        }
+        assert_eq!(setting_of("tick:tape_speed=very slow"), Some(("tape_speed", "very slow")));
+        assert_eq!(setting_of("quit"), None);
+    }
+}

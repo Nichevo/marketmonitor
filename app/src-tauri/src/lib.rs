@@ -4,6 +4,7 @@
 mod commands;
 mod poller;
 mod strip;
+mod ticker_menu;
 mod windows;
 
 use mm_service::Service;
@@ -39,6 +40,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(state.clone())
+        .manage(ticker_menu::Showing::default())
+        .on_menu_event(|app, event| ticker_menu::clicked(app, app.state::<Arc<AppState>>().inner(), event.id.as_ref()))
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::watchlists,
@@ -133,6 +136,7 @@ pub fn run() {
             commands::tape,
             commands::open_main,
             commands::hide_strip,
+            commands::ticker_menu,
         ])
         .setup(move |app| {
             windows::build_tray(app.handle())?;

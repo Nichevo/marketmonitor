@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-const LABEL: &str = "strip";
+pub const LABEL: &str = "strip";
 
 /// A rectangle in screen pixels: left, top, width, height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

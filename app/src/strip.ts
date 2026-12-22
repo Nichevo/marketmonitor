@@ -1,5 +1,5 @@
 // The ticker strip: a thin window along the top of the screen while the main window is
-// minimised, or all the time if chosen in Settings. Click a price or a company to come back to its chart; ✕ hides it until next time.
+// minimised, or all the time if chosen in Settings. Click a price or a company to come back to its chart; right-click for its settings; ✕ hides it until next time.
 
 import { api, on } from "./api";
 import { esc } from "./fmt";
@@ -10,7 +10,7 @@ export async function startStrip(root: HTMLElement) {
   root.innerHTML = `<div class="strip">
     <button class="logo" title="Open MarketMonitor"><b>MM</b></button>
     <div class="tapes"><div class="tape prices"><div class="tape-inner"></div></div><div class="tape news" hidden><div class="tape-inner"></div></div></div>
-    <button class="shut" title="Hide the ticker until MarketMonitor is next minimised (turn it off in Settings, F9)">✕</button>
+    <button class="shut" title="Hide the ticker until MarketMonitor is next minimised (right-click the ticker to turn it off)">✕</button>
   </div>`;
   const box = root.querySelector<HTMLElement>(".strip")!;
   const prices = box.querySelector<HTMLElement>(".prices .tape-inner")!;
@@ -18,6 +18,9 @@ export async function startStrip(root: HTMLElement) {
   const open = (s?: string) => api.openMain(s).catch(() => undefined);
   box.querySelector<HTMLButtonElement>(".logo")!.onclick = () => open();
   box.querySelector<HTMLButtonElement>(".shut")!.onclick = () => api.hideStrip();
+
+  // Its settings, anywhere on it.
+  box.oncontextmenu = (e) => { e.preventDefault(); api.tickerMenu().catch(() => undefined); };
 
   const info = await api.appInfo();
   const labels = new Map([...info.markets, ...info.macro_board].map((f) => [f.symbol, f.label]));

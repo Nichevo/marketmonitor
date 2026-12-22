@@ -258,6 +258,30 @@ pub async fn expected_moves(st: St<'_>, symbol: String) -> Res<mm_service::dig::
     st.svc.expected_moves(&symbol).await.map_err(e)
 }
 
+/// Reads a pasted holdings table without saving it, for a look first.
+#[tauri::command]
+pub async fn read_holdings(text: String) -> Res<mm_core::holdings::Pasted> {
+    mm_core::holdings::parse(&text)
+}
+
+/// Saves your holdings on this PC, in place of any before. An empty list deletes them.
+#[tauri::command]
+pub async fn save_holdings(st: St<'_>, rows: Vec<mm_core::holdings::Row>) -> Res<()> {
+    st.svc.save_holdings(rows).map_err(e)
+}
+
+/// Your shares: worth, gains, what drove them and how they are spread.
+#[tauri::command]
+pub async fn my_shares(st: St<'_>, period: String) -> Res<mm_service::holdings::SharesView> {
+    st.svc.my_shares(&period).await.map_err(e)
+}
+
+/// What happened to the companies you hold, and what is coming up.
+#[tauri::command]
+pub async fn my_shares_events(st: St<'_>, period: String) -> Res<mm_service::holdings::SharesEvents> {
+    Ok(st.svc.my_shares_events(&period).await)
+}
+
 /// Price levels set, and the alerts given so far.
 #[tauri::command]
 pub async fn alerts_view(st: St<'_>) -> Res<mm_service::rules::AlertsView> {
@@ -591,6 +615,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("sec_contact", ""),
     ("regime_symbols", "^GSPC,^IXIC,^NZ50,^AXJO,^FTSE,^GDAXI,^N225,^HSI,^KS11,GC=F,BZ=F,NZDUSD=X,BTC-USD"),
     ("vs_market", "sp500"),
+    ("limit_company", "10"),
+    ("limit_group", "25"),
 ];
 
 #[tauri::command]

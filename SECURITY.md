@@ -23,6 +23,7 @@ Tests, fixtures and the browser demo use made-up data only (symbols like `SAMPLE
 
 Only ticker symbols and search words go to Yahoo Finance and Stooq, with a generic browser
 User-Agent. The calendar feeds (ForexFactory, interest.co.nz, Nager.Date) are fetched without
-any personal input. Nothing about the person or their holdings leaves the PC. Newsdesk is only
+any personal input. Holdings pasted into My shares are kept only in the local database: prices are
+asked for by ticker, and units, costs and values are never sent. Nothing about the person or their holdings leaves the PC. Newsdesk is only
 called on this PC or the local network (other addresses are refused); later integrations
 (worldmodel, a local model) do the same.

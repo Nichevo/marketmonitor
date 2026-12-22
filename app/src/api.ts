@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { HoldingRow, SharesEvents, SharesView, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -51,6 +51,10 @@ export const api = {
   peers: (symbol: string) => call<PeersView>("peers", { symbol }),
   people: (symbol: string) => call<PeopleView>("people", { symbol }),
   expectedMoves: (symbol: string) => call<MoveView>("expected_moves", { symbol }),
+  readHoldings: (text: string) => call<{ rows: HoldingRow[]; skipped: number }>("read_holdings", { text }),
+  saveHoldings: (rows: HoldingRow[]) => call<void>("save_holdings", { rows }),
+  myShares: (period: string) => call<SharesView>("my_shares", { period }),
+  mySharesEvents: (period: string) => call<SharesEvents>("my_shares_events", { period }),
   alertsView: () => call<AlertsView>("alerts_view"),
   addAlert: (text: string) => call<string>("add_alert", { text }),
   changeAlert: (id: number, again: boolean) => call<void>("change_alert", { id, again }),

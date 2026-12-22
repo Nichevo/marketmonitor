@@ -11,6 +11,7 @@ pub mod congress;
 pub mod econ;
 pub mod forecast;
 pub mod fundamentals;
+pub mod holdings;
 pub mod hours;
 pub mod indicators;
 pub mod longview;

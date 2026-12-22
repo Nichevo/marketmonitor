@@ -401,6 +401,24 @@ export interface Facts {
 }
 export interface FindView { rows: Facts[]; found: number; of: number; read: string[]; problems: string[]; waiting: string[]; oldest: number | null }
 
+/** Your own shares (mine.ts). */
+export interface HoldingRow { platform: string; name: string; ticker: string; units: number | null; cost: number | null; value: number | null; currency: string; sector: string; fund: boolean }
+/** A change in NZ dollars: `market`, `sector`, `own` and `fx` add up to `add`. */
+export interface Causes { before: number; add: number; market: number; sector: number; own: number; fx: number }
+export interface MyShare {
+  symbol: string; name: string; sector: string; fund: boolean; units: number; price: number | null; currency: string | null; change: number | null;
+  value: number | null; live: boolean; cost: number | null; causes: Causes | null; market: string; beta: number | null;
+}
+export interface MixSlice { name: string; value: number; share: number; over: boolean }
+export interface Spread { company: MixSlice[]; sector: MixSlice[]; currency: MixSlice[]; platform: MixSlice[] }
+export interface SharesView {
+  saved_at: number | null; rows: HoldingRow[]; period: string; lines: MyShare[]; value: number; total: Causes; costed: [number, number];
+  sp500: number | null; nzx50: number | null; mix: Spread; mix_all: Spread; limit_company: number; limit_group: number;
+  track: { mine: [number, number][]; sp500: [number, number][]; nzx50: [number, number][] };
+  left_out: string[]; prices_at: number | null; note: string | null;
+}
+export interface SharesEvents { past: (Reason & { symbol: string })[]; next: (Reason & { symbol: string })[] }
+
 /** One share looked into (dig.ts). */
 export interface Reason { date: string; kind: string; text: string }
 export interface DayMove { day: number; change: number; market: number | null; own: number; times: number; reasons: Reason[] }

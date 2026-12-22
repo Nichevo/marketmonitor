@@ -41,6 +41,8 @@ pub struct Service {
     pub(crate) corr: Mutex<Option<std::sync::Arc<crate::models::CorrCache>>>,
     /// Held while a market's members and prices download, so two pages don't fetch them twice.
     pub(crate) markets: tokio::sync::Mutex<()>,
+    /// Held while your shares' prices download.
+    pub(crate) holdings_lock: tokio::sync::Mutex<()>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -174,7 +176,7 @@ impl Service {
     }
 
     pub fn with_store(store: Store, home: PathBuf) -> Self {
-        Self { store: Mutex::new(store), client: mm_sources::client(), home, alerts: Mutex::new(Alerts::default()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()) }
+        Self { store: Mutex::new(store), client: mm_sources::client(), home, alerts: Mutex::new(Alerts::default()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()), holdings_lock: tokio::sync::Mutex::new(()) }
     }
 
     /// The store, for the window's simple reads and writes. Never hold it across an await.

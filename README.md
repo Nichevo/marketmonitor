@@ -55,6 +55,9 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Why did it move?** (`WHY NVDA`, `WHY NVDA 1M`): a share's move split into the market's part, its
   sector's and its own, with the results, rating changes, dividends, insider trades and news from
   then, and its biggest days of the past year.
+- **My shares** (`MINE`): paste a holdings table from a spreadsheet to see what your own shares are
+  worth, what drove the gain (markets, sectors, the companies, the exchange rate), how they did
+  against the S&P 500 and NZX 50, and what is over your limits. Holdings stay in the local database.
 - **Peers** (`PEERS NVDA`): a company beside the ones in its industry nearest in size, and private
   companies in the same line of business.
 - **Insiders and analysts** (`INS NVDA`): directors' and officers' trades, rating and target changes,

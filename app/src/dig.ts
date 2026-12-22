@@ -50,7 +50,7 @@ const KIND: Record<string, [string, string]> = {
   results: ["RESULTS", "#1e3a8a"], rating: ["ANALYST", "#6d28d9"], dividend: ["DIVIDEND", "#6b7280"], split: ["SPLIT", "#6b7280"], company: ["COMPANY", "#0f766e"],
   report: ["REPORT", "#6b7280"], insider: ["INSIDER", "#b45309"], economy: ["ECONOMY", "#0f766e"],
 };
-const chip = (k: string) => `<span class="hl-tag" style="background:${KIND[k]?.[1] ?? "#6b7280"}">${KIND[k]?.[0] ?? esc(k.toUpperCase())}</span>`;
+export const KIND_CHIP = (k: string) => `<span class="hl-tag" style="background:${KIND[k]?.[1] ?? "#6b7280"}">${KIND[k]?.[0] ?? esc(k.toUpperCase())}</span>`;
 
 /** The short answer: whose move it was. */
 function whose(v: WhyView): [string, string] {
@@ -89,7 +89,7 @@ function split(v: WhyView): string {
     <tr class="mk-total"><td><b>The move</b></td><td class="num">${bar(p.total, top)}<b class="${t1(p.total)}">${pts(p.total)}</b></td><td class="muted">percentage points</td></tr></tbody></table>`;
 }
 
-const reasonRow = (r: Reason) => `<tr><td class="muted">${day(r.date)}</td><td>${chip(r.kind)}</td><td class="dg-wrap">${esc(r.text)}</td></tr>`;
+const reasonRow = (r: Reason) => `<tr><td class="muted">${day(r.date)}</td><td>${KIND_CHIP(r.kind)}</td><td class="dg-wrap">${esc(r.text)}</td></tr>`;
 
 export async function renderWhy(el: HTMLElement, hooks: DigHooks) {
   const again = () => renderWhy(el, hooks);
@@ -109,7 +109,7 @@ export async function renderWhy(el: HTMLElement, hooks: DigHooks) {
         ${pane("EV", "WHAT HAPPENED", `since ${day(v.from)}`, v.reasons.length ? `<table class="t"><tbody>${v.reasons.map(reasonRow).join("")}</tbody></table>` : `<div class="empty">${nothing}</div>`)}
         ${pane("NW", "NEWS", "most important first; click to open", v.stories.length ? `<table class="t"><tbody>${v.stories.map((s, i) => `<tr class="click" data-n="${i}"><td class="muted">${ago(s.at)}</td><td class="dg-wrap">${s.market_moving ? "<b>" : ""}${esc(s.title)}${s.market_moving ? "</b>" : ""} <span class="muted">${s.articles} article${s.articles === 1 ? "" : "s"}</span></td></tr>`).join("")}</tbody></table>` : `<div class="empty">${v.news_note ? `No news: ${esc(v.news_note)}` : "No stories in Newsdesk for this period."}</div>`)}</div>
         ${pane("BG", "ITS BIGGEST DAYS OF THE PAST YEAR", "beyond what the market explains", v.big.length ? `<table class="t"><thead><tr><th>DATE</th><th class="num">CHANGE</th><th class="num" title="The market's own change that day">MARKET</th><th class="num" title="The part the market doesn't explain">ITS OWN</th><th class="num" title="Its own part against an ordinary day">× USUAL</th><th>AROUND THEN</th></tr></thead><tbody>
-          ${v.big.map((b) => `<tr><td>${dateStr(b.day * 86400)}</td><td class="num ${t1(b.change)}">${p1(b.change)}</td><td class="num ${t1(b.market)}">${p1(b.market)}</td><td class="num ${t1(b.own)}">${p1(b.own)}</td><td class="num">${b.times.toFixed(1)}</td><td class="dg-wrap">${b.reasons.length ? b.reasons.map((r) => `<div>${chip(r.kind)} ${esc(r.text)}</div>`).join("") : `<span class="muted">nothing on file</span>`}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No day stood out, or there is too little price history.</div>`)}`;
+          ${v.big.map((b) => `<tr><td>${dateStr(b.day * 86400)}</td><td class="num ${t1(b.change)}">${p1(b.change)}</td><td class="num ${t1(b.market)}">${p1(b.market)}</td><td class="num ${t1(b.own)}">${p1(b.own)}</td><td class="num">${b.times.toFixed(1)}</td><td class="dg-wrap">${b.reasons.length ? b.reasons.map((r) => `<div>${KIND_CHIP(r.kind)} ${esc(r.text)}</div>`).join("") : `<span class="muted">nothing on file</span>`}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No day stood out, or there is too little price history.</div>`)}`;
       body.querySelectorAll<HTMLElement>("tr[data-n]").forEach((r) => (r.onclick = () => { const s = v.stories[Number(r.dataset.n)]; if (s.link) api.openStory(s.link).catch((e) => hooks.setStatus(String(e))); }));
       hooks.setStatus(`${v.name}: ${w || "no price change"} ${PERIOD_WORDS[v.period]}.`);
     };

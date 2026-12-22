@@ -23,6 +23,7 @@ pub mod econ_figures;
 pub mod economy;
 pub mod finder;
 pub mod health;
+pub mod holdings;
 pub mod markets;
 pub mod models;
 pub mod paths;

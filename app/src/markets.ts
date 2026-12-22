@@ -4,11 +4,12 @@
 
 import { api } from "./api";
 import { ago, dateStr, esc, pct, price, tone, usdShort } from "./fmt";
+import { drawContrib } from "./contrib";
 import { drawSwarm } from "./swarm";
 import type { GridRow, MarketName, MarketView, MemberRow, PrivateRow, PrivateView, SectorSum } from "./types";
 
 /** The pages that share a market and a period. */
-export type MarketPage = "mkt" | "sect" | "health" | "rot" | "find";
+export type MarketPage = "mkt" | "heat" | "sect" | "health" | "rot" | "find";
 export type Hooks = { openSymbol: (s: string) => void; setStatus: (m: string) => void; show: (page: MarketPage) => void };
 
 export const PERIODS = ["1D", "1W", "1M", "3M", "6M", "YTD", "1Y", "3Y", "5Y"];
@@ -27,6 +28,8 @@ export const M = {
   find: "",
   /** Sectors drawn as a swarm of companies instead of tables. */
   swarm: localStorage.getItem("mm.mk.swarm") === "1",
+  /** What moved the market: bars by company or by sector, or a list. */
+  push: (localStorage.getItem("mm.mk.push") ?? "company") as "company" | "sector" | "list",
 };
 export function save() {
   localStorage.setItem("mm.mk.market", M.market);
@@ -35,6 +38,7 @@ export function save() {
   localStorage.setItem("mm.mk.dir", String(M.dir));
   localStorage.setItem("mm.mk.sector", M.sector);
   localStorage.setItem("mm.mk.swarm", M.swarm ? "1" : "0");
+  localStorage.setItem("mm.mk.push", M.push);
 }
 
 /** Choose the market for the next visit. False when it isn't one that can be taken apart. */
@@ -72,6 +76,9 @@ export function bar(x: number | null, top: number): string {
   const w = x == null || !top ? 0 : Math.min(50, (Math.abs(x) / top) * 50);
   return `<span class="mk-bar"><i class="${(x ?? 0) >= 0 ? "u" : "d"}" style="width:${w.toFixed(1)}%"></i></span>`;
 }
+/** Where a price sits in its year: low on the left, high on the right. The mark turns green within
+    a twentieth of the high and orange within a twentieth of the low. */
+export const range52 = (place: number, wide = "") => `<span class="mk-52 ${wide}"><i class="${place >= 0.95 ? "u" : place <= 0.05 ? "d" : ""}" style="left:${(place * 100).toFixed(0)}%"></i></span>`;
 /** Risers against fallers as one split bar. */
 export function breadth(up: number, down: number): string {
   const n = up + down;
@@ -80,6 +87,7 @@ export function breadth(up: number, down: number): string {
 
 const TABS: [MarketPage, string, string][] = [
   ["mkt", "COMPANIES", "The companies in this market and what moved it (MKT)"],
+  ["heat", "HEAT MAP", "Every company as a box: size is weight, colour is its move (HEAT)"],
   ["sect", "SECTORS", "Sector totals, their companies, and private ones (SECT)"],
   ["health", "HEALTH", "How many companies are behind the move (HEALTH)"],
   ["rot", "ROTATION", "Which sectors are gaining or losing ground (ROT)"],
@@ -107,7 +115,7 @@ export function bindToolbar(el: HTMLElement, hooks: Hooks, redraw: () => void) {
 }
 
 /** The index's move, breadth and size in one line. */
-function summary(v: MarketView): string {
+export function summary(v: MarketView): string {
   const t = v.total;
   return `<b>${esc(v.label)}</b> ${price(v.index_price)} <b class="${t1(v.index_change)}">${p1(v.index_change, 2)}</b> <span class="muted">${PERIOD_WORDS[v.period]}</span>
     <span class="sep"></span><span class="muted" title="Every company counting the same, whatever its size">average company</span> <span class="${t1(v.average)}">${p1(v.average, 2)}</span>
@@ -116,7 +124,7 @@ function summary(v: MarketView): string {
     <span class="sep"></span><span class="muted">worth</span> ${money(t.value, v.currency)} <span class="${tone(t.value_change)}">${t.change == null ? "" : moneyChange(t.value_change, v.currency)}</span>`;
 }
 
-function foot(v: MarketView): string {
+export function foot(v: MarketView): string {
   return `${v.error ? `<span class="err">⚠ Latest download failed (${esc(v.error.slice(0, 90))}); showing prices from ${ago(v.quotes_at)}.</span> ` : `Prices ${ago(v.quotes_at)}. `}${v.notes.map(esc).join(" ")}`;
 }
 
@@ -135,7 +143,7 @@ const COLS: Col[] = [
   { key: "pe", head: "P/E", help: "Price against the last year's earnings", get: (m) => m.pe, show: (m) => (m.pe == null ? "—" : m.pe.toFixed(1)), cls: "num" },
   { key: "forward_pe", head: "FWD P/E", help: "Price against expected earnings", get: (m) => m.forward_pe, show: (m) => (m.forward_pe == null ? "—" : m.forward_pe.toFixed(1)), cls: "num" },
   { key: "dividend_yield", head: "YIELD", help: "Dividends over a year against the price", get: (m) => m.dividend_yield, show: (m) => (m.dividend_yield ? share(m.dividend_yield) : "—"), cls: "num" },
-  { key: "place52", head: "52W", help: "Where the price sits between its lowest (left) and highest (right) of the last year", get: (m) => m.place52, show: (m) => (m.place52 == null ? "—" : `<span class="mk-52"><i style="left:${(m.place52 * 100).toFixed(0)}%"></i></span>`) },
+  { key: "place52", head: "52W", help: "Where the price sits between its lowest (left) and highest (right) of the last year", get: (m) => m.place52, show: (m) => (m.place52 == null ? "—" : range52(m.place52)) },
   { key: "vs200", head: "VS 200D", help: "Price against its average of the last 200 days", get: (m) => m.vs200, show: (m) => `<span class="${t1(m.vs200)}">${p1(m.vs200)}</span>`, cls: "num" },
   { key: "rating", head: "ANALYSTS", help: "Analysts' average view", get: (m) => m.rating, show: (m) => esc(m.rating ?? "—"), cls: "name" },
 ];
@@ -229,12 +237,18 @@ function pushers(v: MarketView): string {
   return `<table class="t"><tbody>${part("PUSHED IT UP MOST", up)}${part("PULLED IT DOWN MOST", down)}</tbody></table>`;
 }
 
+const PUSH: ["company" | "sector" | "list", string, string][] = [
+  ["company", "BARS", "How the biggest risers and fallers add up to the index's move (CONTRIB)"],
+  ["sector", "BY SECTOR", "How the sectors add up to the index's move"],
+  ["list", "LIST", "The ten biggest pushes up and down, as a table"],
+];
+
 function drawMarket(el: HTMLElement, v: MarketView, hooks: Hooks) {
   const top = Math.max(...v.sectors.map((s) => Math.abs(s.contribution ?? 0)));
   if (M.only && !v.sectors.some((s) => s.sector === M.only)) M.only = "";
   const body = el.querySelector<HTMLElement>(".mk-body")!;
   body.innerHTML = `<div class="mk-col">
-      <section class="pane mk-grow"><header><span class="code">+−</span><span class="title">WHAT MOVED THE ${esc(v.label.toUpperCase())}</span><span class="sp"></span><span class="muted">change · points added</span></header><div class="body" data-keep="push">${pushers(v)}</div></section>
+      <section class="pane mk-grow"><header><span class="code">+−</span><span class="title">WHAT MOVED THE ${esc(v.label.toUpperCase())}</span><span class="sp"></span>${PUSH.map(([k, n, help]) => `<button class="tool mk-push ${M.push === k ? "on" : ""}" data-p="${k}" title="${help}">${n}</button>`).join("")}</header><div class="mk-pushed"></div></section>
       <section class="pane mk-grow"><header><span class="code">SE</span><span class="title">SECTORS</span><span class="sp"></span><span class="muted">click to narrow the list</span></header><div class="body" data-keep="sect">
         <table class="t"><thead><tr><th>SECTOR</th><th class="num">WEIGHT</th><th class="num">CHANGE</th><th class="num">ADDED (PTS)</th><th class="num">UP/DOWN</th></tr></thead><tbody>
         ${v.sectors.map((s) => `<tr class="click mk-only ${M.only === s.sector ? "sel" : ""}" data-k="${esc(s.sector)}"><td>${esc(s.sector)}</td><td class="num">${share(s.weight)}</td><td class="num ${t1(s.change)}">${p1(s.change, 2)}</td><td class="num">${bar(s.contribution, top)}<span class="${t1(s.contribution)}">${pts(s.contribution)}</span></td><td class="num">${breadth(s.up, s.down)}</td></tr>`).join("")}
@@ -251,11 +265,30 @@ function drawMarket(el: HTMLElement, v: MarketView, hooks: Hooks) {
     if (all) all.onclick = () => { M.only = ""; mark(); drawList(); };
     bindMembers(list, hooks, drawList);
   };
+  const only = (k: string) => { M.only = M.only === k ? "" : k; mark(); drawList(); };
+  const drawPush = () => {
+    body.querySelectorAll<HTMLElement>(".mk-push").forEach((b) => b.classList.toggle("on", b.dataset.p === M.push));
+    // Taken afresh each time, so a chart left behind stops redrawing.
+    const old = body.querySelector<HTMLElement>(".mk-pushed")!, at = document.createElement("div");
+    old.replaceWith(at);
+    if (M.push === "list") {
+      at.className = "body mk-pushed";
+      at.dataset.keep = "push";
+      at.innerHTML = pushers(v);
+      at.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => (r.onclick = () => hooks.openSymbol(r.dataset.s!)));
+      return;
+    }
+    at.className = "hl-chart mk-pushed";
+    const by = M.push, draw = () => at.isConnected && drawContrib(at, v, by, { open: hooks.openSymbol, pick: only });
+    draw();
+    new ResizeObserver(draw).observe(at);
+  };
+  body.querySelectorAll<HTMLButtonElement>(".mk-push").forEach((b) => (b.onclick = () => { M.push = b.dataset.p as typeof M.push; save(); drawPush(); }));
   const mark = () => body.querySelectorAll<HTMLElement>(".mk-only").forEach((r) => r.classList.toggle("sel", r.dataset.k === M.only));
-  body.querySelectorAll<HTMLElement>(".mk-only").forEach((r) => (r.onclick = () => { M.only = M.only === r.dataset.k ? "" : r.dataset.k!; mark(); drawList(); }));
-  body.querySelectorAll<HTMLElement>(".mk-col tr[data-s]").forEach((r) => (r.onclick = () => hooks.openSymbol(r.dataset.s!)));
+  body.querySelectorAll<HTMLElement>(".mk-only").forEach((r) => (r.onclick = () => only(r.dataset.k!)));
   const find = body.querySelector<HTMLInputElement>(".mk-find")!;
   find.oninput = () => { M.find = find.value; drawList(); };
+  drawPush();
   drawList();
 }
 

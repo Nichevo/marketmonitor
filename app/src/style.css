@@ -704,3 +704,34 @@ table.t td.dg-wrap .hl-tag { font-size: 10px; }
 .sw-mine { font-weight: 700; }
 .sw-in { font-weight: 700; }
 .sw-at { fill: none; stroke: #14171a; stroke-width: 1.5; pointer-events: none; }
+
+/* The heat map, contribution bars and year-range bars */
+.ht text { pointer-events: none; text-anchor: middle; }
+.ht-co { cursor: pointer; }
+.ht-co:hover > rect:first-child { stroke: #14171a; stroke-width: 2; }
+.ht-mine { fill: none; stroke: #14171a; stroke-width: 2; pointer-events: none; }
+.ht-sec { cursor: pointer; }
+.ht-sec rect { fill: var(--head); }
+.ht-sec:hover rect { fill: var(--line); }
+.ht-sec text { text-anchor: start; font-weight: 700; }
+.ht-key { display: inline-flex; align-items: center; gap: 1px; font-size: 11px; margin-left: 8px; }
+.ht-key i { width: 16px; height: 10px; }
+.ht-key i:first-of-type { margin-left: 4px; }
+.ht-key i:last-of-type { margin-right: 4px; }
+.cb-row { fill: transparent; }
+.cb-go { cursor: pointer; }
+.cb-go:hover .cb-row { fill: var(--sel); }
+.cb-name { font-weight: 700; fill: var(--text); }
+.cb-rest { fill: var(--muted); }
+.cb-bar.u { fill: var(--up); }
+.cb-bar.d { fill: var(--down); }
+.cb-bar { opacity: 0.75; }
+.cb-bar.rest { opacity: 0.4; }
+.cb-all { fill: var(--navy); }
+.cb-link { stroke: var(--faint); stroke-width: 1; }
+.cb-zero { stroke: var(--muted); stroke-dasharray: 2 2; }
+.mk-52.wide { display: block; width: auto; margin: 0 2px; }
+.mk-52 i.u { background: var(--up); width: 4px; }
+.mk-52 i.d { background: var(--down); width: 4px; }
+.wl-yr { display: block; height: 8px; padding-top: 3px; line-height: 0; }
+.wl-yr .mk-52 i { top: -2px; height: 7px; }

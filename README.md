@@ -2,7 +2,7 @@
 
 A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyboard-first.
 
-- **Workspace** (F2): watchlists with today's sparkline, chart studio, trend read, long view,
+- **Workspace** (F2): watchlists with today's sparkline and a year-range bar, chart studio, trend read, long view,
   world markets, macro board (currencies, rates, commodities, crypto) and movers.
   Drag a block by its title bar, or use the BLOCKS menu, to put it in the left or right column,
   above or under the chart, or in the bottom row.
@@ -26,6 +26,10 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   a day to five years, and the percentage points it added to or took off the index, with value, P/E,
   yield, 52-week place and analysts' view. Sort, search, or narrow to a sector. Sixteen markets,
   from the NZX 50 and S&P 500 to the Nikkei and Nifty.
+- **Contribution bars** (`CONTRIB`, or `CONTRIB NZX 50`): on the Markets page, how the biggest risers and
+  fallers, or the sectors, add up to the index's move.
+- **Heat map** (`HEAT`, or `HEAT S&P 500`): a box for every company in a market, grouped by sector,
+  sized by its weight and coloured by its move.
 - **Sectors** (`SECT`): what each sector gained or lost over the period, its best and worst company,
   the companies in it, private companies in the same line of business, and sectors compared
   across markets.

@@ -20,7 +20,24 @@ use mm_store::{Quote, Store};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+/// A daily history is topped up once a day for shares nobody follows closely.
+pub(crate) const DAILY_EVERY: i64 = 86_400;
+/// How long Yahoo keeps 5-minute bars (60 days, less one to be safe).
+const M5_KEPT: i64 = 59 * 86_400;
+/// How many opened shares keep live prices.
+const OPENED: usize = 4;
+
+/// What opening a share's chart has to do first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Need {
+    Nothing,
+    /// There are prices to draw; newer ones can follow.
+    TopUp,
+    /// Some of the history was never downloaded.
+    Download,
+}
 
 /// How many requests run at once. Yahoo starts refusing above a handful.
 const PARALLEL: usize = 4;
@@ -43,6 +60,10 @@ pub struct Service {
     pub(crate) markets: tokio::sync::Mutex<()>,
     /// Held while your shares' prices download.
     pub(crate) holdings_lock: tokio::sync::Mutex<()>,
+    /// One lock per symbol whose history is downloading, so nothing is fetched twice at once.
+    downloading: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
+    /// The last few shares opened that nothing else follows: they get live prices too.
+    opened: Mutex<Vec<String>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -176,7 +197,7 @@ impl Service {
     }
 
     pub fn with_store(store: Store, home: PathBuf) -> Self {
-        Self { store: Mutex::new(store), client: mm_sources::client(), home, alerts: Mutex::new(Alerts::default()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()), holdings_lock: tokio::sync::Mutex::new(()) }
+        Self { store: Mutex::new(store), client: mm_sources::client(), home, alerts: Mutex::new(Alerts::default()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()), holdings_lock: tokio::sync::Mutex::new(()), downloading: Mutex::new(HashMap::new()), opened: Mutex::new(Vec::new()) }
     }
 
     /// The store, for the window's simple reads and writes. Never hold it across an await.
@@ -197,8 +218,19 @@ impl Service {
         self.store().setting(key).ok().flatten().and_then(|v| v.parse().ok()).unwrap_or(default)
     }
 
-    /// Everything the app keeps quotes for: watchlists, pins, price alerts, world markets and the macro board.
+    /// Everything the app keeps live prices for: what it follows, and the last few shares opened.
     pub fn all_symbols(&self) -> Result<Vec<String>> {
+        let mut out = self.followed_symbols()?;
+        for s in self.opened.lock().unwrap_or_else(|e| e.into_inner()).iter() {
+            if !out.contains(s) {
+                out.push(s.clone());
+            }
+        }
+        Ok(out)
+    }
+
+    /// Watchlists, pins, price alerts, world markets and the macro board.
+    pub fn followed_symbols(&self) -> Result<Vec<String>> {
         // Exchange rates for watched companies' currencies (market values in US dollars).
         let fx = self.missing_fx();
         let alerts = self.alert_symbols();
@@ -210,6 +242,28 @@ impl Service {
             }
         }
         Ok(out)
+    }
+
+    /// Notes that a share's chart was opened and says what its history needs. Followed shares
+    /// are topped up in the background anyway, so they only need what was never downloaded.
+    pub fn open_symbol(&self, symbol: &str) -> Need {
+        let followed = self.followed_symbols().unwrap_or_default().iter().any(|s| s == symbol);
+        if !followed {
+            let mut o = self.opened.lock().unwrap_or_else(|e| e.into_inner());
+            o.retain(|s| s != symbol);
+            o.insert(0, symbol.to_string());
+            o.truncate(OPENED);
+        }
+        let s = self.store();
+        let got = |iv: &str| s.fetched(symbol, iv).ok().flatten();
+        let now = Utc::now().timestamp();
+        match (got("1d"), got("1mo"), got("60m"), got("5m")) {
+            // Not found last time: it may have been a bad moment, so try again after an hour.
+            (Some((at, false)), ..) => if now - at > 3600 { Need::Download } else { Need::Nothing },
+            // After two months away the 5-minute bars saved are all too old to draw.
+            (Some(_), Some(_), Some(_), Some((at, _))) if now - at < M5_KEPT => if followed || now - at < 1800 { Need::Nothing } else { Need::TopUp },
+            _ => Need::Download,
+        }
     }
 
     /// Symbols due a fresh quote: every `open_secs` while their market trades, every
@@ -283,16 +337,31 @@ impl Service {
     }
 
     async fn ensure_intervals(&self, symbol: &str, daily_only: bool) -> Result<bool> {
+        let lock = self.downloading.lock().unwrap_or_else(|e| e.into_inner()).entry(symbol.to_string()).or_default().clone();
+        let got = {
+            let _one = lock.lock().await;
+            self.fetch_intervals(symbol, daily_only).await
+        };
+        let mut all = self.downloading.lock().unwrap_or_else(|e| e.into_inner());
+        // This one and the map's: nobody else is waiting.
+        if Arc::strong_count(&lock) <= 2 {
+            all.remove(symbol);
+        }
+        got
+    }
+
+    async fn fetch_intervals(&self, symbol: &str, daily_only: bool) -> Result<bool> {
         let now = Utc::now().timestamp();
-        // (interval, first download, refresh after seconds, overlap when topping up)
-        let plan: [(Interval, &str, i64, i64); 4] = [
-            (Interval::D1, "max", if daily_only { 86400 } else { 6 * 3600 }, 10 * 86400),
-            (Interval::Mo1, "max", 86400, 62 * 86400),
-            (Interval::H1, "730d", 3600, 2 * 86400),
-            (Interval::M5, "60d", 1800, 86400),
+        // (interval, first download, refresh after seconds, overlap when topping up, how far
+        // back Yahoo keeps it)
+        let plan: [(Interval, &str, i64, i64, i64); 4] = [
+            (Interval::D1, "max", if daily_only { DAILY_EVERY } else { 6 * 3600 }, 10 * 86400, i64::MAX),
+            (Interval::Mo1, "max", 86400, 62 * 86400, i64::MAX),
+            (Interval::H1, "730d", 3600, 2 * 86400, 729 * 86400),
+            (Interval::M5, "60d", 1800, 86400, M5_KEPT),
         ];
         let mut changed = false;
-        for (iv, full, stale, overlap) in plan.into_iter().take(if daily_only { 1 } else { 4 }) {
+        for (iv, full, stale, overlap, kept) in plan.into_iter().take(if daily_only { 1 } else { 4 }) {
             let code = iv.code();
             let (fetched, last) = {
                 let s = self.store();
@@ -300,7 +369,10 @@ impl Service {
             };
             let span = match (fetched, last) {
                 (Some((at, true)), Some(_)) if now - at < stale => continue,
-                (Some((_, true)), Some(l)) => Span::Since(l - overlap),
+                // Yahoo has none of this interval for the symbol: ask again tomorrow.
+                (Some((at, false)), _) if iv != Interval::D1 && now - at < 86400 => continue,
+                // Asking from before what Yahoo keeps is an error, so start again from its start.
+                (Some((_, true)), Some(l)) if now - (l - overlap) < kept => Span::Since(l - overlap),
                 _ => Span::Range(full),
             };
             let complete = matches!(span, Span::Range(_)) || fetched.is_some_and(|f| f.1);
@@ -311,28 +383,43 @@ impl Service {
                     s.mark_fetched(symbol, code, now, complete)?;
                     changed |= !c.bars.is_empty();
                 }
-                Err(e) if iv == Interval::D1 && fetched.is_none() => {
+                Err(e) if iv == Interval::D1 && last.is_none() => {
                     // US shares: Stooq's daily history when Yahoo refuses.
-                    let Some(url) = stooq::daily_url(symbol).filter(|_| !symbol.contains(['.', '^', '='])) else { return Err(e.into()) };
-                    let text = self.client.get(url).send().await?.text().await?;
-                    let bars = stooq::parse_daily(&text)?;
+                    let bars = self.stooq_daily(symbol).await;
                     let mut s = self.store();
+                    if bars.is_empty() {
+                        if e.is_final() {
+                            s.mark_fetched(symbol, code, now, false)?;
+                        }
+                        return Err(e.into());
+                    }
                     s.put_bars(symbol, code, &bars)?;
                     s.mark_fetched(symbol, code, now, true)?;
-                    changed |= !bars.is_empty();
+                    changed = true;
                 }
-                Err(SourceError::NoData(_)) => {
-                    self.store().mark_fetched(symbol, code, now, false)?;
-                }
+                Err(e) if e.is_final() => self.store().mark_fetched(symbol, code, now, false)?,
                 Err(e) => return Err(e.into()),
             }
         }
         Ok(changed)
     }
 
-    /// Folds 5-minute bars older than 60 days into hourly ones.
+    async fn stooq_daily(&self, symbol: &str) -> Vec<Bar> {
+        let Some(url) = stooq::daily_url(symbol).filter(|_| !symbol.contains(['.', '^', '='])) else { return vec![] };
+        let Ok(r) = self.client.get(url).send().await else { return vec![] };
+        r.text().await.ok().and_then(|t| stooq::parse_daily(&t).ok()).unwrap_or_default()
+    }
+
+    /// Folds 5-minute bars older than 60 days into hourly ones, a symbol at a time so the
+    /// screens never wait long for the store.
     pub fn tidy(&self) -> Result<usize> {
-        self.store().fold_intraday(Utc::now().timestamp() - 60 * 86400)
+        let before = Utc::now().timestamp() - 60 * 86400;
+        let symbols = self.store().bar_symbols()?;
+        let mut n = 0;
+        for s in symbols {
+            n += self.store().fold_intraday(&s, before)?;
+        }
+        Ok(n)
     }
 
     fn daily_now(&self, s: &Store, symbol: &str) -> Result<Vec<Bar>> {
@@ -492,6 +579,36 @@ mod tests {
         svc.refreshed.lock().unwrap().insert("BTC-USD".into(), sat.timestamp() - 60);
         let due = svc.due(&["NVDA".into(), "BTC-USD".into(), "AMD".into()], sat, 30, 900);
         assert_eq!(due, ["BTC-USD", "AMD"]);
+    }
+
+    #[test]
+    fn opening_a_share_says_what_it_needs() {
+        let svc = Service::with_store(Store::open_in_memory().unwrap(), PathBuf::from("/tmp"));
+        let now = Utc::now().timestamp();
+        let mark = |s: &str, iv: &str, ago: i64, ok: bool| svc.store().mark_fetched(s, iv, now - ago, ok).unwrap();
+        assert_eq!(svc.open_symbol("ZZZA"), Need::Download);
+        // Only daily prices, as Congress shares used to have: the 1M chart had nothing to draw.
+        mark("ZZZA", "1d", 60, true);
+        assert_eq!(svc.open_symbol("ZZZA"), Need::Download);
+        for iv in ["1mo", "60m", "5m"] {
+            mark("ZZZA", iv, 60, true);
+        }
+        assert_eq!(svc.open_symbol("ZZZA"), Need::Nothing);
+        for iv in ["1d", "1mo", "60m", "5m"] {
+            mark("ZZZB", iv, 3 * 86_400, true);
+            mark("ZZZC", iv, 90 * 86_400, true);
+        }
+        assert_eq!(svc.open_symbol("ZZZB"), Need::TopUp);
+        assert_eq!(svc.open_symbol("ZZZC"), Need::Download);
+        // Not on Yahoo: not asked again for an hour.
+        mark("ZZZD", "1d", 60, false);
+        mark("ZZZE", "1d", 7200, false);
+        assert_eq!((svc.open_symbol("ZZZD"), svc.open_symbol("ZZZE")), (Need::Nothing, Need::Download));
+        // The last four opened get live prices; followed ones aren't counted.
+        svc.open_symbol("^GSPC");
+        let all = svc.all_symbols().unwrap();
+        assert!(all.ends_with(&["ZZZE".into(), "ZZZD".into(), "ZZZC".into(), "ZZZB".into()]));
+        assert!(!all.contains(&"ZZZA".to_string()));
     }
 
     #[test]

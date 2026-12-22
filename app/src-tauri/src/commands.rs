@@ -14,6 +14,7 @@ use mm_sources::newsdesk::Story;
 use mm_service::defaults::{Fixed, MACRO, MARKETS};
 use mm_service::scan::{Movers, ScanRow};
 use mm_service::sync::Analysis;
+use mm_service::Need;
 use mm_sources::yahoo::Found;
 use mm_store::{Pin, Quote, Watchlist};
 use serde::Serialize;
@@ -97,25 +98,37 @@ pub async fn quotes(st: St<'_>) -> Res<Vec<Quote>> {
     st.svc.store().quotes().map_err(e)
 }
 
-async fn have_history(st: &AppState, symbol: &str) {
-    let missing = st.svc.store().fetched(symbol, "1d").ok().flatten().is_none();
-    if missing {
-        let _ = st.svc.ensure_history(symbol).await;
+/// Gets a share's prices ready to draw. Waits only when part of its history was never
+/// downloaded; otherwise what is saved is drawn at once and the newest bars follow.
+async fn have_history(app: &AppHandle, st: &AppState, symbol: &str) {
+    match st.svc.open_symbol(symbol) {
+        Need::Nothing => {}
+        Need::Download => {
+            let _ = st.svc.ensure_history(symbol).await;
+        }
+        Need::TopUp => {
+            let (app, svc, symbol) = (app.clone(), st.svc.clone(), symbol.to_string());
+            tauri::async_runtime::spawn(async move {
+                if svc.ensure_history(&symbol).await.unwrap_or(false) {
+                    let _ = app.emit("history", &symbol);
+                }
+            });
+        }
     }
 }
 
 #[tauri::command]
-pub async fn chart(st: St<'_>, symbol: String, range: String) -> Res<ChartData> {
+pub async fn chart(app: AppHandle, st: St<'_>, symbol: String, range: String) -> Res<ChartData> {
     let r = Range::parse(&range).ok_or_else(|| format!("unknown range {range}"))?;
-    have_history(&st, &symbol).await;
+    have_history(&app, &st, &symbol).await;
     st.svc.chart(&symbol, r, chrono::Utc::now()).map_err(e)
 }
 
 #[tauri::command]
-pub async fn analysis(st: St<'_>, symbol: String) -> Res<Analysis> {
-    have_history(&st, &symbol).await;
+pub async fn analysis(app: AppHandle, st: St<'_>, symbol: String) -> Res<Analysis> {
+    have_history(&app, &st, &symbol).await;
     let bench = mm_service::defaults::benchmark_for(&symbol);
-    have_history(&st, bench).await;
+    have_history(&app, &st, bench).await;
     st.svc.analysis(&symbol).map_err(e)
 }
 

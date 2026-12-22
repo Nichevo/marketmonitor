@@ -7,6 +7,7 @@
 //! - [`calendar`]: the economic and company calendar and chart event markers.
 //! - [`alerts`]: which moves are worth a notification (pure, tested).
 //! - [`markets`]: what makes up an index, by company and sector, and private companies.
+//! - [`mentioned`]: price history for every share any screen names.
 //! - [`sync`]: fetches quotes and history and saves them (network).
 
 pub mod after;
@@ -25,6 +26,7 @@ pub mod finder;
 pub mod health;
 pub mod holdings;
 pub mod markets;
+pub mod mentioned;
 pub mod models;
 pub mod paths;
 pub mod reports;
@@ -35,4 +37,4 @@ pub mod watchinfo;
 pub mod world;
 pub mod yeardays;
 
-pub use sync::Service;
+pub use sync::{Need, Service};

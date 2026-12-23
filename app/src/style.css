@@ -34,7 +34,8 @@ button, input, select { font: inherit; color: inherit; }
 /* ── Shell ───────────────────────────────────────────── */
 .shell { --tape-h: 30px; --tape-font: 14px; --news-h: var(--tape-h); display: grid; grid-template-rows: 34px var(--tape-h) var(--news-h) minmax(0, 1fr) auto 22px; grid-template-columns: minmax(0, 1fr); height: 100%; }
 .shell.no-news { --news-h: 0px; }
-.shell.no-news .tape.news { display: none; }
+/* Kept in the grid at no height: taken out, every row below it would move up a place. */
+.shell.no-news .tape.news { visibility: hidden; border: 0; min-height: 0; }
 .tape.news { background: #eef1f8; }
 .tape.news .tape-inner > span { margin-right: 3em; }
 .tape.news .tag { color: var(--muted); margin-right: 6px; font-size: 0.85em; }
@@ -166,7 +167,8 @@ td.spark { width: 70px; padding: 0 4px !important; }
 
 /* ── Ticker strip (main window minimised) ────────────── */
 .strip { --tape-h: 30px; --tape-font: 14px; display: flex; height: 100%; background: var(--head); }
-.strip .tapes { flex: 1; min-width: 0; }
+.strip .tapes { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.strip .tape { height: var(--tape-h); flex: none; }
 .strip .tape[hidden] { display: none; }
 .strip > button { border: 0; background: var(--panel); padding: 0 8px; cursor: pointer; border-bottom: 1px solid var(--line); }
 .strip > button:hover { background: var(--sel); }

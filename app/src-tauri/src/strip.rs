@@ -1,14 +1,21 @@
 //! The ticker strip: a thin window along the top of the screen while the main window is
-//! minimised. One background task opens, places and closes it, so quick minimising and
+//! minimised, or all the time if chosen. One background task opens, places and closes it, so quick minimising and
 //! restoring can't race.
+//!
+//! With "Let Window Dock place it" on, the strip is instead an ordinary window that another
+//! program moves, sizes and hides: this task only opens it, and never touches it again.
 
-use crate::AppState;
+use crate::{windows, AppState};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
-const LABEL: &str = "strip";
+pub const LABEL: &str = "strip";
+/// Window Dock finds the window by this title, so it must not change.
+const TITLE: &str = "MarketMonitor · ticker";
+/// The smallest it can be made while Window Dock places it, in screen pixels.
+const DOCK_MIN: (u32, u32) = (400, 40);
 
 /// A rectangle in screen pixels: left, top, width, height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -44,10 +51,36 @@ fn beside(area: Rect, h: i32, panel: Option<Rect>) -> Rect {
     if cut.w >= 400 { cut } else { full }
 }
 
-/// Whether the main window is out of the way in the sense chosen in Settings.
-fn away(app: &AppHandle, mode: &str) -> bool {
-    let Some(w) = app.get_webview_window("main") else { return false };
-    if w.is_visible().unwrap_or(true) { w.is_minimized().unwrap_or(false) } else { mode == "tray" }
+/// Where the main window is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Main {
+    Open,
+    Minimised,
+    Tray,
+}
+
+fn main_window(app: &AppHandle) -> Main {
+    match app.get_webview_window("main") {
+        Some(w) if !w.is_visible().unwrap_or(true) => Main::Tray,
+        Some(w) if w.is_minimized().unwrap_or(false) => Main::Minimised,
+        _ => Main::Open,
+    }
+}
+
+/// Whether the choice in Settings wants the strip with the main window there.
+fn wanted(mode: &str, main: Main) -> bool {
+    match mode {
+        "off" => false,
+        "always" => true,
+        "tray" => main != Main::Open,
+        _ => main == Main::Minimised,
+    }
+}
+
+/// Whether a strip closed with its ✕ may come back: once it isn't wanted any more, when the main
+/// window is next minimised, or when the choice in Settings changes.
+fn forget_closing(was: Option<&(String, Main)>, mode: &str, main: Main) -> bool {
+    !wanted(mode, main) || was.is_some_and(|(m, w)| m != mode || (*w == Main::Open && main != Main::Open))
 }
 
 fn bounds(w: &WebviewWindow) -> Option<Rect> {
@@ -71,14 +104,39 @@ struct Band {
 
 pub async fn run(app: AppHandle, st: Arc<AppState>) {
     let mut band: Option<(Band, i32)> = None;
+    let mut was: Option<(String, Main)> = None;
+    let mut was_docked = false;
     loop {
         let set = |k: &str| st.svc.store().setting(k).ok().flatten();
-        let mode = set("float_tape").unwrap_or_else(|| "minimised".into());
-        let is_away = mode != "off" && away(&app, &mode);
-        if !is_away {
+        let docked = set("float_dock").as_deref() == Some("1");
+        // Window Dock's ticker stays open wherever the main window is.
+        let mode = if docked { "always".into() } else { set("float_tape").unwrap_or_else(|| "minimised".into()) };
+        let main = main_window(&app);
+        let up = wanted(&mode, main);
+        if forget_closing(was.as_ref(), &mode, main) {
             st.strip_dismissed.store(false, Ordering::SeqCst);
         }
-        let mon = if is_away && !st.strip_dismissed.load(Ordering::SeqCst) { screen(&app) } else { None };
+        was = Some((mode, main));
+        if docked != was_docked {
+            // The two kinds of window are built differently, so start again.
+            close(&app, &mut band).await;
+            st.strip_dismissed.store(false, Ordering::SeqCst);
+            was_docked = docked;
+        }
+        if docked {
+            if st.strip_dismissed.load(Ordering::SeqCst) {
+                close(&app, &mut band).await;
+            } else if app.get_webview_window(LABEL).is_none() {
+                let _ = open_docked(&app, set("tape_size").as_deref().unwrap_or(""), set("float_news").as_deref() == Some("1"));
+            }
+            // Nothing to keep an eye on: wait to be told the main window or a setting changed.
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                _ = st.strip.notified() => {}
+            }
+            continue;
+        }
+        let mon = if up && !st.strip_dismissed.load(Ordering::SeqCst) { screen(&app) } else { None };
         // Out of the way of full-screen video, games and slide shows on the same screen.
         let mon = mon.filter(|m| !os::full_screen_on(Rect { x: m.position().x, y: m.position().y, w: m.size().width as i32, h: m.size().height as i32 }));
         if let Some(m) = mon {
@@ -91,19 +149,53 @@ pub async fn run(app: AppHandle, st: Arc<AppState>) {
             let want = Band { area: Rect { x: work.position.x, y, w: work.size.width as i32, h: m.size().height as i32 }, h, reserve };
             let _ = place(&app, &mut band, want, m.scale_factor());
         } else if app.get_webview_window(LABEL).is_some() || band.is_some() {
-            release();
-            band = None;
-            if let Some(w) = app.get_webview_window(LABEL) {
-                let _ = w.destroy();
-            }
+            close(&app, &mut band).await;
         }
-        // While minimised, look again each second (full screen, the pinned panel, another screen).
-        let wait = Duration::from_secs(if is_away { 1 } else { 60 });
+        // While it is wanted, look again each second (full screen, the pinned panel, another screen).
+        let wait = Duration::from_secs(if up { 1 } else { 60 });
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
             _ = st.strip.notified() => {}
         }
     }
+}
+
+/// Closes the strip and gives back its space, and waits until it has gone.
+async fn close(app: &AppHandle, band: &mut Option<(Band, i32)>) {
+    release();
+    *band = None;
+    if let Some(w) = app.get_webview_window(LABEL) {
+        let _ = w.destroy();
+    }
+    for _ in 0..40 {
+        if app.get_webview_window(LABEL).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Opens the ticker as an ordinary window without a title bar, where it was last left (or along
+/// the top the first time). From then on only other programs and the person move it.
+fn open_docked(app: &AppHandle, size: &str, news: bool) -> tauri::Result<()> {
+    let (x, y, w, h) = windows::saved_place(app, "float_place", (100.0, 20.0)).unwrap_or_else(|| {
+        let h = (line_height(size) * if news { 2.0 } else { 1.0 }).max(DOCK_MIN.1 as f64);
+        let Some(m) = screen(app) else { return (0.0, 0.0, 1200.0, h) };
+        let (s, a) = (m.scale_factor(), m.work_area());
+        (a.position.x as f64 / s, a.position.y as f64 / s, a.size.width as f64 / s, h)
+    });
+    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#strip".into()))
+        .title(TITLE)
+        .decorations(false)
+        .shadow(false)
+        .resizable(true)
+        .min_inner_size(100.0, 16.0)
+        .always_on_top(false)
+        .focused(false)
+        .position(x, y)
+        .inner_size(w, h)
+        .build()?;
+    win.set_min_size(Some(PhysicalSize::new(DOCK_MIN.0, DOCK_MIN.1)))
 }
 
 /// Opens the strip if it isn't there and puts it in its place.
@@ -117,7 +209,7 @@ fn place(app: &AppHandle, band: &mut Option<(Band, i32)>, want: Band, scale: f64
             let r = beside(want.area, want.h, panel);
             // Never takes the keyboard from the window being worked in.
             WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#strip".into()))
-                .title("MarketMonitor · ticker")
+                .title(TITLE)
                 .decorations(false)
                 .shadow(false)
                 .resizable(false)
@@ -259,6 +351,32 @@ mod tests {
         for p in [Rect { x: 1540, y: 200, w: 380, h: 700 }, Rect { x: 800, y: 0, w: 380, h: 900 }, Rect { x: 1920, y: 0, w: 380, h: 900 }, Rect { x: 200, y: 0, w: 1720, h: 900 }] {
             assert_eq!(beside(SCREEN, 30, Some(p)), full);
         }
+    }
+
+    #[test]
+    fn when_the_strip_shows() {
+        let all = |mode| [Main::Open, Main::Minimised, Main::Tray].map(|m| wanted(mode, m));
+        assert_eq!(all("off"), [false, false, false]);
+        assert_eq!(all("minimised"), [false, true, false]);
+        assert_eq!(all("tray"), [false, true, true]);
+        assert_eq!(all("always"), [true, true, true]);
+    }
+
+    #[test]
+    fn closing_it_lasts_until_the_next_minimise() {
+        let was = |m: &str, w| Some((m.to_string(), w));
+        let forget = |was: Option<(String, Main)>, mode, main| forget_closing(was.as_ref(), mode, main);
+        assert!(!forget(was("always", Main::Open), "always", Main::Open));
+        assert!(forget(was("always", Main::Open), "always", Main::Minimised));
+        assert!(!forget(was("always", Main::Minimised), "always", Main::Open));
+        assert!(forget(was("off", Main::Open), "always", Main::Open));
+        assert!(!forget(was("minimised", Main::Minimised), "minimised", Main::Minimised));
+        assert!(forget(was("minimised", Main::Minimised), "minimised", Main::Open));
+    }
+
+    #[test]
+    fn window_dock_knows_the_title() {
+        assert_eq!(TITLE, "MarketMonitor · ticker");
     }
 
     #[test]

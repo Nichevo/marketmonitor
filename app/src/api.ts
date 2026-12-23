@@ -32,6 +32,7 @@ export const api = {
   quotes: () => call<Quote[]>("quotes"),
   tape: () => call<TapeItem[]>("tape"),
   openMain: (symbol?: string) => call<void>("open_main", { symbol: symbol ?? null }),
+  tickerMenu: () => call<void>("ticker_menu"),
   hideStrip: () => call<void>("hide_strip"),
   chart: (symbol: string, range: string) => call<ChartData>("chart", { symbol, range }),
   calendarMonth: (year: number, month: number) => call<CalMonth>("calendar_month", { year, month }),

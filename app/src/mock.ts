@@ -267,7 +267,7 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "remove_item": watch.forEach((w) => (w.items = w.items.filter((i) => i.id !== a.id))); return;
     case "quotes": return allSymbols().map(quote);
     case "tape": return demoTape();
-    case "open_main": case "hide_strip": return;
+    case "open_main": case "ticker_menu": case "hide_strip": return;
     case "chart": return chart(a.symbol, a.range);
     case "analysis": return analysis(a.symbol);
     case "scanner": return scan(a.symbols);

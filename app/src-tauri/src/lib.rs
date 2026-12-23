@@ -4,9 +4,11 @@
 mod commands;
 mod poller;
 mod strip;
+mod ticker_menu;
 mod windows;
 
 use mm_service::Service;
+use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
 use tauri::{Manager, WindowEvent};
 
@@ -39,6 +41,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(state.clone())
+        .manage(ticker_menu::Showing::default())
+        .on_menu_event(|app, event| ticker_menu::clicked(app, app.state::<Arc<AppState>>().inner(), event.id.as_ref()))
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
             commands::watchlists,
@@ -133,6 +137,7 @@ pub fn run() {
             commands::tape,
             commands::open_main,
             commands::hide_strip,
+            commands::ticker_menu,
         ])
         .setup(move |app| {
             windows::build_tray(app.handle())?;
@@ -147,9 +152,15 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            if window.label() == "pinned" && matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
-                windows::remember_pinned_place(window);
-                return;
+            if matches!(event, WindowEvent::Moved(_) | WindowEvent::Resized(_)) {
+                static PINNED: AtomicU64 = AtomicU64::new(0);
+                static STRIP: AtomicU64 = AtomicU64::new(0);
+                match window.label() {
+                    "pinned" => return windows::remember_place(window, "pinned_place", &PINNED),
+                    // Placed by Window Dock: the only time the strip can be resized.
+                    strip::LABEL if window.is_resizable().unwrap_or(false) => return windows::remember_place(window, "float_place", &STRIP),
+                    _ => {}
+                }
             }
             // Minimising and restoring both arrive as a change of size.
             if window.label() == "main" && matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
@@ -170,6 +181,10 @@ pub fn run() {
                     } else {
                         app.exit(0);
                     }
+                } else if window.label() == strip::LABEL {
+                    // Closed by the person (Alt+F4) or another program: the same as its ✕.
+                    st.strip_dismissed.store(true, std::sync::atomic::Ordering::SeqCst);
+                    st.strip.notify_one();
                 } else if window.label() == "pinned" {
                     // Never block the window thread on the store: note it in the background.
                     let svc = st.svc.clone();

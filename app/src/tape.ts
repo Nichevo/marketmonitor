@@ -13,19 +13,38 @@ type Settings = Record<string, string>;
 const TAPE_SIZE: Record<string, [number, number]> = { small: [24, 12], medium: [30, 14], large: [38, 18], huge: [46, 22] };
 const TAPE_SPEED: Record<string, number> = { "very slow": 20, slow: 35, medium: 60, fast: 100 };
 
-/** Sets the size and speed of the tapes inside `root`. */
-export function styleTapes(root: HTMLElement, settings: Settings) {
-  const [h, f] = TAPE_SIZE[settings.tape_size] ?? TAPE_SIZE.medium;
+/** How a tape was laid out when last styled: the window's width, its contents' width, and the
+ *  length of its animation. */
+const laid = new WeakMap<HTMLElement, { view: number; words: number; ms: number }>();
+
+/** Sets the size and speed of the tapes inside `root`. Safe to call at any time: when the width,
+ *  the contents or the speed changes, what is on screen carries on from where it was. A tape seen
+ *  for the first time starts full, or `empty` and filling from the right. With `fit`, the lines
+ *  share the height there is. */
+export function styleTapes(root: HTMLElement, settings: Settings, { empty = false, fit = 0 } = {}) {
+  let [h, f] = TAPE_SIZE[settings.tape_size] ?? TAPE_SIZE.medium;
+  if (fit) {
+    h = Math.max(12, Math.floor(fit / Math.max(1, root.querySelectorAll(".tape:not([hidden])").length)));
+    f = Math.min(f, Math.max(9, Math.floor(h * 0.7)));
+  }
   root.style.setProperty("--tape-h", `${h}px`);
   root.style.setProperty("--tape-font", `${f}px`);
   const speed = TAPE_SPEED[settings.tape_speed] ?? TAPE_SPEED.slow;
-  // The animation moves the strip by its own width (which includes one screen of padding).
   root.querySelectorAll<HTMLElement>(".tape-inner").forEach((el) => {
-    const secs = Math.max(20, Math.round(el.scrollWidth / speed));
-    if (el.dataset.secs !== String(secs)) {
-      el.dataset.secs = String(secs);
-      el.style.animationDuration = `${secs}s`;
-    }
+    // The animation moves the strip by its own width, which includes one window's width of
+    // padding: at the start the contents are just past the right edge.
+    const view = el.parentElement!.clientWidth, all = el.offsetWidth, words = all - view;
+    if (!view || words <= 0) return;
+    const was = laid.get(el), ms = Math.max(20_000, (all / speed) * 1000);
+    if (was && was.view === view && was.words === words && was.ms === ms) return;
+    const a = el.getAnimations()[0];
+    const t = Number(a?.currentTime ?? 0);
+    // Where the contents' left edge is now, in pixels from the window's.
+    const left = was ? was.view - ((t % was.ms) / was.ms) * (was.view + was.words) : empty ? view : 0;
+    el.style.animationDuration = `${ms}ms`;
+    const now = el.getAnimations()[0];
+    if (now) now.currentTime = Math.min(0.999, Math.max(0, (view - left) / all)) * ms;
+    laid.set(el, { view, words, ms });
   });
 }
 

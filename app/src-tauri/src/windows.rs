@@ -1,7 +1,7 @@
 //! The tray icon and its menu, and the pinned panel docked to the right edge of the screen.
 
 use crate::AppState;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -38,7 +38,7 @@ pub fn open_pinned(app: &AppHandle) -> tauri::Result<()> {
     // right edge of the main screen. Size and place it while building, in logical pixels,
     // rather than moving it afterwards.
     let (mut x, mut y, mut w, mut h) = (None, 0.0, 380.0, 900.0);
-    if let Some((sx, sy, sw, sh)) = saved_place(app) {
+    if let Some((sx, sy, sw, sh)) = saved_place(app, "pinned_place", (200.0, 200.0)) {
         x = Some(sx);
         y = sy;
         w = sw;
@@ -66,10 +66,9 @@ pub fn open_pinned(app: &AppHandle) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Saves where the pinned panel is and how big (logical pixels), half a second after the last
-/// move or resize, off the window thread.
-pub fn remember_pinned_place(window: &tauri::Window) {
-    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// Saves where a window is and how big (logical pixels) under `key`, half a second after the last
+/// move or resize, off the window thread. `seq` is that window's own counter.
+pub fn remember_place(window: &tauri::Window, key: &'static str, seq: &'static AtomicU64) {
     let (Ok(pos), Ok(size), Ok(scale)) = (window.outer_position(), window.inner_size(), window.scale_factor()) else { return };
     if window.is_minimized().unwrap_or(false) || size.width == 0 {
         return;
@@ -77,22 +76,22 @@ pub fn remember_pinned_place(window: &tauri::Window) {
     let p = pos.to_logical::<f64>(scale);
     let s = size.to_logical::<f64>(scale);
     let value = format!("{:.0},{:.0},{:.0},{:.0}", p.x, p.y, s.width, s.height);
-    let me = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
+    let me = seq.fetch_add(1, Ordering::SeqCst) + 1;
     let svc = window.app_handle().state::<Arc<AppState>>().svc.clone();
     std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(500));
-        if SEQ.load(Ordering::SeqCst) == me {
-            let _ = svc.store().set_setting("pinned_place", &value);
+        if seq.load(Ordering::SeqCst) == me {
+            let _ = svc.store().set_setting(key, &value);
         }
     });
 }
 
 /// The saved place, when its top-left corner is still on one of the screens.
-fn saved_place(app: &AppHandle) -> Option<(f64, f64, f64, f64)> {
-    let v = app.state::<Arc<AppState>>().svc.store().setting("pinned_place").ok().flatten()?;
+pub fn saved_place(app: &AppHandle, key: &str, least: (f64, f64)) -> Option<(f64, f64, f64, f64)> {
+    let v = app.state::<Arc<AppState>>().svc.store().setting(key).ok().flatten()?;
     let n: Vec<f64> = v.split(',').filter_map(|x| x.trim().parse().ok()).collect();
     let [x, y, w, h] = n[..] else { return None };
-    if w < 200.0 || h < 200.0 {
+    if w < least.0 || h < least.1 {
         return None;
     }
     let on_screen = app.available_monitors().ok()?.iter().any(|m| {

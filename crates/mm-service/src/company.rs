@@ -173,6 +173,13 @@ impl Service {
         }
     }
 
+    /// A company's saved details, downloaded first when more than a day old.
+    pub(crate) async fn profile_of(&self, symbol: &str) -> Option<Profile> {
+        let session = self.yahoo_session().await;
+        let fetch = || async move { Some(session?.profile(symbol).await.map_err(|e| e.to_string())) };
+        self.saved_or_fetch::<Profile, _, _>(&format!("profile2:{symbol}"), false, fetch).await.0
+    }
+
     /// The Company page for a symbol. `refresh` downloads again even if less than a day old.
     pub async fn company(&self, symbol: &str, refresh: bool) -> CompanyPage {
         let symbol = crate::defaults::resolve(symbol);

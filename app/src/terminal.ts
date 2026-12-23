@@ -27,10 +27,11 @@ import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quo
 import { RANGES } from "./types";
 import type { TapeItem, WatchInfo } from "./types";
 import { drawNewsTape, drawPrices, styleTapes } from "./tape";
+import { F, loadForecast, mountForecast, newShare, renderAccuracy, renderForecastBox, setScope, showWeek, toggleForecast } from "./ahead";
 import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, setYearBars, sortValue, sorted, yearBars, yearWords } from "./watchcols";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | MarketPage | DigPage;
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | MarketPage | DigPage;
 
 const S = {
   info: null as AppInfo | null,
@@ -196,6 +197,7 @@ export async function startTerminal(root: HTMLElement) {
   // New calendar data: redraw the calendar page, or the chart's markers.
   on("economy", () => { if (S.view === "eco") show("eco"); });
   on("watch-info", async () => { await loadWatchInfo(); renderWatchlist(); });
+  on("forecasts", () => { if (S.view === "acc") show("acc"); else if (S.view === "work") loadForecastBox(); });
   on("after", () => { if (S.view === "after") show("after"); });
   on("congress", () => {
     if (S.view === "cong") show("cong");
@@ -353,7 +355,7 @@ let ecoView: EcoView | undefined;
  *  index, the share last looked into. */
 function openScreens() {
   closeMenu();
-  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: "MINE", deep: DP.symbol ? "DEEP" : "DEEP ALL" };
+  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL" };
   const company = (s: string) => !MARKET.test(resolveSymbol(s, fixedSymbols()));
   const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.view === "deep" && DP.symbol ? DP.symbol : S.symbol;
   // The Economy and list pages keep which view they are on in localStorage.
@@ -386,6 +388,7 @@ function show(v: View) {
   else if (v === "co") renderCompany(el, coSymbol || S.symbol, { openSymbol, setStatus, openDeep }).catch((e) => setStatus(String(e)));
   else if (v === "cong") { renderCongress(el, { openSymbol, setStatus }, congArg).catch((e) => setStatus(String(e))); congArg = ""; }
   else if (v === "mine") renderMine(el, { openSymbol, setStatus, openWhy: (s, p) => { D.period = p; localStorage.setItem("mm.dig.period", p); openDig(s, "why"); } }).catch((e) => setStatus(String(e)));
+  else if (v === "acc") renderAccuracy(el, { openSymbol, setStatus, showWeek: showSavedWeek }).catch((e) => setStatus(String(e)));
   else if (v === "deep") renderDeep(el, { openSymbol, setStatus, openCompany, fixed: fixedSymbols() }).catch((e) => setStatus(String(e)));
   else if (v === "after") renderAfter(el, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
   else if (v === "risk") { renderRisk(el, { openSymbol, setStatus }, riskLists(), S.list, riskTab).catch((e) => setStatus(String(e))); riskTab = undefined; }
@@ -433,7 +436,10 @@ function renderWork(el: HTMLElement) {
         ${(["sma20", "sma50", "sma200", "kal", "mkt", "bb", "vol", "rsi", "macd", "sr", "trend", "sig", "log", "ev", "news", "cong"] as (keyof Overlays)[]).map((k) => `<button class="tool ov" data-o="${k}" ${k === "ev" ? `title="Results, dividends, splits, annual reports, and the big releases and rate decisions for this market"` : k === "news" ? `title="News stories from Newsdesk"` : k === "cong" ? `title="US Congress members' trades in this share (▲C bought, ▼C sold; daily and longer charts)"` : k === "mkt" ? `title="The S&amp;P 500 (or the home market: Settings) drawn from the share's price at the left edge: share above the line = ahead of the market since then. Daily and longer charts"` : k === "kal" ? `title="Kalman trend: a smooth trend line that follows the price with less lag than a moving average"` : ""}>${{ sma20: "MA20", sma50: "MA50", sma200: "MA200", kal: "KALMAN", mkt: "VS MKT", bb: "BOLL", vol: "VOL", rsi: "RSI", macd: "MACD", sr: "S/R", trend: "TREND", sig: "SIGNALS", log: "LOG", ev: "EVENTS", news: "NEWS DOTS", cong: "CONGRESS" }[k]}</button>`).join("")}
         <span class="sep"></span>
         <button class="tool" id="dr-line" title="Draw a trend line: click start then end">╱ LINE</button><button class="tool" id="dr-h" title="Draw a level">― LEVEL</button><button class="tool" id="dr-clear">CLEAR</button>
+        <span class="sep"></span>
+        <button class="tool ${F.on ? "on" : ""}" id="st-fc" title="Forecast lines, by several methods, with how good each has been (FORECAST)">FORECAST</button>
       </div>
+      <div class="toolbar fc-strip" style="display:none"></div>
       <div class="chart-wrap"><div class="chart-el"></div><div class="legend"></div><div class="drawing-hint" style="display:none"></div></div>
     </section>
     ${g2State().on ? g2Pane() : ""}
@@ -447,6 +453,7 @@ function renderWork(el: HTMLElement) {
       <header><span class="code">NW</span><span class="title">NEWS</span><span class="ntabs"></span><span class="sp"></span><button id="nw-full" title="All news (F11)">FULL</button></header>
       <div class="body"></div>
     </section>
+      ${pane("FA", "FORECASTS", "p-fcast", `<span class="fa-tabs"></span><button id="fa-full" title="The whole forecast record (ACCURACY)">FULL</button>`)}
     </div>
     <div class="col" style="grid-area:r">
       ${pane("M1", "WORLD MARKETS", "p-markets", "", "grow")}
@@ -515,6 +522,9 @@ function renderWork(el: HTMLElement) {
   syncTools();
 
   $("#nw-full").onclick = () => show("news");
+  $("#st-fc").onclick = () => toggleForecast();
+  $("#fa-full").onclick = () => show("acc");
+  mountForecast({ symbol: () => S.symbol, range: () => S.range, draw: (f) => studio?.setForecast(f), setStatus, full: () => { setScope(S.symbol); show("acc"); } });
   $("#cg-full").onclick = () => show("cong");
   renderWatchlist();
   renderMarkets();
@@ -523,6 +533,23 @@ function renderWork(el: HTMLElement) {
   loadSymbol(S.symbol, true);
   mountG2({ g1Symbol: () => S.symbol, setStatus, close: () => toggleG2(false), style: () => (S.settings.chart_style as Style) || "candles" });
   loadRegimes();
+}
+
+/** The FORECASTS box, for the share on screen. */
+function loadForecastBox() {
+  const box = document.querySelector<HTMLElement>("#p-fcast");
+  if (box) renderForecastBox(box, S.symbol, { openSymbol, showWeek: (w) => showSavedWeek(S.symbol, w), full: () => show("acc") });
+}
+
+/** A share's chart with the forecast saved for a week, on a range that shows it. */
+function showSavedWeek(sym: string, monday: number) {
+  newShare();
+  showWeek(monday);
+  const back = Date.now() / 86400000 - monday;
+  if (!["3M", "6M", "YTD", "1Y", "5Y"].includes(S.range) || back > 80) { S.range = back > 170 ? "1Y" : back > 80 ? "6M" : "3M"; localStorage.setItem("mm.range", S.range); }
+  if (S.view !== "work" || sym !== S.symbol) { S.symbol = sym; localStorage.setItem("mm.symbol", sym); show("work"); return; }
+  document.querySelectorAll<HTMLButtonElement>(".rg").forEach((b) => b.classList.toggle("on", b.dataset.r === S.range));
+  loadSymbol(sym, true);
 }
 
 function loadRegimes() {
@@ -854,6 +881,7 @@ async function loadMore() {
     document.querySelectorAll<HTMLButtonElement>(".rg").forEach((b) => b.classList.toggle("on", b.dataset.r === r));
     S.analysis = an;
     studio.extend(chart, an);
+    loadForecast();
     renderQuoteHead(chart.change_pct);
     loadEvents(sym);
     setStatus(`${sym} · ${chart.bars.length} bars of ${chart.bar_label} (${r}; drag further left for more)`);
@@ -865,6 +893,7 @@ async function loadMore() {
 let loadSeq = 0;
 async function loadSymbol(sym: string, fit: boolean) {
   const seq = ++loadSeq;
+  if (sym !== S.symbol) newShare();
   S.symbol = sym;
   localStorage.setItem("mm.symbol", sym);
   document.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => r.classList.toggle("sel", r.dataset.s === sym));
@@ -876,6 +905,8 @@ async function loadSymbol(sym: string, fit: boolean) {
     S.analysis = an;
     if (fit) studio.setData(chart, an);
     else { studio.setData(chart, an); }
+    loadForecast(true);
+    loadForecastBox();
     renderQuoteHead(chart.change_pct);
     renderRead();
     loadEvents(sym);
@@ -1206,6 +1237,8 @@ function renderHelp(el: HTMLElement) {
     ["BLOCKS", "Turn workspace blocks on and off and choose where each sits: left, middle, bottom or right (also the BLOCKS button on the chart studio). Or drag a block by its title bar"],
     ["G2", "A second chart under the chart studio; G2 NVDA opens NVDA in it"],
     ["KALMAN, VSM", "Chart lines: Kalman trend; the S&P 500 drawn from the share's price at the left edge"],
+    ["FORECAST", "Forecast lines on the chart, on or off; FORECAST WEEKLY shows the one saved for this week"],
+    ["ACCURACY / ACCURACY NVDA", "Every saved weekly forecast and how it did, for all shares or one"],
     ["DES / DES FPH.NZ", "Company details for the chart on screen or a symbol (also CO on the chart, or right-click)"],
     ["NEWS", "News page (F11): your watchlist companies, markets and finance, the share on screen"],
     ["EVENTS / MARKS", "Show or hide company dates and big releases (EVENTS) or news dots (MARKS) on the chart"],
@@ -1215,6 +1248,7 @@ function renderHelp(el: HTMLElement) {
     <p>Type in the command line at the top (press <code>/</code> to jump there), then Enter. Or press ☰ ALL SCREENS (Ctrl+K) and pick a page by what it is for. Arrow keys recall earlier commands.</p>
     <table>${rows.map(([c, d]) => `<tr><td><code>${esc(c)}</code></td><td>${esc(d)}</td></tr>`).join("")}</table>
     <p><b>Chart studio.</b> Ranges go back to the first trading day Yahoo has. Candles, line or area; 20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale. S/R draws the support (S1) and resistance (R1) found from recent swing lows and highs, TREND the line through the latest swing points, SIGNALS marks crosses and RSI turns. Draw your own trend lines and levels with ╱ LINE and ― LEVEL; they are kept per symbol. The trend read under the chart explains each call.</p>
+    <p><b>Forecasts.</b> FORECAST on the chart studio draws where a share might go, on 3M and longer charts; switch each method on or off. LIKELY RANGE says how far, not which way: the price should end inside the lighter band four times in five. TREND carries on the recent pace, GROWTH the long-run one, PULL BACK goes back to the last year's average, LOOK-ALIKES shows what followed the past stretches most like this one, AVERAGE is the average of those four, ANALYSTS heads for their price target and OPTIONS shows the move option prices expect (US shares). HOW GOOD? tries each on the share's own past, against simply saying the price won't move. NEW is worked out from the latest price; WEEKLY is the forecast of the week, saved before it began and never changed, with what happened over it. The FORECASTS box and the ACCURACY page keep the score: ● was saved ahead, ○ was worked out afterwards from the prices known then. Past patterns, not advice.</p>
     <p><b>Calendar (F10).</b> A month at a glance: central bank decisions (highlighted), data releases with forecast, previous and actual figures, public holidays (hatched), and results and dividend dates for the companies in your watchlists. Times and dates are New Zealand time, so US releases show on the NZ morning they land. Filter by economy and impact; click a day for the details, double-click a company to chart it.</p>
     <p><b>Company (DES).</b> Press CO on the chart, right-click a share, or type <code>DES NVDA</code>. What the company does, its staff and leaders; size and value (market value, P/E, yield, price to book, beta, 52-week range); analysts' view and target; who owns it; figures by year or quarter (revenue, margins, profit, free cash flow, cash, debt, equity, shares) with growth; next results and ex-dividend dates, recent results against forecast, dividends, reports filed, and its Newsdesk stories. Details come from Yahoo Finance, saved for a day (REFRESH downloads again).</p>
     <p><b>Congress trades (CONG).</b> Share trades by US House and Senate members, from the Periodic Transaction Reports they must file within 45 days under the STOCK Act. Bought and sold by month, the members and shares with the most trading, and every trade; click a member or share to filter, double-click a trade for its chart. The CG box on the workspace shows the latest trades in your watchlist shares, the share on screen, or everyone; CONGRESS on the chart marks them (▲C bought, ▼C sold). Amounts are only disclosed as ranges, so totals use the middle of each range. Reports come from the House Clerk and Senate eFD sites (paper filings are scans and can't be read); the first download takes a few hours, then new reports are checked every few hours. Set <code>congress</code> to <code>off</code> in Settings to stop it.</p>
@@ -1303,6 +1337,11 @@ async function run(raw: string) {
       case "CONG": case "CONGRESS": case "POL": congArg = arg.trim(); return show("cong");
       case "MKT": case "MARKET": case "MARKETS": case "MEMBERS": return U.trim() ? openMarket(arg.trim()) : show("mkt");
       case "SECT": case "SECTOR": case "SECTORS": case "PRIVATE": return U.trim() ? openMarket(arg.trim(), "sect") : show("sect");
+      case "FORECAST": case "FCAST":
+        if (S.view !== "work") show("work");
+        if (U.trim() === "WEEKLY" || U.trim() === "NEW") { F.mode = U.trim() === "NEW" ? "new" : "weekly"; return toggleForecast(true); }
+        return toggleForecast();
+      case "ACCURACY": case "RECORD": setScope(U.trim() ? resolveSymbol(arg.trim(), fixedSymbols()) : "watch"); return show("acc");
       case "HEAT": case "HEATMAP": case "TREEMAP": return U.trim() ? openMarket(arg.trim(), "heat") : show("heat");
       case "CONTRIB": case "WATERFALL": M.push = "company"; saveMarket(); return U.trim() ? openMarket(arg.trim()) : show("mkt");
       case "VALUE": case "VALUEMAP": return U.trim() ? openMarket(arg.trim(), "value") : show("value");

@@ -30,6 +30,17 @@ pub struct Watchlist {
     pub items: Vec<Item>,
 }
 
+/// A saved forecast of one share for one week.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Weekly {
+    /// The week's Monday, days since 1970.
+    pub week: i64,
+    pub made_at: i64,
+    /// Made before that week's trading began, not worked out later from the prices known then.
+    pub ahead: bool,
+    pub json: String,
+}
+
 /// A saved report (its text stays in the store; see [`Store::report_pages`]).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ReportRow {
@@ -131,7 +142,9 @@ impl Store {
              CREATE INDEX IF NOT EXISTS congress_symbol ON congress(symbol, traded);
              CREATE INDEX IF NOT EXISTS congress_traded ON congress(traded);
              CREATE TABLE IF NOT EXISTS stories(symbol TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, json TEXT NOT NULL,
-                PRIMARY KEY(symbol, id)) WITHOUT ROWID;",
+                PRIMARY KEY(symbol, id)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS weekly_forecasts(symbol TEXT NOT NULL, week INTEGER NOT NULL, made_at INTEGER NOT NULL,
+                ahead INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(symbol, week)) WITHOUT ROWID;",
         )?;
         // Added later: databases from before it lack the column.
         if con.prepare("SELECT year FROM reports LIMIT 0").is_err() {
@@ -585,6 +598,34 @@ impl Store {
         Ok(())
     }
 
+    // ── Weekly forecasts ───────────────────────────────────────────────────
+
+    /// Saves forecasts for a share's weeks. One already saved is never changed.
+    pub fn add_weekly(&mut self, symbol: &str, rows: &[Weekly]) -> Result<usize> {
+        let tx = self.con.transaction()?;
+        let mut n = 0;
+        {
+            let mut st = tx.prepare_cached("INSERT OR IGNORE INTO weekly_forecasts(symbol, week, made_at, ahead, json) VALUES(?1, ?2, ?3, ?4, ?5)")?;
+            for r in rows {
+                n += st.execute(params![symbol, r.week, r.made_at, r.ahead, r.json])?;
+            }
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
+    /// A share's saved weekly forecasts, oldest first.
+    pub fn weekly(&self, symbol: &str) -> Result<Vec<Weekly>> {
+        let mut st = self.con.prepare_cached("SELECT week, made_at, ahead, json FROM weekly_forecasts WHERE symbol = ?1 ORDER BY week")?;
+        let rows = st.query_map([symbol], |r| Ok(Weekly { week: r.get(0)?, made_at: r.get(1)?, ahead: r.get(2)?, json: r.get(3)? }))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
+    /// Every share with a saved weekly forecast.
+    pub fn weekly_symbols(&self) -> Result<Vec<String>> {
+        self.symbols("SELECT DISTINCT symbol FROM weekly_forecasts ORDER BY symbol")
+    }
+
     // ── Economic series ─────────────────────────────────────────────────────
 
     /// Replaces a saved economic series (figures get revised, so the whole series is kept fresh).
@@ -637,6 +678,17 @@ mod tests {
 
     fn bar(t: i64, c: f64) -> Bar {
         Bar::new(t, c, c, c, c, 10.0)
+    }
+
+    #[test]
+    fn weekly_forecasts_are_never_changed() {
+        let mut s = Store::open_in_memory().unwrap();
+        let w = |week, json: &str| Weekly { week, made_at: 5, ahead: true, json: json.into() };
+        assert_eq!(s.add_weekly("ZZZQ", &[w(11, "b"), w(4, "a")]).unwrap(), 2);
+        assert_eq!(s.add_weekly("ZZZQ", &[w(11, "changed")]).unwrap(), 0);
+        s.clear_downloads().unwrap();
+        assert_eq!(s.weekly("ZZZQ").unwrap(), vec![w(4, "a"), w(11, "b")]);
+        assert_eq!(s.weekly_symbols().unwrap(), vec!["ZZZQ".to_string()]);
     }
 
     #[test]

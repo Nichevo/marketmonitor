@@ -11,6 +11,13 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Chart studio**: 1D to MAX (back to the first trading day Yahoo has), candles / line / area,
   20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale, support and
   resistance, the computed trend line, signal markers, and your own trend lines and levels.
+- **Forecasts** (FORECAST on the chart studio): lines for where a share might go, each switched on or
+  off: a likely range from how jumpy it is (GARCH), the recent trend, long-run growth, a pull back to
+  its average, what followed similar past stretches, their average, analysts' targets and option
+  prices. HOW GOOD? tries each on the share's own past against saying the price won't move.
+- **Weekly forecasts** (WEEKLY on the same strip, the FORECASTS box, and `ACCURACY`): each weekend the
+  coming week's forecast is saved for everything followed, never changed, and measured when the week
+  is over. The year before is worked out afterwards from the prices known at the time, and marked so.
 - **Graph wall** (F3): a small live chart for every market, macro series and watchlist entry.
 - **Trend scanner** (F4): short/medium/long trend, RSI, distance from 52-week high and low, and
   the latest signal for everything you follow, sortable.

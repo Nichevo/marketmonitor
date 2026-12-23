@@ -289,6 +289,9 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "forecast": return demoForecast(a.inputs);
     case "watch_info": return (a.symbols as string[]).map(demoInfo);
     case "congress": return demoCongress(a.query ?? {});
+    case "chart_forecast": return demoAhead(a.symbol, a.range, a.ahead, a.analysts, a.options);
+    case "weekly_forecast": return demoWeekly(a.symbol, a.range, a.week);
+    case "forecast_scores": return demoScores(a.scope, a.aheadOnly);
     case "after": return demoAfter(a.query ?? {});
     case "regimes": return demoRegimes();
     case "market_names": return MK_NAMES;
@@ -1126,6 +1129,90 @@ function demoWhy(symbol: string, period: string): import("./types").WhyView {
     reasons: [{ date: isoDay(0), kind: "results", text: kinds[0][1] }, { date: isoDay(1), kind: "rating", text: kinds[1][1] }, { date: isoDay(1), kind: "economy", text: "US Demo CPI m/m: 0.3%, expected 0.2%" }, { date: isoDay(1), kind: "insider", text: "A. Example (chief executive officer) sold 1.2M worth" }],
     stories: demoNews(symbol, 10).slice(-5), news_note: null, note: null,
     big: big.map((i, n) => { const market = (r() - 0.5) * 0.02, ch = change(i), own = ch - beta * market; return { day: Math.floor(c[i].t / 86400), change: ch, market, own, times: Math.abs(own) / 0.017, reasons: n % 3 === 1 ? [] : [{ date: iso(new Date(c[i].t * 1000)), kind: kinds[n % 3][0], text: kinds[n % 3][1] }] }; }),
+  };
+}
+
+// ── Forecasts: made-up lines from the made-up prices ─────────────────────
+
+const LINE_KEYS = ["blend", "trend", "growth", "pull", "similar"];
+const dayNum = (t: number) => Math.floor((t + 9 * 3600) / 86400);
+
+/** Log moves for each method, and the usual spread, `n` days on from bar `end`. */
+function demoLines(symbol: string, end: number, n: number) {
+  const c = daily(symbol).map((b) => b.c), r = rng(hash(`${symbol}f${end}`)), x = Math.log(c[end]);
+  const back = Math.min(504, Math.max(40, 2 * n)), avg = c.slice(end - 251, end + 1).reduce((a, b) => a + b, 0) / 252;
+  const slope = (x - Math.log(c[end - back])) / back, long = (x - Math.log(c[Math.max(0, end - 2000)])) / Math.min(end, 2000), gap = Math.log(avg) - x;
+  let w = 0;
+  const wob = Array.from({ length: n }, () => (w += (r() - 0.48) * 0.012));
+  const days = Array.from({ length: n }, (_, i) => i + 1);
+  const l: Record<string, number[]> = { trend: days.map((d) => slope * d), growth: days.map((d) => long * d), pull: days.map((d) => gap * (1 - 0.988 ** d)), similar: wob };
+  l.blend = days.map((_, i) => (l.trend[i] + l.growth[i] + l.pull[i] + l.similar[i]) / 4);
+  const rets = c.slice(end - 60, end + 1).map((p, i, a) => (i ? Math.log(p / a[i - 1]) : 0));
+  const sd = Math.sqrt(rets.reduce((a, b) => a + b * b, 0) / 60);
+  return { l, spread: days.map((d) => sd * Math.sqrt(d)) };
+}
+
+function demoPaths(start: number, l: Record<string, number[]>, spread: number[], r: (() => number) | null): import("./types").ForecastPath[] {
+  const at = (z: number) => spread.map((s) => start * Math.exp(z * s)), miss = spread[spread.length - 1] * 0.8;
+  const test = (k: number) => (r ? { tries: 118, separate: 59, miss: miss * k, miss_still: miss, inside: null, verdict: k < 0.95 ? "better" : k > 1.05 ? "worse" : "same" } : null);
+  return [
+    { key: "range", mid: [], low: at(-1.28), high: at(1.28), low50: at(-0.67), high50: at(0.67), how: "From how jumpy it is now, settling back to its usual. Four times in five the price should end inside the lighter band, half the time inside the darker one. It says how far, never which way.", test: r ? { tries: 118, separate: 59, miss: null, miss_still: null, inside: 0.79, verdict: null } : null },
+    ...LINE_KEYS.map((k) => ({ key: k, mid: l[k].map((x) => start * Math.exp(x)), low: [], high: [], low50: [], high50: [], how: ({ blend: "The average of trend, growth, pull back and look-alikes.", trend: "The pace of the last 126 trading days carries on.", growth: "Its average growth over up to ten years carries on.", pull: "Drawn back to its own average of the last year, as fast as such gaps have been closing.", similar: "The middle of what followed the 12 past stretches most like its last three months." } as Record<string, string>)[k], test: test(({ blend: 0.98, trend: 1.18, growth: 0.93, pull: 1.07, similar: 1.02 } as Record<string, number>)[k]) })),
+  ];
+}
+
+function demoAhead(symbol: string, range: string, choice: string, analysts: boolean, options: boolean): import("./types").ChartForecast {
+  const empty = { symbol, start: 0, start_day: 0, days: [], ahead: 0, paths: [], missing: [], week: null };
+  if (["1D", "5D", "1M"].includes(range)) return { ...empty, note: "Forecasts show on 3M and longer charts." };
+  const d = daily(symbol), start = d[d.length - 1].c, bars = chart(symbol, range).bars, last = dayNum(bars[bars.length - 1].t);
+  const ahead = ({ "1M": 21, "3M": 63, "6M": 126, "1Y": 252 } as Record<string, number>)[choice] ?? (range === "3M" ? 21 : ["6M", "YTD", "1Y"].includes(range) ? 63 : 252);
+  const step = range === "MAX" ? 21 : ["10Y", "20Y"].includes(range) ? 5 : 1, n = Math.floor(ahead / step);
+  const days: number[] = [];
+  for (let x = last + 1; days.length < n; x++) if (step === 21 ? (x - last) % 30 === 0 : step === 5 ? (x - last) % 7 === 0 : (x + 3) % 7 < 5) days.push(x);
+  const { l, spread } = demoLines(symbol, d.length - 1, ahead), pick = (v: number[]) => days.map((_, i) => v[(i + 1) * step - 1]);
+  const paths = demoPaths(start, Object.fromEntries(Object.entries(l).map(([k, v]) => [k, pick(v)])), pick(spread), rng(1));
+  const missing: [string, string][] = [];
+  const to = (t: number) => days.map((_, i) => start * (t / start) ** Math.min(1, ((i + 1) * step) / 252));
+  if (analysts) paths.push({ key: "analysts", mid: to(start * 1.12), low: to(start * 0.85), high: to(start * 1.35), low50: [], high50: [], how: "On the way to 14 analysts' average price target for a year from now.", test: null });
+  if (options && !symbol.includes(".") && !symbol.startsWith("^")) paths.push({ key: "options", mid: [], low: pick(spread).map((s) => start * (1 - s * 0.85)), high: pick(spread).map((s) => start * (1 + s * 0.85)), low50: [], high50: [], how: "The move option buyers are paying for. The price ends inside a bit more than half the time.", test: null });
+  else if (options) missing.push(["options", "Yahoo has option prices for US shares only."]);
+  return { symbol, start, start_day: last, days, ahead, paths, missing, note: null, week: null };
+}
+
+/** The Mondays with a made-up saved forecast, newest first, with the bar each starts from. */
+function demoWeeks(symbol: string) {
+  const d = daily(symbol), day = d.map((b) => dayNum(b.t)), today = dayNum(NOW), first = today - ((today + 3) % 7);
+  return Array.from({ length: 30 }, (_, k) => {
+    const monday = first - 7 * k, end = day.findIndex((x) => x >= monday) < 0 ? d.length - 1 : day.findIndex((x) => x >= monday) - 1;
+    let to = d.length - 1;
+    while (to > 0 && day[to] >= monday + 5) to--;
+    return { monday, end, start: d[end].c, start_day: day[end], real: day[to] >= monday ? d[to].c / d[end].c - 1 : null, finished: k > 0, ahead: k < 9 };
+  });
+}
+
+function demoWeekly(symbol: string, range: string, week: number | null): import("./types").ChartForecast {
+  if (!["3M", "6M", "YTD", "1Y", "5Y"].includes(range)) return { symbol, start: 0, start_day: 0, days: [], ahead: 0, paths: [], missing: [], week: null, note: "Weekly forecasts show on 3M to 5Y charts." };
+  const all = demoWeeks(symbol), i = Math.max(0, all.findIndex((w) => w.monday === week)), w = all[i], { l, spread } = demoLines(symbol, w.end, 5);
+  return { symbol, start: w.start, start_day: w.start_day, days: [0, 1, 2, 3, 4].map((x) => w.monday + x), ahead: 5, paths: demoPaths(w.start, l, spread, null), missing: [], note: null, week: { monday: w.monday, made_at: (w.monday - 1) * 86400, made_ahead: w.ahead, finished: w.finished, real: w.real, older: i < all.length - 1, newer: i > 0 } };
+}
+
+function demoWeekRows(symbol: string): import("./types").WeekRow[] {
+  return demoWeeks(symbol).map((w) => {
+    const { l, spread } = demoLines(symbol, w.end, 5), s = spread[4] * 1.28;
+    return { week: w.monday, ahead: w.ahead, finished: w.finished, said: Object.fromEntries(LINE_KEYS.map((k) => [k, Math.exp(l[k][4]) - 1])), low: Math.exp(-s) - 1, high: Math.exp(s) - 1, real: w.real, inside: w.finished && w.real != null ? Math.abs(Math.log(1 + w.real)) <= s : null };
+  });
+}
+
+function demoScores(scope: string, only: boolean): import("./types").ForecastScores {
+  const one = scope !== "watch" && scope !== "all", list = one ? [scope] : [...new Set([...watch.flatMap((w) => w.items.map((i) => i.symbol)), ...(scope === "all" ? MARKETS.map((m) => m.symbol) : [])])].filter(Boolean);
+  const all = list.flatMap((s) => demoWeekRows(s).filter((r) => r.ahead || !only).map((r) => ({ s, r }))), done = all.filter((x) => x.r.finished && x.r.real != null);
+  const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / (v.length || 1), off = (said: number, real: number) => Math.abs((1 + said) / (1 + real) - 1);
+  const group = (x: typeof done) => ({ week: 0, symbol: "", name: "", tries: x.length, ahead: x.filter((y) => y.r.ahead).length, miss: Object.fromEntries(LINE_KEYS.map((k) => [k, mean(x.map((y) => off(y.r.said[k], y.r.real!)))])), still: mean(x.map((y) => off(0, y.r.real!))), inside: mean(x.map((y) => Number(y.r.inside))) });
+  const g = group(done), weeks = [...new Set(done.map((x) => x.r.week))].sort((a, b) => b - a);
+  return {
+    symbol: one ? scope : "", name: one ? quote(scope).name! : "", inside: done.length ? g.inside : null, tries: g.tries, ahead: g.ahead, rows: one ? all.map((x) => x.r) : [],
+    weeks: one ? [] : weeks.map((w) => ({ ...group(done.filter((x) => x.r.week === w)), week: w })), shares: one ? [] : list.map((s) => ({ ...group(done.filter((x) => x.s === s)), symbol: s, name: quote(s).name! })),
+    methods: done.length ? LINE_KEYS.map((k) => { const m = g.miss[k] / g.still; return [k, { tries: g.tries, weeks: weeks.length, miss: g.miss[k], miss_still: g.still, right_way: mean(done.map((x) => Number(x.r.said[k] * x.r.real! > 0))), verdict: weeks.length < 8 ? "few" : m < 0.97 ? "better" : m > 1.05 ? "worse" : "same" }]; }) : [],
   };
 }
 

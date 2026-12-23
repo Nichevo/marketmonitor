@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { DeepList, DeepView, HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -35,6 +35,9 @@ export const api = {
   tickerMenu: () => call<void>("ticker_menu"),
   hideStrip: () => call<void>("hide_strip"),
   chart: (symbol: string, range: string) => call<ChartData>("chart", { symbol, range }),
+  chartForecast: (symbol: string, range: string, ahead: string, analysts: boolean, options: boolean) => call<ChartForecast>("chart_forecast", { symbol, range, ahead, analysts, options }),
+  weeklyForecast: (symbol: string, range: string, week: number | null) => call<ChartForecast>("weekly_forecast", { symbol, range, week }),
+  forecastScores: (scope: string, aheadOnly: boolean) => call<ForecastScores>("forecast_scores", { scope, aheadOnly }),
   calendarMonth: (year: number, month: number) => call<CalMonth>("calendar_month", { year, month }),
   company: (symbol: string, refresh = false) => call<CompanyPage>("company", { symbol, refresh }),
   watchInfo: (symbols: string[]) => call<WatchInfo[]>("watch_info", { symbols }),

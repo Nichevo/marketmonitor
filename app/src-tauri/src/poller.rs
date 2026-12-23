@@ -30,6 +30,8 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     tauri::async_runtime::spawn(async move { after_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { deep_loop(a, s).await });
+    let (a, s) = (app.clone(), st.clone());
+    tauri::async_runtime::spawn(async move { forecast_loop(a, s).await });
     tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
 }
 
@@ -111,6 +113,19 @@ async fn after_loop(app: AppHandle, st: Arc<AppState>) {
         }
         let wait = if st.svc.after_waiting_count() > 0 { 120 } else { 3600 };
         tokio::time::sleep(Duration::from_secs(wait)).await;
+    }
+}
+
+/// The week's forecasts for everything followed, saved before the week starts. Checked every 20
+/// minutes, as each share's prices come in.
+async fn forecast_loop(app: AppHandle, st: Arc<AppState>) {
+    tokio::time::sleep(Duration::from_secs(150)).await;
+    loop {
+        let s = st.clone();
+        if tauri::async_runtime::spawn_blocking(move || s.svc.save_all_weekly()).await.unwrap_or(0) > 0 {
+            let _ = app.emit("forecasts", ());
+        }
+        tokio::time::sleep(Duration::from_secs(20 * 60)).await;
     }
 }
 

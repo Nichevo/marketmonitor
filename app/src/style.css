@@ -978,3 +978,33 @@ table.dy-m td, table.dy-m th { padding: 3px 4px; }
 .dp-spark { width: 84px; height: 18px; display: block; }
 .dp-spark rect { fill: #6aabf1; }
 @media (max-width: 1200px) { .dp-two { grid-template-columns: minmax(0, 1fr); } }
+
+/* ── Forecasts ───────────────────────────────────────── */
+.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; background: var(--c); }
+.fc-strip { background: var(--panel); }
+.fc-chip { color: var(--muted); }
+.fc-chip .sw { opacity: 0.3; }
+.fc-chip.sel { color: var(--text); border-color: var(--c); box-shadow: inset 0 -2px 0 var(--c); }
+.fc-chip.sel .sw { opacity: 1; }
+.fc-week { min-width: 130px; text-align: center; font-weight: 700; }
+.fc-note { color: var(--amber); }
+.fc-how { max-width: min(860px, 96vw); max-height: 80vh; overflow: auto; }
+.fc-how td.fc-words { white-space: normal; min-width: 260px; line-height: 1.4; }
+.fc-foot { padding: 6px 10px; line-height: 1.45; }
+.fa-good { color: var(--up); font-weight: 600; }
+.fa-bad { color: var(--down); font-weight: 600; }
+.fa-a { color: var(--navy); }
+.fa-n { padding: 3px 5px; font-size: 11px; border-bottom: 1px solid var(--line2); }
+table.t td.fa-best { box-shadow: inset 0 0 0 1.5px var(--navy); font-weight: 700; }
+.fa-r { position: relative; display: inline-block; width: 90px; height: 12px; vertical-align: middle; }
+.fa-r i { position: absolute; }
+.fa-r .b { top: 2px; height: 8px; background: rgba(100, 116, 139, 0.28); border-radius: 2px; }
+.fa-r .s { top: 1px; height: 10px; width: 2px; margin-left: -1px; background: var(--text); }
+.fa-r .d { top: 3px; width: 6px; height: 6px; margin-left: -3px; border-radius: 50%; background: var(--accent); }
+.fa-r .d.out { background: var(--down); }
+.fa-page h4 { margin: 10px 6px 4px; font-size: 11px; }
+.fa-top { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 14px; padding: 6px; align-items: start; }
+.fa-say p { margin: 0 0 6px; line-height: 1.5; }
+.fa-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 10px; align-items: start; }
+.fa-box { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: flex-start; }
+.fa-box > div { flex: 1 1 260px; min-width: 0; }

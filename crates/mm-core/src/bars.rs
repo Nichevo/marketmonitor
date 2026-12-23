@@ -17,6 +17,13 @@ impl Bar {
     }
 }
 
+/// The trading date of a daily bar, as days since 1970. Yahoo stamps a daily bar at the open: 9 or
+/// 10 in the evening UTC the day before in New Zealand, half past two in the afternoon in New York.
+/// Nine hours on puts both on their own date.
+pub fn trading_day(t: i64) -> i64 {
+    (t + 9 * 3600).div_euclid(86_400)
+}
+
 /// Closing prices of a run of bars.
 pub fn closes(bars: &[Bar]) -> Vec<f64> {
     bars.iter().map(|b| b.c).collect()
@@ -110,6 +117,15 @@ pub fn one_a_month(bars: &[Bar]) -> Vec<Bar> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_bar_falls_on_its_own_trading_date() {
+        let day = 20_800;
+        // New York's open in winter and summer, Auckland's (the evening before), Sydney's, London's.
+        for hour in [14.5, 13.5, -3.0, -2.0, -1.0, 8.0] {
+            assert_eq!(trading_day(day * 86_400 + (hour * 3600.0) as i64), day, "{hour}");
+        }
+    }
 
     #[test]
     fn live_bars_do_not_repeat_a_day() {

@@ -26,6 +26,7 @@ export const SCREENS: { title: string; items: Screen[] }[] = [
     { name: "Peers", what: "Beside its closest rivals", cmd: "PEERS", share: "company", words: "compare competitors" },
     { name: "Insiders and analysts", what: "Directors' trades and rating changes", cmd: "INS", share: "company", words: "buying selling target" },
     { name: "Expected move", what: "How far option prices say it could go (US)", cmd: "MOVE", share: "company", words: "options results" },
+    { name: "Forecast record", what: "Each week's saved forecast and how it did", cmd: "ACCURACY", share: "any", words: "predict prediction accuracy weekly score methods" },
     { name: "Year by day", what: "Every day of six years as a coloured square", cmd: "DAYS", share: "any", words: "seasons months calendar" },
   ] },
   { title: "A whole market", items: [

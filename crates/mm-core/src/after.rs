@@ -50,8 +50,9 @@ pub fn start_index(bars: &[Bar], s: Start) -> Option<usize> {
         Start::Before(at) => {
             let i = bars.partition_point(|b| b.t < at);
             // The bar that holds the moment started before it: if the moment is in trading
-            // hours of that bar's day, start from the bar before.
-            i.checked_sub(1).map(|j| if day_of(bars[j].t) == day_of(at) && at - bars[j].t < 6 * 3600 + 1800 { j.saturating_sub(1) } else { j }).filter(|&j| j < bars.len() && bars[j].t < at)
+            // hours of that bar's day, start from the bar before. (By time, not by date: trading in
+            // New Zealand and Australia runs past midnight in UTC.)
+            i.checked_sub(1).map(|j| if at - bars[j].t < 6 * 3600 + 1800 { j.saturating_sub(1) } else { j }).filter(|&j| j < bars.len() && bars[j].t < at)
         }
         Start::After(d) => {
             let i = bars.partition_point(|b| day_of(b.t) <= d);
@@ -298,6 +299,10 @@ mod tests {
         // Announced before the open: start from the day before.
         assert_eq!(start_index(&b, Start::Before(20001 * 86400 + 12 * 3600)), Some(0));
         assert_eq!(start_index(&b, Start::After(20003)), None);
+        // Auckland opens at 21:00 UTC: news three hours into trading starts from the day before.
+        let nz: Vec<Bar> = (0..3).map(|i| Bar::new((20000 + i) * 86400 + 21 * 3600, 10.0, 10.0, 10.0, 10.0, 0.0)).collect();
+        assert_eq!(start_index(&nz, Start::Before(20002 * 86400)), Some(0));
+        assert_eq!(start_index(&nz, Start::Before(20002 * 86400 + 5 * 3600)), Some(1));
     }
 
     #[test]

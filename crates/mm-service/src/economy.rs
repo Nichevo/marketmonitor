@@ -6,7 +6,8 @@
 use crate::econ_figures::{indicators, more, row_key, target, KEY_ROWS};
 use crate::sync::Service;
 use chrono::{Duration, NaiveDate, Utc};
-use mm_core::calendar::{Event, Kind};
+use mm_core::calendar::{nz_date, Event, Kind};
+use mm_core::hours::day_length;
 use mm_core::econ::{self, Make, Point, Summary};
 use mm_sources::{fred, imf, worldmodel};
 use serde::Serialize;
@@ -311,10 +312,11 @@ fn as_strings(p: &[Point]) -> Vec<(String, f64)> {
     p.iter().map(|(d, v)| (d.to_string(), *v)).collect()
 }
 
-/// Close-to-close move (percent) of the daily bar for a NZ date's release: the first market
-/// day that closes after the release.
-pub(crate) fn day_move(bars: &[mm_core::Bar], at: i64) -> Option<f64> {
-    let i = bars.iter().position(|b| b.t + 86_400 > at)?;
+/// Close-to-close move (percent) of the first market day that closes after a release. `lasts` is
+/// how long after its start a bar runs (see [`day_length`]): a figure out before New York opens
+/// belongs to the day about to start, not to the one that closed the evening before.
+pub(crate) fn day_move(bars: &[mm_core::Bar], at: i64, lasts: i64) -> Option<f64> {
+    let i = bars.iter().position(|b| b.t + lasts > at)?;
     let prev = bars.get(i.checked_sub(1)?)?;
     (prev.c != 0.0).then(|| (bars[i].c / prev.c - 1.0) * 100.0)
 }
@@ -526,7 +528,8 @@ impl Service {
 
     /// One country's page.
     pub fn economy(&self, country: &str) -> EconomyPage {
-        let today = Utc::now().date_naive();
+        // Events are saved under New Zealand dates, half a day ahead of UTC.
+        let today = nz_date(Utc::now().timestamp());
         let name = COUNTRIES.iter().find(|c| c.0 == country).map(|c| c.1).unwrap_or(country).to_string();
         let problems = self.problems.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let mut tiles = vec![];
@@ -563,6 +566,8 @@ impl Service {
                 format!("{failing} indicator(s) missing: start Worldmodel, or add a free FRED API key in Settings (F9).")
             }
         });
+        let imf = problems.iter().find(|(k, _)| k.starts_with("imfw:")).map(|(_, e)| format!("The IMF outlook could not be downloaded ({e}); trying again later."));
+        let note = Some([note, imf].into_iter().flatten().collect::<Vec<_>>().join(" ")).filter(|n| !n.is_empty());
         let (fx, fx_label, index, index_label) = market_pair(country);
         let (fx_bars, ix_bars) = {
             let s = self.store();
@@ -572,7 +577,7 @@ impl Service {
         let mut releases = vec![];
         let mut upcoming = vec![];
         for e in events.into_iter().filter(|e| e.country == country && matches!(e.kind, Kind::Data | Kind::Rates) && e.impact >= 2) {
-            let r = release(&e, &fx_bars, &ix_bars);
+            let r = release(&e, today, (&fx_bars, day_length(fx)), (&ix_bars, day_length(index)));
             if e.date > today || (e.date == today && e.actual.is_none()) {
                 upcoming.push(r);
             } else if e.actual.is_some() || e.kind == Kind::Rates {
@@ -623,13 +628,14 @@ impl Service {
     }
 }
 
-fn release(e: &Event, fx: &[mm_core::Bar], ix: &[mm_core::Bar]) -> Release {
+/// `fx` and `ix`: the currency's and the share index's daily bars, and how long each bar runs.
+fn release(e: &Event, today: NaiveDate, fx: (&[mm_core::Bar], i64), ix: (&[mm_core::Bar], i64)) -> Release {
     let surprise = match (e.actual.as_deref().and_then(number), e.forecast.as_deref().and_then(number)) {
         (Some(a), Some(f)) => Some(((a - f) * 1000.0).round() / 1000.0),
         _ => None,
     };
     let at = e.at.unwrap_or_else(|| e.date.and_hms_opt(0, 0, 0).map(|d| d.and_utc().timestamp()).unwrap_or(0) - 13 * 3600);
-    let done = e.actual.is_some() || e.date < Utc::now().date_naive();
+    let done = e.actual.is_some() || e.date < today;
     Release {
         date: e.date.to_string(),
         at: e.at,
@@ -640,8 +646,8 @@ fn release(e: &Event, fx: &[mm_core::Bar], ix: &[mm_core::Bar]) -> Release {
         forecast: e.forecast.clone(),
         previous: e.previous.clone(),
         surprise,
-        fx_move: if done { day_move(fx, at) } else { None },
-        index_move: if done { day_move(ix, at) } else { None },
+        fx_move: if done { day_move(fx.0, at, fx.1) } else { None },
+        index_move: if done { day_move(ix.0, at, ix.1) } else { None },
         ..Release::default()
     }
 }
@@ -698,7 +704,10 @@ mod tests {
     fn moves_on_the_day() {
         let b = |t: i64, c: f64| mm_core::Bar::new(t, c, c, c, c, 0.0);
         let bars = vec![b(0, 100.0), b(86_400, 101.0), b(2 * 86_400, 99.99)];
-        assert!((day_move(&bars, 86_400 + 3600).unwrap() - 1.0).abs() < 1e-9);
-        assert!(day_move(&bars, -10).is_none());
+        assert!((day_move(&bars, 86_400 + 3600, 86_400).unwrap() - 1.0).abs() < 1e-9);
+        assert!(day_move(&bars, -10, 86_400).is_none());
+        // Out an hour before the market opens: that day's move, not the day before's.
+        assert!((day_move(&bars, 86_400 - 3600, 23_400).unwrap() - 1.0).abs() < 1e-9);
+        assert!((day_move(&bars, 86_400 + 23_400, 23_400).unwrap() + 1.0).abs() < 1e-9);
     }
 }

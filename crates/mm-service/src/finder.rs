@@ -1,6 +1,7 @@
 //! The idea finder (FIND): every company in every downloaded market, tried against a typed
 //! question ("NZX 50, yield > 5, above 200d").
 
+use crate::holdings::unit;
 use crate::markets::{change_of, Share, DEFS, OTHER};
 use crate::Service;
 use chrono::Utc;
@@ -32,8 +33,7 @@ fn usd(rates: &HashMap<String, f64>, currency: Option<&str>) -> Option<f64> {
     match currency? {
         "USD" => Some(1.0),
         // London prices are in pence, but company values are in pounds.
-        "GBp" => rates.get("GBP").copied(),
-        c => rates.get(c).copied(),
+        c => rates.get(unit(c).0).copied(),
     }
 }
 
@@ -89,8 +89,8 @@ pub(crate) fn year_growth(q: &ShareQuote, rates: &HashMap<String, f64>) -> Optio
     let next = q.price? / q.forward_pe.filter(|x| *x > 0.0)?;
     let this = q.eps_this_year.filter(|x| *x > 0.0)?;
     let (own, books) = (q.currency.as_deref()?, q.reports_in.as_deref().or(q.currency.as_deref())?);
-    let part = if own == "GBp" { 100.0 } else { 1.0 };
-    let same = books == own || (own == "GBp" && books == "GBP");
+    let (whole, part) = unit(own);
+    let same = books == own || books == whole;
     let turned = this * part * if same { 1.0 } else { usd(rates, Some(books))? / usd(rates, Some(own))? };
     // A few (Indian companies with dollar accounts) come in the share's currency after all. It
     // shows when turning it into that currency puts it far off next year's.

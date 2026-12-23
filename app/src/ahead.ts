@@ -134,7 +134,7 @@ function chip(m: (typeof METHODS)[number]): string {
   const mid = p?.mid.length ? p.mid[p.mid.length - 1] : null;
   const val = !on ? "" : mid != null ? ` <b class="${tone(mid / start - 1)}">${p1(mid / start - 1)}</b>`
     : p?.low.length ? ` <b>${price(p.low[p.low.length - 1])} to ${price(p.high[p.high.length - 1])}</b>` : why ? " <i>none</i>" : "";
-  return `<button class="tool fc-chip ${on ? "sel" : ""}" data-m="${m.key}" style="--c:${m.color}" title="${esc(`${m.what}.${why ? ` ${why}` : ""}${p?.test ? ` ${testWords(p.test, shown!.ahead)}` : ""}`)}"><i class="sw"></i>${m.name}${val}</button>`;
+  return `<button class="tool fc-chip ${on ? "sel" : ""}" data-m="${m.key}" style="--c:${m.color}" title="${esc(`${m.what}.${why ? ` ${why}` : ""}${p?.test ? ` ${testWords(p.test, shown!.ahead)}` : ""}`)}"><i class="fc-sw"></i>${m.name}${val}</button>`;
 }
 
 function testWords(t: ForecastTest, ahead: number): string {
@@ -182,7 +182,7 @@ function howMenu(ev: MouseEvent) {
   m.className = "ctx fc-how";
   const row = (p: ForecastPath) => {
     const x = meta(p.key), t = p.test;
-    return `<tr><td><i class="sw" style="--c:${x.color}"></i><b>${x.name}</b></td><td class="fc-words">${esc(p.how)}</td><td class="num">${t ? (t.inside != null ? `inside ${whole(t.inside)}` : size(t.miss)) : "—"}</td><td class="num">${t?.miss_still != null ? size(t.miss_still) : "—"}</td><td>${t ? (t.inside != null ? `<span class="muted">should be about 80%</span>` : verdict(t.verdict)) : `<span class="muted">${f.week ? "see RECORD" : "no past ones to check"}</span>`}</td></tr>`;
+    return `<tr><td><i class="fc-sw" style="--c:${x.color}"></i><b>${x.name}</b></td><td class="fc-words">${esc(p.how)}</td><td class="num">${t ? (t.inside != null ? `inside ${whole(t.inside)}` : size(t.miss)) : "—"}</td><td class="num">${t?.miss_still != null ? size(t.miss_still) : "—"}</td><td>${t ? (t.inside != null ? `<span class="muted">should be about 80%</span>` : verdict(t.verdict)) : `<span class="muted">${f.week ? "see RECORD" : "no past ones to check"}</span>`}</td></tr>`;
   };
   const tries = f.paths.find((p) => p.test)?.test;
   m.innerHTML = `<div class="ctx-h">${esc(f.symbol)}: ${f.week ? `the week of ${dayStr(f.week.monday)}` : `${f.ahead} trading days ahead`}</div>
@@ -199,7 +199,7 @@ function howMenu(ev: MouseEvent) {
 
 // ── The saved weeks and how they did ─────────────────────────────────────
 
-const nameOf = (k: string) => `<i class="sw" style="--c:${meta(k).color}"></i>${meta(k).name}`;
+const nameOf = (k: string) => `<i class="fc-sw" style="--c:${meta(k).color}"></i>${meta(k).name}`;
 
 /** The box's first line: how far out the average of the methods has been, and the range. */
 function boxLine(s: ForecastScores): string {

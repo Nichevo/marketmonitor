@@ -47,7 +47,12 @@ pub fn parse(body: &str, indicator: &str) -> Result<Yearly> {
 
 pub async fn fetch(client: &reqwest::Client, indicator: &str, countries: &[&str]) -> Result<Yearly> {
     let u = url(indicator, countries).ok_or_else(|| SourceError::BadSymbol(indicator.into()))?;
-    let r = client.get(u).timeout(std::time::Duration::from_secs(30)).send().await?;
+    let ask = || client.get(&u).timeout(std::time::Duration::from_secs(30));
+    let mut r = ask().send().await?;
+    if !r.status().is_success() {
+        // The site turns away programs that call themselves a browser at times: say what we are.
+        r = ask().header(reqwest::header::USER_AGENT, "MarketMonitor").send().await?;
+    }
     if !r.status().is_success() {
         return Err(SourceError::Status { source_name: "IMF", status: r.status().as_u16() });
     }

@@ -170,6 +170,33 @@ impl Store {
         Ok(bars.len())
     }
 
+    /// Puts a whole history in place of the one saved (every price before a split is restated).
+    pub fn replace_bars(&mut self, symbol: &str, interval: &str, bars: &[Bar]) -> Result<()> {
+        if let Some(last) = bars.last() {
+            // Bars older than Yahoo keeps go too: they are in the old prices.
+            self.con.execute("DELETE FROM bars WHERE symbol = ?1 AND interval = ?2 AND t <= ?3", params![symbol, interval, last.t])?;
+            self.put_bars(symbol, interval, bars)?;
+        }
+        Ok(())
+    }
+
+    /// Sets the close of a day whose other figures aren't known: the bar saved during that day keeps
+    /// its open, high and low; with none saved, the close stands for all four.
+    pub fn set_close(&mut self, symbol: &str, interval: &str, t: i64, close: f64) -> Result<()> {
+        self.con.execute(
+            "INSERT INTO bars(symbol, interval, t, o, h, l, c, v) VALUES(?1, ?2, ?3, ?4, ?4, ?4, ?4, 0)
+             ON CONFLICT(symbol, interval, t) DO UPDATE SET c = excluded.c, h = MAX(h, excluded.c), l = MIN(l, excluded.c)",
+            params![symbol, interval, t, close],
+        )?;
+        Ok(())
+    }
+
+    /// Removes the live bars older versions saved among the short bars, one for every check of the
+    /// price. Real ones start on a whole 5 minutes.
+    pub fn drop_live_bars(&mut self, symbol: &str) -> Result<usize> {
+        Ok(self.con.execute("DELETE FROM bars WHERE symbol = ?1 AND interval IN ('5m', '60m') AND t % 300 <> 0", [symbol])?)
+    }
+
     /// Bars in time order, optionally only from `since` (Unix seconds). Daily and monthly bars come
     /// back one a day or month: live bars saved along the way are left out (see
     /// [`mm_core::bars::one_a_day`]).
@@ -180,7 +207,7 @@ impl Store {
         Ok(match interval {
             "1d" => mm_core::bars::one_a_day(&bars),
             "1mo" => mm_core::bars::one_a_month(&bars),
-            _ => bars,
+            _ => bars.into_iter().filter(|b| b.t.rem_euclid(300) == 0).collect(),
         })
     }
 
@@ -236,7 +263,15 @@ impl Store {
         if old.is_empty() {
             return Ok(0);
         }
-        self.put_bars(symbol, "60m", &mm_core::bars::fold(&old, 3600))?;
+        // Only the hours Yahoo's own hourly bars don't cover: those start on the half hour in New
+        // York, so both would be kept and count the hour twice.
+        let have = self.bars(symbol, "60m", Some(old[0].t - 3600))?;
+        let covered = |t: i64| {
+            let i = have.partition_point(|h| h.t <= t - 3600);
+            have.get(i).is_some_and(|h| h.t < t + 3600)
+        };
+        let folded: Vec<Bar> = mm_core::bars::fold(&old, 3600).into_iter().filter(|b| !covered(b.t)).collect();
+        self.put_bars(symbol, "60m", &folded)?;
         Ok(self.con.execute("DELETE FROM bars WHERE symbol = ?1 AND interval = '5m' AND t < ?2", params![symbol, before])?)
     }
 
@@ -378,7 +413,7 @@ impl Store {
     /// Changes a pin's symbol (a typed name fixed to the real symbol). If that symbol is already
     /// pinned, this pin goes.
     pub fn repoint_pin(&mut self, id: i64, symbol: &str) -> Result<()> {
-        let taken: Option<i64> = self.con.query_row("SELECT id FROM pins WHERE symbol = ?1 AND id <> ?2", params![symbol, id], |r| r.get(0)).optional()?;
+        let taken: Option<i64> = self.con.query_row("SELECT id FROM pins WHERE symbol = ?1 AND id <> ?2 AND kind = (SELECT kind FROM pins WHERE id = ?2)", params![symbol, id], |r| r.get(0)).optional()?;
         if taken.is_some() {
             self.con.execute("DELETE FROM pins WHERE id = ?1", [id])?;
         } else {
@@ -407,21 +442,27 @@ impl Store {
     /// Adds events, replacing any saved before with the same key.
     pub fn put_events(&mut self, events: &[Event]) -> Result<usize> {
         let tx = self.con.transaction()?;
-        {
-            let mut st = tx.prepare_cached("INSERT OR REPLACE INTO events(key, date, symbol, source, json) VALUES(?1,?2,?3,?4,?5)")?;
-            for e in events {
-                st.execute(params![e.key(), e.date.to_string(), e.symbol.as_deref().unwrap_or(""), e.source, serde_json::to_string(e)?])?;
-            }
-        }
+        Self::write_events(&tx, events)?;
         tx.commit()?;
         Ok(events.len())
+    }
+
+    fn write_events(con: &Connection, events: &[Event]) -> Result<()> {
+        let mut st = con.prepare_cached("INSERT OR REPLACE INTO events(key, date, symbol, source, json) VALUES(?1,?2,?3,?4,?5)")?;
+        for e in events {
+            st.execute(params![e.key(), e.date.to_string(), e.symbol.as_deref().unwrap_or(""), e.source, serde_json::to_string(e)?])?;
+        }
+        Ok(())
     }
 
     /// Replaces one source's events for a symbol (or for no symbol, with "") from a date on:
     /// a moved results date or a week the feed re-published leaves nothing stale behind.
     pub fn replace_events(&mut self, source: &str, symbol: &str, from: &str, to: &str, events: &[Event]) -> Result<usize> {
-        self.con.execute("DELETE FROM events WHERE source = ?1 AND symbol = ?2 AND date >= ?3 AND date <= ?4", params![source, symbol, from, to])?;
-        self.put_events(events)
+        let tx = self.con.transaction()?;
+        tx.execute("DELETE FROM events WHERE source = ?1 AND symbol = ?2 AND date >= ?3 AND date <= ?4", params![source, symbol, from, to])?;
+        Self::write_events(&tx, events)?;
+        tx.commit()?;
+        Ok(events.len())
     }
 
     fn read_events(&self, sql: &str, p: impl rusqlite::Params) -> Result<Vec<Event>> {
@@ -487,10 +528,14 @@ impl Store {
             }
         };
         for j in rows {
-            if let Ok(t) = serde_json::from_str(&j) {
-                out.push(t);
+            if let Ok(mut t) = serde_json::from_str::<mm_core::congress::Trade>(&j) {
+                t.fix_date();
+                if t.traded.as_str() >= since {
+                    out.push(t);
+                }
             }
         }
+        out.sort_by(|a, b| b.traded.cmp(&a.traded));
         Ok(out)
     }
 
@@ -740,6 +785,37 @@ mod tests {
         // A live bar saved beside the real one doesn't come back as a second bar for the day.
         s.put_bars("AAA", "1d", &[bar(3 * day + 25_217, 9.0)]).unwrap();
         assert_eq!(s.bars("AAA", "1d", None).unwrap().last().unwrap().c, 3.0);
+    }
+
+    #[test]
+    fn whole_history_replaces_and_closes_are_filled_in() {
+        let mut s = Store::open_in_memory().unwrap();
+        let b = |t: i64, c: f64| Bar::new(t, c, c + 1.0, c - 1.0, c, 5.0);
+        s.put_bars("AAA", "1d", &[b(0, 100.0), b(86_400, 102.0), b(2 * 86_400, 104.0)]).unwrap();
+        // Split two for one: the oldest day isn't in the new answer.
+        s.replace_bars("AAA", "1d", &[b(86_400, 51.0), b(2 * 86_400, 52.0)]).unwrap();
+        assert_eq!(s.bars("AAA", "1d", None).unwrap().iter().map(|b| b.c).collect::<Vec<_>>(), [51.0, 52.0]);
+        // An empty answer changes nothing.
+        s.replace_bars("AAA", "1d", &[]).unwrap();
+        s.set_close("AAA", "1d", 2 * 86_400, 55.0).unwrap();
+        s.set_close("AAA", "1d", 3 * 86_400, 56.0).unwrap();
+        let got = s.bars("AAA", "1d", None).unwrap();
+        assert_eq!((got[1].o, got[1].h, got[1].l, got[1].c, got[1].v), (52.0, 55.0, 51.0, 55.0, 5.0));
+        assert_eq!((got[2].o, got[2].c), (56.0, 56.0));
+    }
+
+    #[test]
+    fn live_bars_are_not_read_as_short_ones() {
+        let mut s = Store::open_in_memory().unwrap();
+        let b = |t: i64| Bar::new(t, 1.0, 1.0, 1.0, 1.0, 1.0);
+        s.put_bars("AAA", "5m", &[b(0), b(31), b(62), b(300)]).unwrap();
+        assert_eq!(s.bars("AAA", "5m", None).unwrap().len(), 2);
+        assert_eq!(s.drop_live_bars("AAA").unwrap(), 2);
+        // Yahoo's hourly bar from the half hour covers both whole hours it touches.
+        s.put_bars("AAA", "60m", &[b(1800)]).unwrap();
+        s.put_bars("AAA", "5m", &[b(3600), b(7200)]).unwrap();
+        assert_eq!(s.fold_intraday("AAA", 86_400).unwrap(), 4);
+        assert_eq!(s.bars("AAA", "60m", None).unwrap().iter().map(|b| b.t).collect::<Vec<_>>(), [1800, 7200]);
     }
 
     #[test]

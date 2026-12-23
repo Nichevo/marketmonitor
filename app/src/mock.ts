@@ -214,8 +214,8 @@ function analysis(symbol: string): Analysis {
       support: lo + (last - lo) * 0.45, resistance: hi * 0.995,
       trend_line: { kind: "support", t1: d[tl].t, p1: d[tl].l, t2: d[d.length - 10].t, p2: d[d.length - 10].l, now: d[d.length - 10].l * 1.01 },
       signals: [
-        { t: d[d.length - 30].t, text: "Crossed above 50-day average", tone: 1 },
         { t: d[d.length - 8].t, text: "RSI back under 70", tone: -1 },
+        { t: d[d.length - 30].t, text: "Crossed above 50-day average", tone: 1 },
       ],
       high_52w: hi, low_52w: lo,
     },
@@ -233,7 +233,7 @@ function scan(symbols: string[]): ScanRow[] {
     const dirs = [t.short, t.medium, t.long];
     return {
       symbol: s, short: t.short, medium: t.medium, long: t.long, rsi: Number(t.rows[3].why.split(" is ")[1]),
-      from_high_pct: (last / t.high_52w - 1) * 100, from_low_pct: (last / t.low_52w - 1) * 100, latest: t.signals[1],
+      from_high_pct: (last / t.high_52w - 1) * 100, from_low_pct: (last / t.low_52w - 1) * 100, latest: t.signals[0],
       agree: dirs.every((d) => d === "Up") ? 1 : dirs.every((d) => d === "Down") ? -1 : 0,
     };
   });
@@ -937,7 +937,7 @@ function demoAfter(q: import("./types").AfterQuery) {
   const stat = (n: number, drift: number, k: number) => {
     const med = drift * H[k] * 0.6 + (r() - 0.5) * 0.004 * H[k];
     const t = n < 30 ? 1 : (med / (0.02 * Math.sqrt(H[k]))) * Math.sqrt(n) * 0.3;
-    return { n: Math.max(0, Math.round(n * (1 - k * 0.12))), median: med, mean: med * 1.2, beat: 0.5 + med * 4, rose: 0.52 + med * 4, t, verdict: n < 30 ? "too few" : Math.abs(t) < 2 ? "no clear link" : med > 0 ? "better than the market" : "worse than the market" };
+    return { n: Math.max(0, Math.round(n * (1 - k * 0.12))), median: med, mean: med * 1.2, beat: Math.min(0.8, 0.5 + med * 0.8), rose: Math.min(0.85, 0.52 + med * 0.8), t, verdict: n < 30 ? "too few" : Math.abs(t) < 2 ? "no clear link" : med > 0 ? "better than the market" : "worse than the market" };
   };
   const rows = fams.map(([id, group, name, n, d]) => ({ family: { id, group, name, about: "Demo figures, made up." }, n: q.watched ? Math.round(n / 9) : n, stats: [0, 1, 2, 3, 4].map((k) => stat(q.watched ? n / 9 : n, d, k)) }));
   const fam = fams.find((f) => f[0] === q.family) ?? fams[0];

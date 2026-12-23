@@ -7,7 +7,7 @@ use crate::sync::Service;
 use chrono::{Duration, NaiveDate, Utc};
 use mm_core::banks::{self, Bank};
 use mm_core::brief::{self, Line};
-use mm_core::calendar::{Event, Kind};
+use mm_core::calendar::{nz_date, Event, Kind};
 use mm_core::econ::Point;
 use mm_sources::worldmodel::{self, WorldBank, WorldBanks};
 use serde::Serialize;
@@ -54,7 +54,7 @@ impl Service {
     /// A country's monthly policy rate, with decisions made since.
     pub(crate) fn policy_now(&self, country: &str, published: &[Point]) -> Vec<Point> {
         let Some(last) = published.last() else { return vec![] };
-        let events = self.economy_between(last.0, Utc::now().date_naive());
+        let events = self.economy_between(last.0, nz_date(Utc::now().timestamp()));
         banks::with_decisions(published, &decided(&events, country))
     }
 

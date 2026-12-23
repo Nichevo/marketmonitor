@@ -10,7 +10,7 @@ use crate::Service;
 use anyhow::{anyhow, Result};
 use chrono::{Duration, Local, NaiveTime, TimeZone, Utc};
 use mm_core::calendar::nz_date;
-use mm_core::hours::{exchange_of, is_open};
+use mm_core::tape::trading;
 use mm_store::Quote;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -115,7 +115,7 @@ fn crossed(rules: &mut [Rule], quotes: &[Quote], now: i64) -> Vec<Alert> {
                 kind: "level".into(),
                 symbol: r.symbol.clone(),
                 title: format!("{name} {} {}", if r.over { "reached" } else { "fell to" }, r.level),
-                body: format!("Now {p:.2} {}{}", q.currency.clone().unwrap_or_default(), if r.note.is_empty() { String::new() } else { format!(". {}", r.note) }),
+                body: format!("Now {} {}{}", crate::alerts::price_text(p), q.currency.clone().unwrap_or_default(), if r.note.is_empty() { String::new() } else { format!(". {}", r.note) }),
             });
         }
     }
@@ -376,7 +376,8 @@ impl Service {
         let gap = p.sector_gap / 100.0;
         if p.on("sector") && gap > 0.0 {
             for def in p.sector_markets.split(',').filter_map(|m| def_for(&resolve(m))) {
-                if !is_open(&exchange_of(def.symbol), Utc::now()) {
+                let last = self.store().quote(def.symbol).ok().flatten().and_then(|q| q.market_time);
+                if !trading(def.symbol, last, Utc::now()) {
                     continue;
                 }
                 let (Some(s), None) = self.update_market(def).await else { continue };

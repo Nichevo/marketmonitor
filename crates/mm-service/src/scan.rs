@@ -29,7 +29,7 @@ pub fn row(symbol: &str, daily: &[Bar]) -> Option<ScanRow> {
     let c = mm_core::bars::closes(daily);
     let r = rsi(&c, 14).last().copied().flatten();
     let cutoff = daily.get(daily.len().saturating_sub(10)).map(|b| b.t).unwrap_or(0);
-    let latest = read.signals.iter().rev().find(|s| s.t >= cutoff).cloned();
+    let latest = read.signals.iter().find(|s| s.t >= cutoff).cloned();
     let dirs = [Some(read.short), Some(read.medium), read.long];
     let agree = if dirs.iter().all(|d| *d == Some(Direction::Up)) {
         1
@@ -98,5 +98,22 @@ mod tests {
         assert_eq!(r.medium, Direction::Up);
         assert!(r.from_high_pct <= 0.0 && r.from_high_pct > -2.0);
         assert!(r.from_low_pct > 0.0);
+        // The newest of its signals, not the first found.
+        let all = trend::read(&bars, None).unwrap().signals;
+        assert_eq!(r.latest.unwrap().t, all.iter().map(|s| s.t).max().unwrap());
+    }
+
+    #[test]
+    fn the_latest_signal_is_the_newest() {
+        // Flat, then a jump over every average 5 days ago and a new high today.
+        let bars: Vec<Bar> = (0..300)
+            .map(|i| {
+                let p = if i < 295 { 100.0 - (i % 3) as f64 * 0.1 } else { 110.0 + i as f64 / 100.0 };
+                Bar::new(i as i64 * 86400, p, p + 0.1, p - 0.1, p, 1000.0)
+            })
+            .collect();
+        let signals = trend::read(&bars, None).unwrap().signals;
+        assert!(signals.len() > 1 && signals.last().unwrap().t < bars[299].t);
+        assert_eq!(row("X", &bars).unwrap().latest.unwrap().t, bars[299].t);
     }
 }

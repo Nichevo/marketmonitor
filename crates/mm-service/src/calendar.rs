@@ -184,16 +184,17 @@ impl Service {
             return false;
         }
         let mut all = Vec::new();
-        let mut ok = false;
+        // How many of the three downloads worked.
+        let mut ok = 0;
         if let Ok(ev) = company::fetch_dividends_splits(&self.client, symbol).await {
             all.extend(ev);
-            ok = true;
+            ok += 1;
         }
         if let Some(s) = self.yahoo_session().await {
             match s.earnings(symbol, 60).await {
                 Ok(ev) => {
                     all.extend(ev);
-                    ok = true;
+                    ok += 1;
                     self.clear_problem("Yahoo company dates");
                 }
                 Err(e) => {
@@ -205,17 +206,22 @@ impl Service {
             match s.summary(symbol).await {
                 Ok(ev) => {
                     all.extend(ev);
-                    ok = true;
+                    ok += 1;
                 }
                 Err(e) => self.note_problem("Yahoo company dates", e),
             }
         }
-        if ok {
+        if ok > 0 {
+            // Part of it failed: keep what was saved before, and try again in two hours.
+            let whole = ok == 3;
+            if !whole {
+                all.extend(self.store().events_for(symbol).unwrap_or_default().into_iter().filter(|e| e.source == "yahoo"));
+            }
             let all = calendar::merge(all);
             let _ = self.store().replace_events("yahoo", symbol, "0000-01-01", "9999-12-31", &all);
-            let _ = self.store().mark_fetch(&key, now);
+            let _ = self.store().mark_fetch(&key, if whole { now } else { now - DAY + 2 * HOUR });
         }
-        ok
+        ok > 0
     }
 
     /// Company dates for every watched share, gently.

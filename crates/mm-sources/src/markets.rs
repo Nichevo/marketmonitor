@@ -18,7 +18,7 @@ pub const SPARK_MAX: usize = 20;
 /// Symbols per quotes call (Yahoo takes at least 500; this keeps the address short).
 pub const QUOTE_MAX: usize = 200;
 
-const QUOTE_FIELDS: &str = "longName,shortName,sector,industry,marketCap,regularMarketPrice,regularMarketPreviousClose,regularMarketTime,trailingPE,forwardPE,dividendYield,fiftyTwoWeekHigh,fiftyTwoWeekLow,twoHundredDayAverage,averageAnalystRating,regularMarketVolume,averageDailyVolume3Month,fiftyDayAverage,priceToBook,earningsTimestampStart,epsCurrentYear,financialCurrency";
+const QUOTE_FIELDS: &str = "longName,shortName,sector,industry,marketCap,regularMarketPrice,regularMarketPreviousClose,regularMarketChangePercent,regularMarketTime,trailingPE,forwardPE,dividendYield,fiftyTwoWeekHigh,fiftyTwoWeekLow,twoHundredDayAverage,averageAnalystRating,regularMarketVolume,averageDailyVolume3Month,fiftyDayAverage,priceToBook,earningsTimestampStart,epsCurrentYear,financialCurrency";
 
 /// A share's price and size, from the many-at-once quotes call.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -119,7 +119,7 @@ pub fn parse_quotes(text: &str) -> Result<Vec<ShareQuote>> {
                 industry: text_of(&q["industry"]),
                 currency: text_of(&q["currency"]),
                 price: positive("regularMarketPrice"),
-                prev_close: positive("regularMarketPreviousClose"),
+                prev_close: mm_core::bars::previous_close(positive("regularMarketPrice"), positive("regularMarketPreviousClose"), n("regularMarketChangePercent")),
                 time: q["regularMarketTime"].as_i64(),
                 market_cap: positive("marketCap"),
                 pe: positive("trailingPE"),
@@ -314,6 +314,9 @@ mod tests {
         assert_eq!(q[0].name, "Example plc");
         assert_eq!((q[0].price, q[0].prev_close, q[0].market_cap), (Some(200.0), Some(190.0), Some(5000.0)));
         assert!((q[0].dividend_yield.unwrap() - 0.045).abs() < 1e-12);
+        // The previous close given is a day old; the change is right.
+        let old = parse_quotes(r#"{"quoteResponse":{"result":[{"symbol":"ZZZI","regularMarketPrice":99.0,"regularMarketPreviousClose":98.0,"regularMarketChangePercent":-1.0}]}}"#).unwrap();
+        assert!((old[0].prev_close.unwrap() - 100.0).abs() < 1e-9);
         assert_eq!(q[0].pe, None);
         assert_eq!((q[0].eps_this_year, q[0].reports_in.as_deref()), (Some(0.4), Some("USD")));
         assert_eq!((q[1].name.as_str(), q[1].price), ("Other", None));

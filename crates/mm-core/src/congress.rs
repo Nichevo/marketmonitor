@@ -54,6 +54,20 @@ impl Trade {
         Some((b - a).num_days())
     }
 
+    /// Puts right a trade date after the report's own date, which is a slip in the report: usually
+    /// the year, when a year earlier fits. Otherwise the report's date is the latest it can be.
+    pub fn fix_date(&mut self) {
+        if self.traded <= self.filed || self.filed.is_empty() {
+            return;
+        }
+        let year_back = chrono::NaiveDate::parse_from_str(&self.traded, "%Y-%m-%d").ok().and_then(|d| d.checked_sub_months(chrono::Months::new(12)));
+        let filed = chrono::NaiveDate::parse_from_str(&self.filed, "%Y-%m-%d").ok();
+        self.traded = match (year_back, filed) {
+            (Some(y), Some(f)) if (0..=60).contains(&(f - y).num_days()) => y.to_string(),
+            _ => self.filed.clone(),
+        };
+    }
+
     /// A stable key so the same trade is stored once.
     pub fn key(&self) -> String {
         format!("{}|{}|{}|{}|{:?}|{}|{}", self.doc, self.ticker, self.traded, self.owner, self.side, self.low, self.asset.len())
@@ -203,6 +217,20 @@ pub fn by_symbol(trades: &[Trade], n: usize) -> Vec<Tally> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_after_the_report_are_put_right() {
+        let fixed = |traded: &str, filed: &str| {
+            let mut x = t("Jane Doe", "ZZZQ", Side::Buy, traded, 1.0, 2.0);
+            x.filed = filed.into();
+            x.fix_date();
+            x.traded
+        };
+        assert_eq!(fixed("2026-02-10", "2026-03-01"), "2026-02-10");
+        // The new year's date on last December's trade.
+        assert_eq!(fixed("2027-12-28", "2027-01-15"), "2026-12-28");
+        assert_eq!(fixed("2026-12-26", "2026-12-10"), "2026-12-10");
+    }
 
     fn t(member: &str, sym: &str, side: Side, traded: &str, low: f64, high: f64) -> Trade {
         Trade {

@@ -139,7 +139,7 @@ export async function startTerminal(root: HTMLElement) {
     <div class="tape"><div class="tape-inner"></div></div>
     <div class="tape news" title="News from Newsdesk: click a headline to open it"><div class="tape-inner"></div></div>
     <div id="view" style="min-height:0;display:grid"></div>
-    <div class="fkeys">${FKEYS.map(([k, n], i) => `<button data-f="${i}"><b>${k}</b>${n}</button>`).join("")}</div>
+    <div class="fkeys">${FKEYS.map(([k, n], i) => `<button data-f="${i}"${/^F\d/.test(k) ? "" : ` class="word" title="${esc(n)}"`}><b>${k}</b><span>${n}</span></button>`).join("")}</div>
     <div class="status">${inTauri ? "" : `<span class="demo">DEMO DATA, NOT REAL PRICES</span>`}<span class="msg"></span><span class="upd"></span><span class="home"></span></div>
   </div>`;
 
@@ -223,7 +223,10 @@ function tickClocks() {
   if (!el) return;
   el.innerHTML = CLOCKS.map((c) => {
     const k = clock(c.tz, c.open);
-    return `<div title="${c.tz}${k.open ? " · open" : " · closed"}"><span class="dot ${k.open ? "open" : ""}"></span>${c.code} ${k.time}</div>`;
+    // An hour without a new price during trading hours is a public holiday.
+    const last = S.quotes.get(c.index)?.market_time;
+    const open = k.open && !(last && Date.now() / 1000 - last > 3600);
+    return `<div title="${c.tz}${open ? " · open" : k.open ? " · no trading today, or not started yet" : " · closed"}"><span class="dot ${open ? "open" : ""}"></span>${c.code} ${k.time}</div>`;
   }).join("");
 }
 
@@ -372,6 +375,8 @@ function openScreens() {
 }
 
 function show(v: View) {
+  // The line at the bottom is about the page being left.
+  if (v !== S.view) setStatus("");
   S.view = v;
   document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal", "news", "eco", "mkt", "sect", "find", "why", "alerts", "mine"][i] === v));
   const el = $("#view");
@@ -418,7 +423,7 @@ function pane(code: string, title: string, id: string, tools = "", cls = "") {
 function renderWork(el: HTMLElement) {
   el.innerHTML = `<div class="work">
     <div class="col" style="grid-area:w">
-      ${pane("W1", "WATCHLIST", "p-watch", `<button id="wl-group" title="Group the list by market or sector">${GROUP_LABEL[getGroup()]}</button><button id="wl-cols" title="Choose extra columns for this list">COLS</button><button id="wl-add" title="Add tickers (F8)">+ ADD</button><button id="wl-new" title="New watchlist">NEW</button>`, "grow")}
+      ${pane("W1", "WATCHLIST", "p-watch", `<button id="wl-group" title="Group the list by market or sector">${GROUP_LABEL[getGroup()]}</button><button id="wl-cols" title="Choose extra columns for this list">COLS</button><button id="wl-add" title="Add tickers (F8)">ADD</button><button id="wl-new" title="New watchlist">NEW</button>`, "grow")}
       ${pane("MV", "MOVERS", "p-movers", `<button id="mv-pin" class="tool" title="Show movers on the pinned side panel">PIN</button><button id="mv-set" class="tool">LIST</button>`)}
       ${pane("CG", "CONGRESS", "p-cong", `<span class="cg-tabs"></span><button id="cg-full" title="All US Congress trades (CONG)">FULL</button>`)}
     </div>
@@ -430,6 +435,7 @@ function renderWork(el: HTMLElement) {
       <div class="ev-strip"></div>
       <div class="toolbar">
         ${RANGES.map((r) => `<button class="tool rg" data-r="${r}">${r}</button>`).join("")}
+        <button class="tool" id="st-tools" title="Show or hide the chart's other buttons, which make room for the chart when it is short">TOOLS</button>
         <span class="sep"></span>
         <button class="tool sty" data-s="candles">CANDLE</button><button class="tool sty" data-s="line">LINE</button><button class="tool sty" data-s="area">AREA</button>
         <span class="sep"></span>
@@ -516,6 +522,14 @@ function renderWork(el: HTMLElement) {
     studio!.render(true);
     syncTools();
   }));
+  // In a short pane the buttons and lines above the chart would leave it no room.
+  const box = $("#p-studio");
+  $("#st-tools").onclick = () => $("#st-tools").classList.toggle("on", box.classList.toggle("tools"));
+  new ResizeObserver(([e]) => {
+    const h = e.contentRect.height;
+    box.classList.toggle("short", h < 480);
+    box.classList.toggle("tiny", h < 300);
+  }).observe(box);
   $("#dr-line").onclick = () => studio!.startDrawing("line");
   $("#dr-h").onclick = () => studio!.startDrawing("hline");
   $("#dr-clear").onclick = () => studio!.clearDrawings();
@@ -1010,7 +1024,7 @@ function renderRead() {
       <span class="k">Years up</span><span>${L.years_up} of ${L.full_years}</span>
       <span class="k">vs 4-yr average</span><span class="${tone(L.vs_4y_average)}">${pct((L.vs_4y_average ?? NaN) * 100, 0)}</span>
       </div>` : `<div class="empty">Long view needs a year of monthly history.</div>`}
-    <div>${(t?.signals ?? []).slice(-5).reverse().map((s) => `<div class="sig"><small>${dateStr(s.t)}</small><span class="${s.tone > 0 ? "up" : s.tone < 0 ? "down" : ""}">${esc(s.text)}</span></div>`).join("")}</div>`;
+    <div>${(t?.signals ?? []).slice(0, 5).map((s) => `<div class="sig"><small>${dateStr(s.t)}</small><span class="${s.tone > 0 ? "up" : s.tone < 0 ? "down" : ""}">${esc(s.text)}</span></div>`).join("")}</div>`;
   p.innerHTML = `<div class="read"><div>${left}</div><div>${right}</div></div>`;
 }
 

@@ -68,7 +68,8 @@ pub fn rsi(x: &[f64], n: usize) -> Vec<Option<f64>> {
     }
     gain /= n as f64;
     loss /= n as f64;
-    let val = |g: f64, l: f64| if l == 0.0 { 100.0 } else { 100.0 - 100.0 / (1.0 + g / l) };
+    // A price that hasn't moved is neither strong nor weak.
+    let val = |g: f64, l: f64| if g + l == 0.0 { 50.0 } else { 100.0 * g / (g + l) };
     out[n] = Some(val(gain, loss));
     for i in n + 1..x.len() {
         let d = x[i] - x[i - 1];
@@ -167,6 +168,7 @@ mod tests {
         assert_eq!(rsi(&up, 14)[29], Some(100.0));
         let down: Vec<f64> = (0..30).map(|i| 100.0 - i as f64).collect();
         assert!(close(rsi(&down, 14)[29].unwrap(), 0.0));
+        assert_eq!(rsi(&[2.5; 30], 14)[29], Some(50.0));
     }
 
     #[test]

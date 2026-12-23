@@ -116,14 +116,18 @@ async fn after_loop(app: AppHandle, st: Arc<AppState>) {
     }
 }
 
-/// The week's forecasts for everything followed, saved before the week starts. Checked every 20
+/// The week's forecasts for every share whose prices are kept (followed ones first), saved before the week starts. Checked every 20
 /// minutes, as each share's prices come in.
 async fn forecast_loop(app: AppHandle, st: Arc<AppState>) {
     tokio::time::sleep(Duration::from_secs(150)).await;
     loop {
         let s = st.clone();
-        if tauri::async_runtime::spawn_blocking(move || s.svc.save_all_weekly()).await.unwrap_or(0) > 0 {
-            let _ = app.emit("forecasts", ());
+        let all = tauri::async_runtime::spawn_blocking(move || s.svc.forecast_symbols()).await.unwrap_or_default();
+        for part in all.chunks(200) {
+            let (s, part) = (st.clone(), part.to_vec());
+            if tauri::async_runtime::spawn_blocking(move || s.svc.save_weekly_for(&part)).await.unwrap_or(0) > 0 {
+                let _ = app.emit("forecasts", ());
+            }
         }
         tokio::time::sleep(Duration::from_secs(20 * 60)).await;
     }

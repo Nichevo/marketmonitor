@@ -102,6 +102,11 @@ export function showWeek(monday: number | null) {
   document.querySelector("#st-fc")?.classList.add("on");
 }
 
+/** How far ahead each chart can look. */
+const aheads = (range: string) => (range === "1D" ? ["AUTO", "1W"] : ["5D", "1M"].includes(range) ? ["AUTO", "1W", "1M"] : ["3M", "6M", "YTD"].includes(range) ? ["AUTO", "1W", "1M", "3M", "6M", "1Y"] : ["AUTO", "1M", "3M", "6M", "1Y"]);
+/** The choice made, or AUTO where this chart doesn't have it. */
+const aheadFor = (range: string) => (aheads(range).includes(F.ahead) ? F.ahead : "AUTO");
+
 /** Asks for the forecast the choices call for and draws it. `fresh` when the share changed. */
 export async function loadForecast(fresh = false) {
   if (!hooks) return;
@@ -110,9 +115,10 @@ export async function loadForecast(fresh = false) {
   if (!F.on) { shown = null; h.draw(null); drawStrip(); return; }
   drawStrip();
   try {
+    const ahead = aheadFor(h.range());
     const f = F.mode === "weekly"
       ? await api.weeklyForecast(h.symbol(), h.range(), week)
-      : await api.chartForecast(h.symbol(), h.range(), F.ahead, F.show.includes("analysts"), F.show.includes("options"));
+      : await api.chartForecast(h.symbol(), h.range(), ahead, F.show.includes("analysts"), F.show.includes("options"));
     if (n !== seq || h !== hooks) return;
     shown = f;
     h.draw(f);
@@ -148,12 +154,15 @@ function drawStrip() {
   el.style.display = F.on ? "" : "none";
   if (!F.on) { el.innerHTML = ""; return; }
   const weekly = F.mode === "weekly", w = shown?.week;
-  const list = METHODS.filter((m) => m.weekly || !weekly);
+  const range = hooks?.range() ?? "";
+  // One day ahead there is only the range.
+  const day = !weekly && range === "1D" && aheadFor(range) === "AUTO";
+  const list = METHODS.filter((m) => (day ? m.key === "range" : m.weekly || !weekly));
   el.innerHTML = `<button class="tool ${weekly ? "" : "on"}" data-mode="new" title="Worked out now, from the latest price">NEW</button><button class="tool ${weekly ? "on" : ""}" data-mode="weekly" title="The forecast saved before the week began, with what happened drawn over it">WEEKLY</button>
     <span class="sep"></span>
     ${weekly
       ? `<button class="tool" data-step="-1" title="The week before"${w?.older ? "" : " disabled"}>◂</button><span class="fc-week">${w ? `Week of ${dayStr(w.monday, true)}` : "…"}</span><button class="tool" data-step="1" title="The week after"${w?.newer ? "" : " disabled"}>▸</button>${w ? `<span class="muted" title="${w.made_ahead ? `Saved ${new Date(w.made_at * 1000).toLocaleString("en-NZ")}` : "Worked out afterwards, using only the prices known before that week"}">${w.made_ahead ? "made ahead" : "worked out later"}</span>${w.real != null ? `<span>${w.finished ? "it did" : "so far"} <b class="${tone(w.real)}">${p1(w.real)}</b></span>` : ""}` : ""}`
-      : `<span class="muted">AHEAD</span>${["AUTO", "1M", "3M", "6M", "1Y"].map((a) => `<button class="tool ${F.ahead === a ? "on" : ""}" data-a="${a}">${a}</button>`).join("")}`}
+      : `<span class="muted">AHEAD</span>${aheads(range).map((a) => `<button class="tool ${aheadFor(range) === a ? "on" : ""}" data-a="${a}" ${a === "AUTO" ? `title="${day ? "The rest of the day" : ["5D", "1M"].includes(range) ? "A week" : "To suit the chart: 1M on 3M, 3M up to 1Y, then 1Y"}"` : ""}>${a}</button>`).join("")}`}
     <span class="sep"></span>${list.map(chip).join("")}
     <span class="sep"></span><button class="tool" data-how title="How each one works, and how it did on this share's own past">HOW GOOD?</button><button class="tool" data-full title="Every saved weekly forecast and how it did (ACCURACY)">RECORD</button>
     ${shown?.note ? `<span class="fc-note">${esc(shown.note)}</span>` : ""}`;
@@ -185,7 +194,7 @@ function howMenu(ev: MouseEvent) {
     return `<tr><td><i class="fc-sw" style="--c:${x.color}"></i><b>${x.name}</b></td><td class="fc-words">${esc(p.how)}</td><td class="num">${t ? (t.inside != null ? `inside ${whole(t.inside)}` : size(t.miss)) : "—"}</td><td class="num">${t?.miss_still != null ? size(t.miss_still) : "—"}</td><td>${t ? (t.inside != null ? `<span class="muted">should be about 80%</span>` : verdict(t.verdict)) : `<span class="muted">${f.week ? "see RECORD" : "no past ones to check"}</span>`}</td></tr>`;
   };
   const tries = f.paths.find((p) => p.test)?.test;
-  m.innerHTML = `<div class="ctx-h">${esc(f.symbol)}: ${f.week ? `the week of ${dayStr(f.week.monday)}` : `${f.ahead} trading days ahead`}</div>
+  m.innerHTML = `<div class="ctx-h">${esc(f.symbol)}: ${f.week ? `the week of ${dayStr(f.week.monday)}` : f.ahead === 1 ? "one trading day" : `${f.ahead} trading days ahead`}</div>
     <table class="t"><thead><tr><th>METHOD</th><th>HOW</th><th class="num" title="How far out it was on average, when tried on this share's own past">USUAL MISS</th><th class="num" title="How far out you would have been by saying the price won't move">NO CHANGE</th><th>READ</th></tr></thead><tbody>${f.paths.map(row).join("")}
     ${f.missing.map(([k, why]) => `<tr class="muted"><td>${meta(k).name}</td><td class="fc-words" colspan="4">${esc(why)}</td></tr>`).join("")}</tbody></table>
     <div class="fc-foot muted">${tries ? `Each was tried ${tries.tries} times on up to 15 years of this share's own prices, using only what was known at the time. ` : ""}Prices are mostly unpredictable: a line that has not beaten "no change" is a picture of an idea, not a guide.</div>`;
@@ -257,53 +266,86 @@ const weekSmall = (list: WeekGroup[]) => `<table class="t"><thead><tr><th>WEEK O
 const counts = (s: ForecastScores) => `${s.tries} finished weekly forecast${s.tries === 1 ? "" : "s"}: ${s.ahead} made ahead ●, ${s.tries - s.ahead} worked out later ○`;
 const none = (aheadOnly: boolean) => `<div class="empty">${aheadOnly ? "No finished week was forecast ahead yet. The first is scored the weekend after it was made." : "No weekly forecasts yet. They fill in by themselves a few minutes after starting, for anything with about two years of daily prices."}</div>`;
 
-type BoxHooks = { openSymbol: (s: string) => void; showWeek: (w: number) => void; full: () => void };
+type BoxHooks = { openSymbol: (s: string) => void; showWeek: (symbol: string, w: number) => void; full: () => void };
 let boxTab = localStorage.getItem("mm.fa.box") ?? "this";
+/** Trading days into the week it is measured, null for all of it. Shared with the full page. */
+let after: number | null = JSON.parse(localStorage.getItem("mm.fa.after") ?? "null");
+const AFTER: [number | null, string, string][] = [[1, "1 DAY", "Measured after the week's first trading day"], [3, "3 DAYS", "Measured after three trading days"], [null, "WEEK", "Measured at the end of the week"]];
+const afterButtons = () => AFTER.map(([d, l, t]) => `<button class="tool ${after === d ? "on" : ""}" data-after="${d ?? ""}" title="${t}">${l}</button>`).join("");
+const onAfter = (el: HTMLElement, again: () => void) => el.querySelectorAll<HTMLButtonElement>("[data-after]").forEach((b) => (b.onclick = (e) => {
+  e.stopPropagation();
+  after = b.dataset.after ? Number(b.dataset.after) : null;
+  localStorage.setItem("mm.fa.after", JSON.stringify(after));
+  again();
+}));
+
+/** What to keep score of: groups of shares, a market's members, or one share of the watchlists. */
+function chooser(s: ForecastScores | null, now: string, first: [string, string][]): string {
+  const opt = (v: string, l: string) => `<option value="${esc(v)}" ${v === now ? "selected" : ""}>${esc(l)}</option>`;
+  const top: [string, string][] = [...first, ["watch", "Watchlist"], ["all", s ? `Everything (${s.everything})` : "Everything"]];
+  const markets = (s?.choices ?? []).map((c): [string, string] => [c.scope, `${c.name} (${c.shares})`]), shares = (s?.watched ?? []).map(([k, n]): [string, string] => [k, n === k ? k : `${k} ${n}`]);
+  // The one chosen, until the lists are here.
+  const known = [...top, ...markets, ...shares].some((x) => x[0] === now);
+  return `<select class="fa-pick" title="Which shares to keep score of">${top.map((x) => opt(...x)).join("")}${known ? "" : opt(now, now.replace(/^mk:/, ""))}
+    ${markets.length ? `<optgroup label="Shares in">${markets.map((x) => opt(...x)).join("")}</optgroup>` : ""}${shares.length ? `<optgroup label="One share">${shares.map((x) => opt(...x)).join("")}</optgroup>` : ""}</select>`;
+}
 
 /** The FORECASTS box: this share's weeks, or how the methods did across the watchlists. */
 export async function renderForecastBox(pane: HTMLElement, symbol: string, h: BoxHooks) {
-  const head = pane.querySelector<HTMLElement>(":scope > header .fa-tabs");
-  if (head) {
-    head.innerHTML = [["this", symbol.length > 8 ? "THIS" : symbol], ["watch", "WATCHLIST"], ["all", "ALL"]].map(([k, l]) => `<button class="tool ${boxTab === k ? "on" : ""}" data-t="${k}">${esc(l)}</button>`).join("");
-    head.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); boxTab = b.dataset.t!; localStorage.setItem("mm.fa.box", boxTab); renderForecastBox(pane, symbol, h); }));
-  }
-  const body = pane.querySelector<HTMLElement>(".body")!, tab = boxTab;
+  const body = pane.querySelector<HTMLElement>(":scope > .body")!;
+  if (!body.querySelector(".fa-bar")) body.innerHTML = `<div class="fa-bar"></div><div class="fa-in"></div>`;
+  const head = body.querySelector<HTMLElement>(".fa-bar")!, list = body.querySelector<HTMLElement>(".fa-in")!, again = () => renderForecastBox(pane, symbol, h);
+  const drawHead = (s: ForecastScores | null) => {
+    head.innerHTML = `${chooser(s, boxTab, [["this", `On the chart: ${symbol}`]])}<span class="muted">AFTER</span>${afterButtons()}`;
+    head.querySelector<HTMLSelectElement>("select")!.onchange = (e) => { boxTab = (e.target as HTMLSelectElement).value; localStorage.setItem("mm.fa.box", boxTab); again(); };
+    onAfter(head, again);
+  };
+  // The lists stay as they were until the new answer, so the box doesn't flicker.
+  if (!head.querySelector("select") || pane.dataset.for !== symbol) drawHead(null);
+  const was = `${boxTab} ${after}`, share = boxTab === "this" ? symbol : boxTab;
   pane.dataset.for = symbol;
   let s: ForecastScores;
-  try { s = await api.forecastScores(tab === "this" ? symbol : tab, false); } catch (e) { if (body.isConnected) body.innerHTML = `<div class="empty">${esc(e)}</div>`; return; }
-  // Another share or tab was picked meanwhile.
-  if (!body.isConnected || tab !== boxTab || pane.dataset.for !== symbol) return;
-  body.innerHTML = s.tries || s.rows.length
-    ? `${boxLine(s)}<div class="fa-box"><div>${tab === "this" ? weekRows(s.rows, false) : weekSmall(s.weeks)}</div><div>${methodTableSmall(s)}</div></div>`
+  try { s = await api.forecastScores(share, false, after); } catch (e) { if (list.isConnected) list.innerHTML = `<div class="empty">${esc(e)}</div>`; return; }
+  // Another share or choice was picked meanwhile.
+  if (!list.isConnected || was !== `${boxTab} ${after}` || pane.dataset.for !== symbol) return;
+  drawHead(s);
+  list.innerHTML = s.tries || s.rows.length
+    ? `${boxLine(s)}<div class="fa-box"><div>${s.symbol ? weekRows(s.rows, false) : weekSmall(s.weeks)}</div><div>${methodTableSmall(s)}</div></div>`
     : none(false);
-  body.querySelectorAll<HTMLElement>("tr[data-w]").forEach((r) => (r.onclick = () => h.showWeek(Number(r.dataset.w))));
+  list.querySelectorAll<HTMLElement>("tr[data-w]").forEach((r) => (r.onclick = () => h.showWeek(s.symbol, Number(r.dataset.w))));
 }
 
+/** Shares listed at once on the page. */
+const MOST = 400;
 let scope = "watch", aheadOnly = false;
 /** Opens the page on one share (ACCURACY NVDA), or as it was last left. */
 export const setScope = (s: string) => { scope = s; };
 
 export async function renderAccuracy(el: HTMLElement, h: { openSymbol: (s: string) => void; showWeek: (symbol: string, w: number) => void; setStatus: (m: string) => void }) {
   const again = () => renderAccuracy(el, h).catch((e) => h.setStatus(String(e)));
-  const one = scope !== "watch" && scope !== "all";
+  const one = scope !== "watch" && scope !== "all" && !scope.startsWith("mk:");
   el.innerHTML = `<div class="full fa-page"><section class="pane grow"><header><span class="code">FA</span><span class="title">FORECAST RECORD</span><span class="sp"></span>
-      ${[["watch", "WATCHLIST SHARES"], ["all", "EVERYTHING FOLLOWED"]].map(([k, l]) => `<button class="tool ${scope === k ? "on" : ""}" data-k="${k}">${l}</button>`).join("")}${one ? `<button class="tool on" data-k="${esc(scope)}">${esc(scope)}</button><button data-chart>CHART</button>` : ""}
+      <span class="fa-choose">${chooser(null, scope, [])}</span>${one ? `<button data-chart>CHART</button>` : ""}<span class="muted">AFTER</span>${afterButtons()}
       <button class="tool ${aheadOnly ? "on" : ""}" data-only title="Leave out the weeks worked out afterwards">MADE AHEAD ONLY</button></header>
     <div class="body"><div class="empty">Adding up…</div></div></section></div>`;
-  el.querySelectorAll<HTMLButtonElement>("[data-k]").forEach((b) => (b.onclick = () => { scope = b.dataset.k!; again(); }));
+  const choose = () => { el.querySelector<HTMLSelectElement>(".fa-choose select")!.onchange = (e) => { scope = (e.target as HTMLSelectElement).value; again(); }; };
+  choose();
+  onAfter(el, again);
   el.querySelector<HTMLButtonElement>("[data-only]")!.onclick = () => { aheadOnly = !aheadOnly; again(); };
   const ch = el.querySelector<HTMLButtonElement>("[data-chart]");
   if (ch) ch.onclick = () => h.openSymbol(scope);
-  const was = scope + aheadOnly, body = el.querySelector<HTMLElement>(".body")!;
-  const s = await api.forecastScores(scope, aheadOnly);
-  if (!body.isConnected || was !== scope + aheadOnly) return;
+  const was = `${scope} ${aheadOnly} ${after}`, body = el.querySelector<HTMLElement>(".body")!;
+  const s = await api.forecastScores(scope, aheadOnly, after);
+  if (!body.isConnected || was !== `${scope} ${aheadOnly} ${after}`) return;
+  el.querySelector<HTMLElement>(".fa-choose")!.innerHTML = chooser(s, scope, []);
+  choose();
   if (!s.tries && !s.rows.length) { body.innerHTML = none(aheadOnly); return; }
   body.innerHTML = `<div class="fa-top"><div>${s.tries ? methodTable(s) : none(aheadOnly)}</div><div class="fa-say">
-      <p><b>${one ? `${esc(s.name)}` : scope === "watch" ? "Your watchlist shares" : "Everything followed"}</b>. ${counts(s)}.</p>
-      <p>Each weekend a forecast of the coming week is saved for everything followed, before its market opens, and never changed. When the week is over it is measured against the last close. So there is something to look at from the start, the past year was worked out afterwards, using only the prices known before each week.</p>
+      <p><b>${one ? `${esc(s.name)}` : scope === "watch" ? "Your watchlist shares" : scope === "all" ? "Everything with prices kept" : `Shares in ${esc(s.choices.find((c) => c.scope === scope)?.name ?? scope.slice(3))}`}</b>. ${counts(s)}.</p>
+      <p>Each weekend a forecast of the coming week is saved for every share whose prices are kept, before its market opens, and never changed. ${after == null ? "When the week is over it is measured against the last close." : `Here it is measured after ${after === 1 ? "the first trading day" : `${after} trading days`}.`} So there is something to look at from the start, the past year was worked out afterwards, using only the prices known before each week.</p>
       <p>A method is only called closer or further off than "no change" when the gap is bigger than luck would explain over that many weeks. In a single week most of what a share does is noise, so expect most to read "no better".</p></div></div>
     ${one ? `<h4>WEEK BY WEEK <span class="muted">move each method gave, and what it did; nearest in bold box</span></h4>${weekRows(s.rows, true)}`
-      : `<div class="fa-two"><div><h4>BY WEEK <span class="muted">usual miss, smallest boxed</span></h4>${groupTable(s.weeks, "WEEK OF", false)}</div><div><h4>BY SHARE <span class="muted">click for its weeks</span></h4>${groupTable(s.shares, "SHARE", true)}</div></div>`}`;
+      : `<div class="fa-two"><div><h4>BY WEEK <span class="muted">usual miss, smallest boxed</span></h4>${groupTable(s.weeks, "WEEK OF", false)}</div><div><h4>BY SHARE <span class="muted">click for its weeks${s.shares.length > MOST ? ` · the first ${MOST} of ${s.shares.length}` : ""}</span></h4>${groupTable(s.shares.slice(0, MOST), "SHARE", true)}</div></div>`}`;
   body.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => (r.onclick = () => { scope = r.dataset.s!; again(); }));
   body.querySelectorAll<HTMLElement>("tr[data-w]").forEach((r) => (r.onclick = () => h.showWeek(scope, Number(r.dataset.w))));
   h.setStatus(counts(s));

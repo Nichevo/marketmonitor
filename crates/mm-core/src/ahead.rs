@@ -302,6 +302,50 @@ pub fn move_by(points: &[(f64, f64)], day: f64) -> Option<f64> {
     Some((s0 * s0 + (s1 * s1 - s0 * s0) * (day - d0) / (d1 - d0)).max(0.0).sqrt())
 }
 
+/// The part of a day's movement (variance) that comes while the market is open, the rest being
+/// the jump from one close to the next open. From the last year of (open, close).
+pub fn open_part(days: &[(f64, f64)]) -> f64 {
+    let d = &days[days.len().saturating_sub(253)..];
+    let (mut open, mut shut) = (0.0, 0.0);
+    for w in d.windows(2) {
+        let ((_, before), (o, c)) = (w[0], w[1]);
+        if before > 0.0 && o > 0.0 && c > 0.0 {
+            open += (c / o).ln().powi(2);
+            shut += (o / before).ln().powi(2);
+        }
+    }
+    if open + shut > 0.0 { (open / (open + shut)).clamp(0.3, 1.0) } else { 1.0 }
+}
+
+/// How many trading days ahead the end of each bar is, for days given as (bars still to come,
+/// bars in the whole day). `open` is from [`open_part`]. A day already under way (`started`,
+/// the first only) has had its overnight jump.
+pub fn days_on(days: &[(usize, usize)], open: f64, started: bool) -> Vec<f64> {
+    let (mut at, mut out) = (0.0, Vec::new());
+    for (i, (left, whole)) in days.iter().enumerate() {
+        if i > 0 || !started {
+            at += 1.0 - open;
+        }
+        let each = open / (*whole).max(1) as f64;
+        out.extend((1..=*left).map(|k| at + each * k as f64));
+        at += each * *left as f64;
+    }
+    out
+}
+
+/// A path's value `at` trading days ahead, in a straight line between one day and the next.
+pub fn line_at(path: &[f64], at: f64) -> Option<f64> {
+    let i = ((at - 1e-9).max(0.0) as usize).min(path.len().checked_sub(1)?);
+    let before = if i > 0 { path[i - 1] } else { 0.0 };
+    Some(before + (path[i] - before) * (at - i as f64).min(1.0))
+}
+
+/// The same for a spread, which grows with the square root of time.
+pub fn spread_at(spread: &[f64], at: f64) -> Option<f64> {
+    let squares: Vec<f64> = spread.iter().map(|s| s * s).collect();
+    line_at(&squares, at).map(|v| v.max(0.0).sqrt())
+}
+
 /// Dates (days since 1970) of the next `n` bars after `last`: each trading day (`week` 5, or 7
 /// for markets that never shut).
 pub fn next_days(last: i64, n: usize, week: usize) -> Vec<i64> {
@@ -421,6 +465,24 @@ mod tests {
         assert_eq!(tally(&[]), None);
         // 1970-01-01 was a Thursday.
         assert_eq!((monday(0), monday(4), monday(10)), (-3, 4, 4));
+    }
+
+    #[test]
+    fn part_days() {
+        // Half of the movement comes overnight.
+        let days: Vec<(f64, f64)> = (0..50).map(|i| if i % 2 == 0 { (99.0, 98.01) } else { (99.0, 100.0) }).collect();
+        assert!((open_part(&days) - 0.5).abs() < 0.01, "{}", open_part(&days));
+        // Two of four bars left today, then a whole day.
+        let at = days_on(&[(2, 4), (4, 4)], 0.8, true);
+        let want = [0.2, 0.4, 0.8, 1.0, 1.2, 1.4];
+        assert!(at.len() == 6 && at.iter().zip(want).all(|(a, b)| (a - b).abs() < 1e-12), "{at:?}");
+        assert!((days_on(&[(4, 4)], 0.8, false)[3] - 1.0).abs() < 1e-12);
+        let p = [0.01, 0.03];
+        for (at, v) in [(0.5, 0.005), (1.0, 0.01), (1.5, 0.02), (2.0, 0.03), (2.4, 0.03)] {
+            assert!((line_at(&p, at).unwrap() - v).abs() < 1e-12, "{at}");
+        }
+        assert_eq!(line_at(&[], 1.0), None);
+        assert!((spread_at(&[0.02], 0.25).unwrap() - 0.01).abs() < 1e-12);
     }
 
     #[test]

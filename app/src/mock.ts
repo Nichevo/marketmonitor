@@ -291,7 +291,7 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "congress": return demoCongress(a.query ?? {});
     case "chart_forecast": return demoAhead(a.symbol, a.range, a.ahead, a.analysts, a.options);
     case "weekly_forecast": return demoWeekly(a.symbol, a.range, a.week);
-    case "forecast_scores": return demoScores(a.scope, a.aheadOnly);
+    case "forecast_scores": return demoScores(a.scope, a.aheadOnly, a.days);
     case "after": return demoAfter(a.query ?? {});
     case "regimes": return demoRegimes();
     case "market_names": return MK_NAMES;
@@ -1162,10 +1162,10 @@ function demoPaths(start: number, l: Record<string, number[]>, spread: number[],
 }
 
 function demoAhead(symbol: string, range: string, choice: string, analysts: boolean, options: boolean): import("./types").ChartForecast {
-  const empty = { symbol, start: 0, start_day: 0, days: [], ahead: 0, paths: [], missing: [], week: null };
-  if (["1D", "5D", "1M"].includes(range)) return { ...empty, note: "Forecasts show on 3M and longer charts." };
+  const empty = { symbol, start: 0, start_day: 0, days: [], times: [], ahead: 0, paths: [], missing: [], week: null };
+  if (["1D", "5D", "1M"].includes(range)) return demoWithin(empty, symbol, range, choice);
   const d = daily(symbol), start = d[d.length - 1].c, bars = chart(symbol, range).bars, last = dayNum(bars[bars.length - 1].t);
-  const ahead = ({ "1M": 21, "3M": 63, "6M": 126, "1Y": 252 } as Record<string, number>)[choice] ?? (range === "3M" ? 21 : ["6M", "YTD", "1Y"].includes(range) ? 63 : 252);
+  const ahead = ({ "1W": 5, "1M": 21, "3M": 63, "6M": 126, "1Y": 252 } as Record<string, number>)[choice] ?? (range === "3M" ? 21 : ["6M", "YTD", "1Y"].includes(range) ? 63 : 252);
   const step = range === "MAX" ? 21 : ["10Y", "20Y"].includes(range) ? 5 : 1, n = Math.floor(ahead / step);
   const days: number[] = [];
   for (let x = last + 1; days.length < n; x++) if (step === 21 ? (x - last) % 30 === 0 : step === 5 ? (x - last) % 7 === 0 : (x + 3) % 7 < 5) days.push(x);
@@ -1176,7 +1176,27 @@ function demoAhead(symbol: string, range: string, choice: string, analysts: bool
   if (analysts) paths.push({ key: "analysts", mid: to(start * 1.12), low: to(start * 0.85), high: to(start * 1.35), low50: [], high50: [], how: "On the way to 14 analysts' average price target for a year from now.", test: null });
   if (options && !symbol.includes(".") && !symbol.startsWith("^")) paths.push({ key: "options", mid: [], low: pick(spread).map((s) => start * (1 - s * 0.85)), high: pick(spread).map((s) => start * (1 + s * 0.85)), low50: [], high50: [], how: "The move option buyers are paying for. The price ends inside a bit more than half the time.", test: null });
   else if (options) missing.push(["options", "Yahoo has option prices for US shares only."]);
-  return { symbol, start, start_day: last, days, ahead, paths, missing, note: null, week: null };
+  return { symbol, start, start_day: last, days, times: [], ahead, paths, missing, note: null, week: null };
+}
+
+/** The bars after `t` over the next `n` made-up trading days, with how many days ahead each ends. */
+function demoBars(t: number, n: number, step: number) {
+  const out: { t: number; at: number }[] = [], per = Math.floor(23400 / step) || 1, left = (dayNum(t) * 86400 + 52200 + 23400 - t) / step - 1;
+  for (let d = dayNum(t), at = 0; Math.round(at * 1e6) < n * 1e6 && d < dayNum(t) + 60; d++) {
+    if ((d + 3) % 7 >= 5) continue;
+    for (let k = 0; k < per; k++) { const x = d * 86400 + 52200 + k * step; if (x > t && at < n - 1e-9) { at += 1 / per; out.push({ t: x, at }); } }
+    if (n === 1 && left > 0 && out.length) break;
+  }
+  return out;
+}
+const lineAt = (v: number[], at: number) => { const i = Math.min(v.length - 1, Math.floor(at - 1e-9)), a = i > 0 ? v[i - 1] : 0; return a + (v[i] - a) * Math.min(1, at - i); };
+const spreadAt = (v: number[], at: number) => Math.sqrt(lineAt(v.map((x) => x * x), at));
+
+function demoWithin(empty: Omit<import("./types").ChartForecast, "note">, symbol: string, range: string, choice: string): import("./types").ChartForecast {
+  const bars = chart(symbol, range).bars, last = bars[bars.length - 1], ahead = range === "1D" && choice !== "1W" ? 1 : choice === "1M" && range !== "1D" ? 21 : 5;
+  const to = demoBars(last.t, ahead, range === "1D" && ahead === 1 ? 300 : range === "5D" && ahead === 5 ? 900 : 3600), { l, spread } = demoLines(symbol, daily(symbol).length - 1, ahead);
+  const paths = demoPaths(last.c, Object.fromEntries(Object.entries(l).map(([k, v]) => [k, to.map((x) => lineAt(v, x.at))])), to.map((x) => spreadAt(spread, x.at)), rng(1));
+  return { ...empty, start: last.c, start_day: dayNum(last.t), times: to.map((x) => x.t), ahead, paths: ahead === 1 ? paths.slice(0, 1) : paths, note: ahead === 1 ? "The rest of today's trading. Only the likely range: the other methods say nothing useful about one day." : null };
 }
 
 /** The Mondays with a made-up saved forecast, newest first, with the bar each starts from. */
@@ -1191,25 +1211,32 @@ function demoWeeks(symbol: string) {
 }
 
 function demoWeekly(symbol: string, range: string, week: number | null): import("./types").ChartForecast {
-  if (!["3M", "6M", "YTD", "1Y", "5Y"].includes(range)) return { symbol, start: 0, start_day: 0, days: [], ahead: 0, paths: [], missing: [], week: null, note: "Weekly forecasts show on 3M to 5Y charts." };
+  if (["10Y", "20Y", "MAX"].includes(range)) return { symbol, start: 0, start_day: 0, days: [], times: [], ahead: 0, paths: [], missing: [], week: null, note: "Weekly forecasts show on 1D to 5Y charts." };
   const all = demoWeeks(symbol), i = Math.max(0, all.findIndex((w) => w.monday === week)), w = all[i], { l, spread } = demoLines(symbol, w.end, 5);
-  return { symbol, start: w.start, start_day: w.start_day, days: [0, 1, 2, 3, 4].map((x) => w.monday + x), ahead: 5, paths: demoPaths(w.start, l, spread, null), missing: [], note: null, week: { monday: w.monday, made_at: (w.monday - 1) * 86400, made_ahead: w.ahead, finished: w.finished, real: w.real, older: i < all.length - 1, newer: i > 0 } };
+  const within = ["1D", "5D", "1M"].includes(range), bars = within ? chart(symbol, range).bars : [];
+  // The chart's own bars in that week, then those to come.
+  const had = bars.filter((b) => dayNum(b.t) >= w.monday && dayNum(b.t) < w.monday + 5).map((b) => b.t), last = bars[bars.length - 1]?.t ?? 0;
+  const come = i === 0 && within ? demoBars(last, 5, range === "1D" ? 300 : range === "5D" ? 900 : 3600).map((x) => x.t).filter((t) => dayNum(t) < w.monday + 5 && (range !== "1D" || dayNum(t) <= Math.max(w.monday, dayNum(last)))) : [];
+  const times = [...had, ...come], at = times.map((t) => { const same = times.filter((x) => dayNum(x) === dayNum(t)); return dayNum(t) - w.monday + (same.indexOf(t) + 1) / same.length; });
+  const lines = within ? Object.fromEntries(Object.entries(l).map(([k, v]) => [k, at.map((x) => lineAt(v, x))])) : l, wide = within ? at.map((x) => spreadAt(spread, x)) : spread;
+  return { symbol, start: w.start, start_day: w.start_day, days: within ? [] : [0, 1, 2, 3, 4].map((x) => w.monday + x), times, ahead: 5, paths: demoPaths(w.start, lines, wide, null), missing: [], note: within && !times.length ? "That week is before this chart starts: choose a longer one." : null, week: { monday: w.monday, made_at: (w.monday - 1) * 86400, made_ahead: w.ahead, finished: w.finished, real: w.real, older: i < all.length - 1, newer: i > 0 } };
 }
 
-function demoWeekRows(symbol: string): import("./types").WeekRow[] {
+function demoWeekRows(symbol: string, days = 5): import("./types").WeekRow[] {
   return demoWeeks(symbol).map((w) => {
-    const { l, spread } = demoLines(symbol, w.end, 5), s = spread[4] * 1.28;
-    return { week: w.monday, ahead: w.ahead, finished: w.finished, said: Object.fromEntries(LINE_KEYS.map((k) => [k, Math.exp(l[k][4]) - 1])), low: Math.exp(-s) - 1, high: Math.exp(s) - 1, real: w.real, inside: w.finished && w.real != null ? Math.abs(Math.log(1 + w.real)) <= s : null };
+    const { l, spread } = demoLines(symbol, w.end, 5), k0 = days - 1, s = spread[k0] * 1.28, part = Math.sqrt(days / 5), real = w.real == null ? null : w.real * part;
+    return { week: w.monday, ahead: w.ahead, finished: w.finished, said: Object.fromEntries(LINE_KEYS.map((k) => [k, Math.exp(l[k][k0]) - 1])), low: Math.exp(-s) - 1, high: Math.exp(s) - 1, real, inside: w.finished && real != null ? Math.abs(Math.log(1 + real)) <= s : null };
   });
 }
 
-function demoScores(scope: string, only: boolean): import("./types").ForecastScores {
-  const one = scope !== "watch" && scope !== "all", list = one ? [scope] : [...new Set([...watch.flatMap((w) => w.items.map((i) => i.symbol)), ...(scope === "all" ? MARKETS.map((m) => m.symbol) : [])])].filter(Boolean);
-  const all = list.flatMap((s) => demoWeekRows(s).filter((r) => r.ahead || !only).map((r) => ({ s, r }))), done = all.filter((x) => x.r.finished && x.r.real != null);
+function demoScores(scope: string, only: boolean, days: number | null): import("./types").ForecastScores {
+  const watched = [...new Set(watch.flatMap((w) => w.items.map((i) => i.symbol)))].filter(Boolean), one = scope !== "watch" && scope !== "all" && !scope.startsWith("mk:"), list = one ? [scope] : scope.startsWith("mk:") ? watched.slice(0, 6) : [...new Set([...watch.flatMap((w) => w.items.map((i) => i.symbol)), ...(scope === "all" ? MARKETS.map((m) => m.symbol) : [])])].filter(Boolean);
+  const all = list.flatMap((s) => demoWeekRows(s, days ?? 5).filter((r) => r.ahead || !only).map((r) => ({ s, r }))), done = all.filter((x) => x.r.finished && x.r.real != null);
   const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / (v.length || 1), off = (said: number, real: number) => Math.abs((1 + said) / (1 + real) - 1);
   const group = (x: typeof done) => ({ week: 0, symbol: "", name: "", tries: x.length, ahead: x.filter((y) => y.r.ahead).length, miss: Object.fromEntries(LINE_KEYS.map((k) => [k, mean(x.map((y) => off(y.r.said[k], y.r.real!)))])), still: mean(x.map((y) => off(0, y.r.real!))), inside: mean(x.map((y) => Number(y.r.inside))) });
   const g = group(done), weeks = [...new Set(done.map((x) => x.r.week))].sort((a, b) => b - a);
   return {
+    choices: [["^NZ50", "NZX 50"], ["^GSPC", "S&P 500"]].map(([s, name]) => ({ scope: `mk:${s}`, name, shares: 6 })), watched: watched.map((s) => [s, quote(s).name!]), everything: watched.length + MARKETS.length,
     symbol: one ? scope : "", name: one ? quote(scope).name! : "", inside: done.length ? g.inside : null, tries: g.tries, ahead: g.ahead, rows: one ? all.map((x) => x.r) : [],
     weeks: one ? [] : weeks.map((w) => ({ ...group(done.filter((x) => x.r.week === w)), week: w })), shares: one ? [] : list.map((s) => ({ ...group(done.filter((x) => x.s === s)), symbol: s, name: quote(s).name! })),
     methods: done.length ? LINE_KEYS.map((k) => { const m = g.miss[k] / g.still; return [k, { tries: g.tries, weeks: weeks.length, miss: g.miss[k], miss_still: g.still, right_way: mean(done.map((x) => Number(x.r.said[k] * x.r.real! > 0))), verdict: weeks.length < 8 ? "few" : m < 0.97 ? "better" : m > 1.05 ? "worse" : "same" }]; }) : [],

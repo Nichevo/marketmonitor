@@ -138,10 +138,11 @@ pub async fn weekly_forecast(st: St<'_>, symbol: String, range: String, week: Op
     st.svc.weekly_forecast(&symbol, r, week).map_err(e)
 }
 
-/// How the saved weekly forecasts did: a share's, the watchlists' ("watch") or all.
+/// How the saved weekly forecasts did: a share's, the watchlists' ("watch"), a market's ("mk:^NZ50") or all.
 #[tauri::command]
-pub async fn forecast_scores(st: St<'_>, scope: String, ahead_only: bool) -> Res<mm_service::ahead::Scores> {
-    st.svc.forecast_scores(&scope, ahead_only).map_err(e)
+pub async fn forecast_scores(st: St<'_>, scope: String, ahead_only: bool, days: Option<usize>) -> Res<mm_service::ahead::Scores> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.forecast_scores(&scope, ahead_only, days)).await.map_err(e)?.map_err(e)
 }
 
 #[tauri::command]

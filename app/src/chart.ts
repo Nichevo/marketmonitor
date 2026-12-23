@@ -203,8 +203,8 @@ export class Studio {
     this.render(true);
     const d = this.data;
     if (!d?.bars.length) return;
-    const last = (toTime(d.bars[d.bars.length - 1].t, false) as number) / 86400;
-    const room = this.fc ? this.fc.days.filter((x) => x > last).length : 0;
+    const last = toTime(d.bars[d.bars.length - 1].t, this.intraday()) as number;
+    const room = this.fcTimes().filter((t) => t > last).length;
     const ts = this.chart.timeScale(), n = d.bars.length, had = this.fcRoom, fresh = this.fresh;
     this.fcRoom = room;
     this.fresh = false;
@@ -212,7 +212,7 @@ export class Studio {
     // out again when it goes.
     const week = this.fc?.week?.monday ?? null, was = this.fcWeek;
     this.fcWeek = week;
-    if (week != null) {
+    if (week != null && !this.intraday()) {
       if (week === was) return;
       const i = d.bars.findIndex((b) => (toTime(b.t, false) as number) >= week * 86400), at = i < 0 ? n : i;
       requestAnimationFrame(() => ts.setVisibleLogicalRange({ from: at - 30, to: at + 16 }));
@@ -227,20 +227,27 @@ export class Studio {
     });
   }
 
+  /** The chart times of the forecast's points: dates, or bars on charts within the day. */
+  private fcTimes(): number[] {
+    const f = this.fc;
+    return !f ? [] : this.intraday() ? f.times.map((t) => toTime(t, true) as number) : f.days.map((d) => d * 86400);
+  }
+
   /** The forecast's own dates on the chart: those still to come, and past ones that have a bar. */
   private fcDays(): { time: Time; i: number }[] {
     const f = this.fc, bars = this.data?.bars ?? [];
-    if (!f || !bars.length || this.intraday()) return [];
-    const have = new Set(bars.map((b) => toTime(b.t, false) as number)), last = toTime(bars[bars.length - 1].t, false) as number;
-    return f.days.flatMap((d, i) => (d * 86400 > last || have.has(d * 86400) ? [{ time: (d * 86400) as Time, i }] : []));
+    if (!f || !bars.length) return [];
+    const intra = this.intraday(), have = new Set(bars.map((b) => toTime(b.t, intra) as number)), last = toTime(bars[bars.length - 1].t, intra) as number;
+    return this.fcTimes().flatMap((t, i) => (t > last || have.has(t) ? [{ time: t as Time, i }] : []));
   }
 
   private renderForecast() {
     const f = this.fc, at = this.fcDays();
     if (!f || !at.length) return;
     // A saved week starts from the close before it; if that is off the chart, from its first day.
-    const start = (f.start_day * 86400) as Time;
-    const have = this.data!.bars.some((b) => toTime(b.t, false) === start);
+    const intra = this.intraday(), bars = this.data!.bars;
+    const before = intra ? bars.filter((b) => (toTime(b.t, true) as number) < (at[0].time as number)).pop() : bars.find((b) => (toTime(b.t, false) as number) === f.start_day * 86400);
+    const start = before ? toTime(before.t, intra) : (0 as Time), have = !!before;
     const pts = (v: number[]) => [...(have ? [{ time: start, value: f.start }] : []), ...at.flatMap((x) => (v[x.i] == null ? [] : [{ time: x.time, value: v[x.i] }]))];
     const line = (v: number[], color: string, width: number, style: LineStyle, title = "") => {
       if (!v.length) return;

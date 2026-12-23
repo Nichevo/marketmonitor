@@ -659,6 +659,13 @@ impl Store {
         Ok(n)
     }
 
+    /// The weeks a share has a saved forecast for.
+    pub fn weekly_weeks(&self, symbol: &str) -> Result<Vec<i64>> {
+        let mut st = self.con.prepare_cached("SELECT week FROM weekly_forecasts WHERE symbol = ?1 ORDER BY week")?;
+        let rows = st.query_map([symbol], |r| r.get(0))?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// A share's saved weekly forecasts, oldest first.
     pub fn weekly(&self, symbol: &str) -> Result<Vec<Weekly>> {
         let mut st = self.con.prepare_cached("SELECT week, made_at, ahead, json FROM weekly_forecasts WHERE symbol = ?1 ORDER BY week")?;

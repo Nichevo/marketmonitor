@@ -57,6 +57,22 @@ export interface ChartData {
   low: number | null;
 }
 
+/** How a method did when tried on a share's own past. */
+export interface ForecastTest { tries: number; separate: number; miss: number | null; miss_still: number | null; inside: number | null; verdict: string | null }
+/** One forecast method: prices at each date, as a line, a range or both. */
+export interface ForecastPath { key: string; mid: number[]; low: number[]; high: number[]; low50: number[]; high50: number[]; how: string; test: ForecastTest | null }
+/** Days are counted from 1970. */
+export interface ChartForecast {
+  symbol: string; start: number; start_day: number; days: number[]; ahead: number; paths: ForecastPath[]; missing: [string, string][]; note: string | null;
+  week: { monday: number; made_at: number; made_ahead: boolean; finished: boolean; real: number | null; older: boolean; newer: boolean } | null;
+}
+export interface WeekRow { week: number; ahead: boolean; finished: boolean; said: Record<string, number>; low: number; high: number; real: number | null; inside: boolean | null }
+export interface WeekGroup { week: number; symbol: string; name: string; tries: number; ahead: number; miss: Record<string, number>; still: number; inside: number }
+export interface ForecastScores {
+  symbol: string; name: string; inside: number | null; tries: number; ahead: number; rows: WeekRow[]; weeks: WeekGroup[]; shares: WeekGroup[];
+  methods: [string, { tries: number; weeks: number; miss: number; miss_still: number; right_way: number; verdict: string }][];
+}
+
 export interface Row { label: string; value: string; why: string; tone: number }
 export interface Signal { t: number; text: string; tone: number }
 export interface Line { kind: string; t1: number; p1: number; t2: number; p2: number; now: number }

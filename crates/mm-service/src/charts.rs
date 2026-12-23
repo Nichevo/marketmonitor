@@ -221,7 +221,7 @@ pub fn build(symbol: &str, range: Range, stored: &[Bar], extra: &[Bar], now: Dat
 /// weekly or monthly bar gets the market's close at the end of that week or month), carried
 /// over days the market was shut.
 pub fn align_closes(bars: &[Bar], market: &[Bar]) -> Vec<Option<f64>> {
-    let day = |t: i64| (t + 43_200).div_euclid(86_400);
+    let day = mm_core::bars::trading_day;
     bars.iter()
         .enumerate()
         .map(|(i, b)| {

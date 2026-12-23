@@ -124,6 +124,26 @@ pub async fn chart(app: AppHandle, st: St<'_>, symbol: String, range: String) ->
     st.svc.chart(&symbol, r, chrono::Utc::now()).map_err(e)
 }
 
+/// New forecast lines for a chart, from the latest close.
+#[tauri::command]
+pub async fn chart_forecast(st: St<'_>, symbol: String, range: String, ahead: String, analysts: bool, options: bool) -> Res<mm_service::ahead::ChartForecast> {
+    let r = Range::parse(&range).ok_or_else(|| format!("unknown range {range}"))?;
+    st.svc.chart_forecast(&symbol, r, &ahead, analysts, options).await.map_err(e)
+}
+
+/// The forecast saved for a week (the newest when none is named) as chart lines.
+#[tauri::command]
+pub async fn weekly_forecast(st: St<'_>, symbol: String, range: String, week: Option<i64>) -> Res<mm_service::ahead::ChartForecast> {
+    let r = Range::parse(&range).ok_or_else(|| format!("unknown range {range}"))?;
+    st.svc.weekly_forecast(&symbol, r, week).map_err(e)
+}
+
+/// How the saved weekly forecasts did: a share's, the watchlists' ("watch") or all.
+#[tauri::command]
+pub async fn forecast_scores(st: St<'_>, scope: String, ahead_only: bool) -> Res<mm_service::ahead::Scores> {
+    st.svc.forecast_scores(&scope, ahead_only).map_err(e)
+}
+
 #[tauri::command]
 pub async fn analysis(app: AppHandle, st: St<'_>, symbol: String) -> Res<Analysis> {
     have_history(&app, &st, &symbol).await;

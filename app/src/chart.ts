@@ -6,7 +6,8 @@ import {
   createChart, createSeriesMarkers,
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type MouseEventParams, type SeriesType, type Time, type UTCTimestamp,
 } from "lightweight-charts";
-import type { Analysis, CalEvent, ChartData, CongressTrade, Story } from "./types";
+import { F, METHODS, Shade } from "./ahead";
+import type { Analysis, CalEvent, ChartData, ChartForecast, CongressTrade, Story } from "./types";
 import { amountRange, esc, pct, price } from "./fmt";
 
 const C = {
@@ -41,15 +42,20 @@ const localOffset = () => -new Date().getTimezoneOffset() * 60;
 
 const isIntraday = (range: string) => ["1D", "5D", "1M"].includes(range);
 
-/** Chart time for a bar: intraday bars in local time, daily and longer bars on their trading date. */
+/** Chart time for a bar: intraday bars in local time, daily and longer bars on their trading date.
+ *  Bars are stamped at the open, from 9 pm UTC the day before (NZ) to 2.30 pm (New York), so nine
+ *  hours on puts each on its own date (mm-core's trading_day does the same). */
 function toTime(t: number, intraday: boolean): UTCTimestamp {
-  return (intraday ? t + localOffset() : Math.floor((t + 12 * 3600) / 86400) * 86400) as UTCTimestamp;
+  return (intraday ? t + localOffset() : Math.floor((t + 9 * 3600) / 86400) * 86400) as UTCTimestamp;
 }
 
 /** The data with only the last of any bars that fall on the same date. The chart library draws
  *  nothing at all when two bars share a time. */
 export function onePerTime(d: ChartData): ChartData {
   const intra = isIntraday(d.range);
+  // Monthly bars start at the exchange's midnight, up to 13 hours before UTC's: four more hours
+  // put them on the first of the month.
+  if (d.range === "MAX") d = { ...d, bars: d.bars.map((b) => ({ ...b, t: b.t + 4 * 3600 })) };
   const at = d.bars.map((b) => toTime(b.t, intra));
   const keep = at.map((t, i) => i === at.length - 1 || t < at[i + 1]);
   if (keep.every(Boolean)) return d;
@@ -75,6 +81,16 @@ export class Studio {
   private indRatio = Number(localStorage.getItem("mm.indRatio")) || 0.2;
   private onBar = new Map<number, { ev: CalEvent[]; news: Story[]; cg: CongressTrade[] }>();
   private cong: CongressTrade[] = [];
+  private fc: ChartForecast | null = null;
+  /** Bars the forecast adds after the last one, for the view. */
+  private fcRoom = 0;
+  /** New data was fitted to the view and no forecast has been drawn on it yet. */
+  private fresh = false;
+  /** Not 0 while new bars are being fitted to the view. */
+  private fitting = 0;
+  private fits = 0;
+  /** The saved week the view was moved to. */
+  private fcWeek: number | null = null;
   private drawMode: "line" | "hline" | null = null;
   private pending: { t: number; p: number } | null = null;
   style: Style = "candles";
@@ -144,6 +160,7 @@ export class Studio {
     const r = ts.getVisibleLogicalRange();
     this.data = d;
     this.analysis = a;
+    this.fc = null;
     this.askedMore = false;
     this.render();
     if (!old?.bars.length || !r || !d.bars.length) { ts.fitContent(); return; }
@@ -153,6 +170,7 @@ export class Studio {
     const i0 = d.bars.findIndex((b) => b.t >= from);
     let i1 = d.bars.length - 1;
     while (i1 > 0 && d.bars[i1].t > last) i1--;
+    this.fcRoom = 0;
     const right = r.to > old.bars.length - 1 ? r.to - (old.bars.length - 1) : 0;
     if (i0 < 0 || i1 <= i0) { ts.fitContent(); return; }
     // Set after the new data has been laid out, or the chart keeps the old bar count.
@@ -166,9 +184,100 @@ export class Studio {
   setData(d: ChartData, a: Analysis | null) {
     this.data = onePerTime(d);
     this.analysis = a;
+    this.fc = null;
+    this.fcRoom = 0;
+    this.fcWeek = null;
+    this.fresh = true;
     this.askedMore = false;
+    // Until the new bars are laid out, the view read back is still the old one.
+    const fit = (this.fitting = ++this.fits);
+    requestAnimationFrame(() => requestAnimationFrame(() => { if (this.fitting === fit) this.fitting = 0; }));
     this.render();
     this.chart.timeScale().fitContent();
+  }
+
+  /** Forecast lines to draw after the last bar, or a saved week's over its own days. When the
+   *  latest bars are in view, the view makes room for them (and takes it back). */
+  setForecast(f: ChartForecast | null) {
+    this.fc = f?.paths.length ? f : null;
+    this.render(true);
+    const d = this.data;
+    if (!d?.bars.length) return;
+    const last = (toTime(d.bars[d.bars.length - 1].t, false) as number) / 86400;
+    const room = this.fc ? this.fc.days.filter((x) => x > last).length : 0;
+    const ts = this.chart.timeScale(), n = d.bars.length, had = this.fcRoom, fresh = this.fresh;
+    this.fcRoom = room;
+    this.fresh = false;
+    // A saved week is only five bars: move in on it, with room on the right for the names. Back
+    // out again when it goes.
+    const week = this.fc?.week?.monday ?? null, was = this.fcWeek;
+    this.fcWeek = week;
+    if (week != null) {
+      if (week === was) return;
+      const i = d.bars.findIndex((b) => (toTime(b.t, false) as number) >= week * 86400), at = i < 0 ? n : i;
+      requestAnimationFrame(() => ts.setVisibleLogicalRange({ from: at - 30, to: at + 16 }));
+      return;
+    }
+    if (was != null || (fresh && room)) { ts.fitContent(); return; }
+    if (room === had) return;
+    // Once laid out, or the view read is still the one from before.
+    requestAnimationFrame(() => {
+      const r = ts.getVisibleLogicalRange();
+      if (this.data === d && r && r.to >= n - 2) ts.setVisibleLogicalRange({ from: r.from, to: n - 1 + room + (room ? 1 : 4) });
+    });
+  }
+
+  /** The forecast's own dates on the chart: those still to come, and past ones that have a bar. */
+  private fcDays(): { time: Time; i: number }[] {
+    const f = this.fc, bars = this.data?.bars ?? [];
+    if (!f || !bars.length || this.intraday()) return [];
+    const have = new Set(bars.map((b) => toTime(b.t, false) as number)), last = toTime(bars[bars.length - 1].t, false) as number;
+    return f.days.flatMap((d, i) => (d * 86400 > last || have.has(d * 86400) ? [{ time: (d * 86400) as Time, i }] : []));
+  }
+
+  private renderForecast() {
+    const f = this.fc, at = this.fcDays();
+    if (!f || !at.length) return;
+    // A saved week starts from the close before it; if that is off the chart, from its first day.
+    const start = (f.start_day * 86400) as Time;
+    const have = this.data!.bars.some((b) => toTime(b.t, false) === start);
+    const pts = (v: number[]) => [...(have ? [{ time: start, value: f.start }] : []), ...at.flatMap((x) => (v[x.i] == null ? [] : [{ time: x.time, value: v[x.i] }]))];
+    const line = (v: number[], color: string, width: number, style: LineStyle, title = "") => {
+      if (!v.length) return;
+      const s = this.chart.addSeries(LineSeries, { color, lineWidth: width as 1, lineStyle: style, priceLineVisible: false, lastValueVisible: !!title, crosshairMarkerVisible: false, title });
+      s.setData(pts(v));
+      this.extra.push(s);
+    };
+    // A hidden line on every date, so the dates stay the same whichever methods are on.
+    const base = this.chart.addSeries(LineSeries, { visible: false, priceLineVisible: false, lastValueVisible: false });
+    base.setData(at.map((x) => ({ time: x.time })));
+    this.extra.push(base);
+    for (const m of METHODS) {
+      const p = f.paths.find((x) => x.key === m.key);
+      if (!p || !F.show.includes(m.key)) continue;
+      if (m.key === "range") {
+        const shade = (lo: number[], hi: number[], color: string) => { const a = pts(lo), b = pts(hi); this.main.attachPrimitive(new Shade(a.map((x, i) => ({ time: x.time, low: x.value, high: b[i].value })), color)); };
+        shade(p.low, p.high, "rgba(100,116,139,0.14)");
+        shade(p.low50, p.high50, "rgba(100,116,139,0.18)");
+        line(p.high, "rgba(100,116,139,0.55)", 1, LineStyle.Solid);
+        line(p.low, "rgba(100,116,139,0.55)", 1, LineStyle.Solid);
+        continue;
+      }
+      line(p.low, m.color, 1, LineStyle.Dotted);
+      line(p.high, m.color, 1, LineStyle.Dotted);
+      line(p.mid, m.color, m.key === "blend" ? 3 : 2, LineStyle.Dashed, m.name);
+    }
+  }
+
+  /** What each method shown says for a date, for the legend. */
+  private fcWords(time: Time | undefined): string {
+    const f = this.fc, x = time == null ? undefined : this.fcDays().find((d) => d.time === time);
+    if (!f || !x) return "";
+    return METHODS.filter((m) => F.show.includes(m.key)).flatMap((m) => {
+      const p = f.paths.find((y) => y.key === m.key), v = p?.mid[x.i], lo = p?.low[x.i], hi = p?.high[x.i];
+      if (v == null && lo == null) return [];
+      return [`<span style="color:${m.color}">${m.name} ${v != null ? `${price(v)} ${pct((v / f.start - 1) * 100, 1)}` : ""}${v == null && lo != null && hi != null ? `${price(lo)} to ${price(hi)}` : ""}</span>`];
+    }).join("");
   }
 
   /** Company dates, economic releases and news stories to mark on the chart. */
@@ -272,7 +381,7 @@ export class Studio {
 
   /** Redraws everything from the current data and settings. */
   render(keepView = false) {
-    const range = keepView ? this.chart.timeScale().getVisibleLogicalRange() : null;
+    const range = keepView && !this.fitting ? this.chart.timeScale().getVisibleLogicalRange() : null;
     // Keep the size the person dragged the indicator panes to (as a share of the price pane).
     const ps = this.chart.panes();
     if (ps.length > 1 && ps[0].getStretchFactor() > 0) {
@@ -386,9 +495,11 @@ export class Studio {
     const all = [...sigMarkers, ...this.eventMarkers(T)].sort((a, b) => (a.time as number) - (b.time as number));
     if (all.length) this.markers = createSeriesMarkers(this.main, all);
 
+    this.renderForecast();
     this.renderDrawings();
     this.showLegend(null);
     if (range) this.chart.timeScale().setVisibleLogicalRange(range);
+    else if (keepView) this.chart.timeScale().fitContent();
   }
 
   // ── Drawings, kept per symbol on this computer ──────────────────────────
@@ -463,6 +574,12 @@ export class Studio {
     const d = this.data;
     if (!d?.bars.length) return;
     let i = d.bars.length - 1;
+    const said = this.fcWords(p?.time);
+    // Past the last bar there is only the forecast.
+    if (said && p?.logical != null && Math.round(p.logical) > i) {
+      this.legend.innerHTML = `<div><span class="muted">${new Date((p.time as number) * 1000).toLocaleDateString("en-NZ", { timeZone: "UTC", weekday: "short", day: "numeric", month: "short", year: "numeric" })} forecast</span>${said}</div>`;
+      return;
+    }
     if (p?.logical != null && p.time != null) i = Math.max(0, Math.min(d.bars.length - 1, Math.round(p.logical)));
     const b = d.bars[i];
     const prev = i > 0 ? d.bars[i - 1].c : b.o;
@@ -500,7 +617,7 @@ export class Studio {
           what.cg.length > 5 ? `<div class="cgl muted">+${what.cg.length - 5} more Congress trades</div>` : "",
         ].join("")
       : "";
-    this.legend.innerHTML = `<div>${parts.join("")}</div>${extra}`;
+    this.legend.innerHTML = `<div>${parts.join("")}</div>${said ? `<div><span class="muted">forecast</span>${said}</div>` : ""}${extra}`;
   }
 
   destroy() {

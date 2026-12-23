@@ -425,7 +425,7 @@ impl Service {
         Ok(n)
     }
 
-    fn daily_now(&self, s: &Store, symbol: &str) -> Result<Vec<Bar>> {
+    pub(crate) fn daily_now(&self, s: &Store, symbol: &str) -> Result<Vec<Bar>> {
         let mut daily = s.bars(symbol, "1d", None)?;
         // Short daily history (some indices): fill from the hourly bars.
         if daily.len() < 60 {

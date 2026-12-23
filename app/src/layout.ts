@@ -37,7 +37,7 @@ const STUDIO = "p-studio";
 const STANDARD: Places = {
   w: ["p-watch", "p-movers", "p-cong"],
   g: [STUDIO, "p-g2"],
-  b: ["p-read", "p-news"],
+  b: ["p-read", "p-news", "p-fcast"],
   r: ["p-markets", "p-macro", "p-regime"],
 };
 

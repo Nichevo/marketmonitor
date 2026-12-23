@@ -937,7 +937,7 @@ function demoAfter(q: import("./types").AfterQuery) {
   const stat = (n: number, drift: number, k: number) => {
     const med = drift * H[k] * 0.6 + (r() - 0.5) * 0.004 * H[k];
     const t = n < 30 ? 1 : (med / (0.02 * Math.sqrt(H[k]))) * Math.sqrt(n) * 0.3;
-    return { n: Math.max(0, Math.round(n * (1 - k * 0.12))), median: med, mean: med * 1.2, beat: 0.5 + med * 4, rose: 0.52 + med * 4, t, verdict: n < 30 ? "too few" : Math.abs(t) < 2 ? "no clear link" : med > 0 ? "better than the market" : "worse than the market" };
+    return { n: Math.max(0, Math.round(n * (1 - k * 0.12))), median: med, mean: med * 1.2, beat: Math.min(0.8, 0.5 + med * 0.8), rose: Math.min(0.85, 0.52 + med * 0.8), t, verdict: n < 30 ? "too few" : Math.abs(t) < 2 ? "no clear link" : med > 0 ? "better than the market" : "worse than the market" };
   };
   const rows = fams.map(([id, group, name, n, d]) => ({ family: { id, group, name, about: "Demo figures, made up." }, n: q.watched ? Math.round(n / 9) : n, stats: [0, 1, 2, 3, 4].map((k) => stat(q.watched ? n / 9 : n, d, k)) }));
   const fam = fams.find((f) => f[0] === q.family) ?? fams[0];

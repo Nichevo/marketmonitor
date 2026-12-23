@@ -14,9 +14,10 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Forecasts** (FORECAST on the chart studio): lines for where a share might go, each switched on or
   off: a likely range from how jumpy it is (GARCH), the recent trend, long-run growth, a pull back to
   its average, what followed similar past stretches, their average, analysts' targets and option
-  prices. HOW GOOD? tries each on the share's own past against saying the price won't move.
+  prices. On 1D it is the likely range for the rest of the day; 5D and 1M look up to a month ahead.
+  HOW GOOD? tries each on the share's own past against saying the price won't move.
 - **Weekly forecasts** (WEEKLY on the same strip, the FORECASTS box, and `ACCURACY`): each weekend the
-  coming week's forecast is saved for everything followed, never changed, and measured when the week
+  coming week's forecast is saved for every share whose prices are kept, never changed, and measured when the week
   is over. The year before is worked out afterwards from the prices known at the time, and marked so.
 - **Graph wall** (F3): a small live chart for every market, macro series and watchlist entry.
 - **Trend scanner** (F4): short/medium/long trend, RSI, distance from 52-week high and low, and

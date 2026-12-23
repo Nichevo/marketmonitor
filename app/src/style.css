@@ -1015,3 +1015,7 @@ table.t td.fa-best { box-shadow: inset 0 0 0 1.5px var(--navy); font-weight: 700
 .fa-two { display: grid; grid-template-columns: repeat(auto-fit, minmax(560px, 1fr)); gap: 10px; align-items: start; }
 .fa-box { display: flex; flex-wrap: wrap; gap: 0 10px; align-items: flex-start; }
 .fa-box > div { flex: 1 1 260px; min-width: 0; }
+.fa-bar { display: flex; align-items: center; gap: 3px; padding: 3px 5px; border-bottom: 1px solid var(--line2); }
+.fa-bar .fa-pick { flex: 1 1 auto; max-width: 260px; margin-right: auto; }
+.fa-pick { max-width: 220px; min-width: 60px; font: inherit; border: 1px solid var(--line); background: #fff; }
+.fa-bar .tool { flex: none; white-space: nowrap; }

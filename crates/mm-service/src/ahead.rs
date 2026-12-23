@@ -8,15 +8,17 @@
 use crate::calendar::has_company_dates;
 use crate::charts::Range;
 use crate::defaults::{label_for, resolve};
+use crate::markets::market_names;
 use crate::Service;
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Datelike, Months, NaiveDate, Timelike, Utc};
 use mm_core::ahead::{self, monday, move_by, next_days, tally, Method, Tally, Test, Tried, Z50, Z80};
 use mm_core::bars::trading_day;
-use mm_core::hours::{exchange_of, Kind};
+use mm_core::hours::{day_at, day_length, day_start, exchange_of, slots, Kind};
 use mm_store::Weekly;
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::sync::Arc;
 
 const DAY: i64 = 86_400;
 /// Weeks kept filled in behind the current one.
@@ -24,7 +26,7 @@ const WEEKS: i64 = 52;
 /// Trading days in the year analysts' price targets look ahead.
 const YEAR: f64 = 252.0;
 
-/// One method's line, range, or both, at each date of [`ChartForecast::days`]. Prices.
+/// One method's line, range, or both, at each of [`ChartForecast::days`] or `times`. Prices.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct Path {
     pub key: &'static str,
@@ -47,6 +49,8 @@ pub struct ChartForecast {
     pub start_day: i64,
     /// The dates forecast (days since 1970), spaced like the chart's bars.
     pub days: Vec<i64>,
+    /// On 1D, 5D and 1M charts, the bars forecast instead (Unix seconds, each bar's start).
+    pub times: Vec<i64>,
     /// Trading days ahead of the last one.
     pub ahead: usize,
     pub paths: Vec<Path>,
@@ -123,16 +127,40 @@ pub struct Scores {
     pub rows: Vec<WeekRow>,
     pub weeks: Vec<Group>,
     pub shares: Vec<Group>,
+    /// What else there is to choose: markets whose members have forecasts, the watchlists' shares
+    /// (symbol and name), and how many shares have forecasts in all.
+    pub choices: Vec<Choice>,
+    pub watched: Vec<(String, String)>,
+    pub everything: usize,
 }
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Choice {
+    pub scope: String,
+    pub name: String,
+    pub shares: usize,
+}
+
+/// Finished weeks by share and days measured, with the download time and number of weeks they
+/// were worked out from.
+pub(crate) type RowCache = HashMap<(String, Option<usize>), ((i64, usize), Arc<Vec<WeekRow>>)>;
 
 /// Trading days in a week.
 fn week_len(symbol: &str) -> usize {
     if exchange_of(symbol).kind == Kind::AllDay { 7 } else { 5 }
 }
 
-/// Trading days ahead for a choice ("1M", "3M", "6M", "1Y"), or one that suits the chart's range.
+/// Trading days ahead for a choice ("1W", "1M", "3M", "6M", "1Y"), or one that suits the chart's range.
 fn days_ahead(choice: &str, range: Range, week: usize) -> usize {
+    // Charts within the day stop at a month: more would squash the prices.
+    match (choice, range) {
+        ("1W", _) => return week,
+        ("" | "AUTO", Range::D1) => return 1,
+        (_, Range::D1) | ("" | "AUTO", Range::D5 | Range::M1) => return week,
+        _ => {}
+    }
     let months = match (choice, range) {
+        (_, Range::D5 | Range::M1) => 1,
         ("1M", _) => 1,
         ("3M", _) => 3,
         ("6M", _) => 6,
@@ -142,6 +170,48 @@ fn days_ahead(choice: &str, range: Range, week: usize) -> usize {
         _ => 12,
     };
     months * if week == 7 { 30 } else { 21 }
+}
+
+/// Seconds in a bar of a chart that shows prices within the day.
+fn bar_secs(range: Range) -> i64 {
+    match range {
+        Range::D1 => 300,
+        Range::D5 => 900,
+        _ => 3600,
+    }
+}
+
+/// The bars still to come after `last` and `now`, over `want` trading days: their starts, how many
+/// trading days ahead each ends, and whether they begin with the rest of the last bar's day.
+fn bars_to_come(symbol: &str, step: i64, want: usize, last: i64, now: i64, open: f64) -> (Vec<i64>, Vec<f64>, bool) {
+    let round_the_clock = exchange_of(symbol).sessions.is_empty();
+    let first = day_at(symbol, last);
+    let (mut times, mut days, mut started) = (Vec::new(), Vec::new(), false);
+    // Long enough to get past a stretch without prices.
+    for day in first..first + 40 + 2 * want as i64 {
+        let all = slots(symbol, day, step);
+        let left: Vec<i64> = all.iter().copied().filter(|t| *t > last && t + step > now).collect();
+        if left.is_empty() {
+            continue;
+        }
+        if days.is_empty() {
+            started = day == first;
+        }
+        days.push((left.len(), all.len()));
+        times.extend(left);
+        // One day where trading never stops runs on past midnight, to make up the hours.
+        if days.len() == want + usize::from(want == 1 && round_the_clock) {
+            break;
+        }
+    }
+    let mut at = ahead::days_on(&days, if round_the_clock { 1.0 } else { open }, started);
+    if want == 1 && round_the_clock {
+        // No end of the day to aim for: the next eight hours.
+        let n = (8 * 3600 / step) as usize;
+        times.truncate(n);
+        at.truncate(n);
+    }
+    (times, at, started)
 }
 
 /// The closes (all above zero) with their dates.
@@ -177,24 +247,30 @@ fn make(closes: &[(i64, f64)], week: i64, len: usize) -> Option<Made> {
     let c: Vec<f64> = closes[..n].iter().map(|x| x.1).collect();
     // A share that hasn't traded for over a week has no price to start from.
     let from = closes[..n].last().map(|x| x.0).filter(|d| week - d <= 10)?;
-    let spread = ahead::spread(&c, len)?;
-    let lines = Method::ALL.iter().filter_map(|m| Some((m.key().to_string(), ahead::path(*m, &c, len)?))).collect();
+    // To a millionth, to keep what is saved small.
+    let short = |v: Vec<f64>| v.into_iter().map(|x| (x * 1e6).round() / 1e6).collect::<Vec<f64>>();
+    let spread = short(ahead::spread(&c, len)?);
+    let lines = Method::ALL.iter().filter_map(|m| Some((m.key().to_string(), short(ahead::path(*m, &c, len)?)))).collect();
     Some(Made { from, lines, spread })
 }
 
-/// The last close within the week and the weekday (0 = Monday) it fell on, with the start price.
-fn outcome(closes: &[(i64, f64)], from: i64, week: i64, len: usize) -> Option<(f64, usize, f64)> {
+/// Where the price was `days` trading days into the week, or on its last day if it had fewer
+/// (or has so far): the start price, the weekday (0 = Monday) and the close.
+fn outcome(closes: &[(i64, f64)], from: i64, week: i64, len: usize, days: usize) -> Option<(f64, usize, f64)> {
     let start = closes.iter().rfind(|x| x.0 <= from)?.1;
-    let end = closes.iter().rfind(|x| x.0 < week + len as i64).filter(|x| x.0 >= week)?;
+    let end = closes.iter().filter(|x| x.0 >= week && x.0 < week + len as i64).take(days).last()?;
     Some((start, (end.0 - week) as usize, end.1))
 }
 
-fn row(w: &Weekly, m: &Made, closes: &[(i64, f64)], len: usize, settled: i64) -> WeekRow {
-    let got = outcome(closes, m.from, w.week, len);
+/// A saved week beside what happened by `days` trading days into it (`len` for all of it).
+fn row(w: &Weekly, m: &Made, closes: &[(i64, f64)], len: usize, days: usize, settled: i64) -> WeekRow {
+    let got = outcome(closes, m.from, w.week, len, days);
+    let had = closes.iter().filter(|x| x.0 >= w.week && x.0 < w.week + len as i64).count();
     // A week cut short by a holiday is measured on its last trading day.
-    let at = got.map_or(len - 1, |g| g.1);
-    let finished = got.is_some() && settled >= (w.week + len as i64) * DAY;
-    let at = if finished { at } else { len - 1 };
+    let over = |g: &(f64, usize, f64)| settled >= (w.week + if had >= days { g.1 as i64 + 1 } else { len as i64 }) * DAY;
+    let done = got.filter(over);
+    let finished = done.is_some();
+    let at = done.map_or(days - 1, |g| g.1);
     let s = m.spread.get(at).copied().unwrap_or(0.0) * Z80;
     let real = got.map(|(a, _, b)| (b / a).ln());
     WeekRow {
@@ -240,20 +316,23 @@ impl Service {
         Ok((dated(&self.daily_now(&s, symbol)?), at))
     }
 
+    fn open_part(&self, symbol: &str) -> Result<f64> {
+        let s = self.store();
+        let days: Vec<(f64, f64)> = self.daily_now(&s, symbol)?.iter().map(|b| (b.o, b.c)).collect();
+        Ok(ahead::open_part(&days))
+    }
+
     /// New forecast lines from the latest close. Analysts' targets and option prices are only
     /// asked for when wanted, since they may need a download.
     pub async fn chart_forecast(&self, typed: &str, range: Range, choice: &str, analysts: bool, options: bool) -> Result<ChartForecast> {
         let symbol = resolve(typed);
         let mut out = ChartForecast { symbol: symbol.clone(), ..Default::default() };
-        if range.is_intraday() {
-            out.note = Some("Forecasts show on 3M and longer charts.".into());
-            return Ok(out);
-        }
         let (dated, _) = self.dated_closes(&symbol)?;
         let c: Vec<f64> = dated.iter().map(|x| x.1).collect();
         let len = week_len(&symbol);
+        let within = range.is_intraday();
         let ahead = days_ahead(choice, range, len);
-        let Some(spread) = ahead::spread(&c, ahead) else {
+        let Some(mut spread) = ahead::spread(&c, ahead) else {
             out.note = Some("Forecasts need about two years of daily prices.".into());
             return Ok(out);
         };
@@ -261,12 +340,42 @@ impl Service {
         // Trading days between the dates shown, and the dates: days, weeks or months on from the
         // chart's last bar.
         let last_bar = self.chart(&symbol, range, Utc::now())?.bars;
-        let Some(last) = last_bar.last().map(|b| trading_day(b.t)) else { return Ok(out) };
+        let Some(last) = last_bar.last().map(|b| if within { day_at(&symbol, b.t) } else { trading_day(b.t) }) else { return Ok(out) };
         let gap = last_bar.len().checked_sub(2).map_or(1, |i| last - trading_day(last_bar[i].t));
         let monthly = range == Range::Max && gap >= 20;
         let step = if monthly { days_ahead("1M", range, len) } else if matches!(range, Range::Y10 | Range::Y20 | Range::Max) { len } else { 1 };
         let n = (ahead / step).max(1);
-        out.days = if monthly {
+        // How many trading days ahead each point is.
+        let mut at: Vec<f64> = (1..=n).map(|k| (k * step) as f64).collect();
+        let mut test = ahead::test_range(&c, ahead);
+        if within {
+            let open = self.open_part(&symbol)?;
+            let last_t = last_bar.last().map_or(0, |b| b.t);
+            // Longer bars when looking further than the chart goes back.
+            let step = match () {
+                _ if ahead <= 1 || (ahead <= len && range != Range::D1) => bar_secs(range),
+                _ if exchange_of(&symbol).sessions.is_empty() => 4 * 3600,
+                _ => 3600,
+            };
+            let (times, ends, started) = bars_to_come(&symbol, step, ahead, last_t, Utc::now().timestamp(), open);
+            // Today's move so far says little about how jumpy a whole day is.
+            if started && dated.last().is_some_and(|x| x.0 == last) {
+                spread = ahead::spread(&c[..c.len() - 1], ahead).unwrap_or(spread);
+            }
+            if ahead == 1 {
+                if ends.last().is_none_or(|x| *x < 0.999) {
+                    // Only whole days can be tried on the past.
+                    test = None;
+                }
+                out.note = Some(match () {
+                    _ if exchange_of(&symbol).sessions.is_empty() => "The next eight hours. ",
+                    _ if started => "The rest of today's trading. ",
+                    _ => "The next trading day. ",
+                }.to_string() + "Only the likely range: the other methods say nothing useful about one day.");
+            }
+            (out.times, at) = (times, ends);
+        }
+        out.days = if within { vec![] } else if monthly {
             // Yahoo's months start at the exchange's own midnight, which can be the day before.
             let first = NaiveDate::from_ymd_opt(1970, 1, 1).unwrap() + chrono::Days::new((last + 1).max(0) as u64);
             let first = first.with_day(1).unwrap_or(first);
@@ -276,12 +385,16 @@ impl Service {
         } else {
             next_days(last, n, len)
         };
-        let pick = |v: &[f64]| -> Vec<f64> { (1..=n).filter_map(|k| v.get(k * step - 1).copied()).collect() };
+        let pick = |v: &[f64]| -> Vec<f64> { at.iter().filter_map(|x| ahead::line_at(v, *x)).collect() };
         out.start = start;
         out.start_day = last;
         out.ahead = ahead;
 
-        out.paths.push(Path { test: ahead::test_range(&c, ahead), ..range_path(start, &pick(&spread)) });
+        let wide: Vec<f64> = at.iter().filter_map(|x| ahead::spread_at(&spread, *x)).collect();
+        out.paths.push(Path { test, ..range_path(start, &wide) });
+        if within && ahead == 1 {
+            return Ok(out);
+        }
         for m in Method::ALL {
             match ahead::path(m, &c, ahead) {
                 Some(p) => out.paths.push(Path { how: how(m, ahead), test: ahead::test_line(m, &c, ahead), ..priced(start, m.key(), &pick(&p)) }),
@@ -297,7 +410,7 @@ impl Service {
                 Some(mean) => {
                     let p = p.unwrap_or_default();
                     // Straight there over the year the targets are for.
-                    let to = |t: f64| (1..=n).map(|k| start * ((t / start).ln() * ((k * step) as f64 / YEAR).min(1.0)).exp()).collect::<Vec<f64>>();
+                    let to = |t: f64| at.iter().map(|x| start * ((t / start).ln() * (x / YEAR).min(1.0)).exp()).collect::<Vec<f64>>();
                     let side = |t: Option<f64>| t.filter(|t| *t > 0.0).map(to).unwrap_or_default();
                     let who = p.analysts.map(|a| format!("{a} analysts' ")).unwrap_or_else(|| "Analysts' ".into());
                     out.paths.push(Path { key: "analysts", mid: to(mean), low: side(p.target_low), high: side(p.target_high), how: format!("On the way to {who}average price target for a year from now, {mean:.2}. The dotted lines go to their lowest and highest."), ..Default::default() });
@@ -309,7 +422,7 @@ impl Service {
             let v = if has_company_dates(&symbol) { self.expected_moves(&symbol).await.ok() } else { None };
             // Calendar days to trading days.
             let pts: Vec<(f64, f64)> = v.iter().flat_map(|v| &v.points).filter(|p| p.days > 0.0).map(|p| (p.days * 5.0 / 7.0, p.size)).collect();
-            let sizes: Vec<f64> = (1..=n).map_while(|k| move_by(&pts, (k * step) as f64)).collect();
+            let sizes: Vec<f64> = at.iter().map_while(|x| move_by(&pts, *x)).collect();
             if sizes.is_empty() {
                 out.missing.push(("options", v.and_then(|v| v.note).unwrap_or_else(|| "No option prices for this one.".into())));
             } else {
@@ -325,19 +438,22 @@ impl Service {
         let len = week_len(symbol);
         // On a Saturday or Sunday the week to come is next week.
         let next = monday(now.timestamp().div_euclid(DAY) + if len == 5 { 2 } else { 0 });
-        let have: HashSet<i64> = self.store().weekly(symbol)?.into_iter().map(|w| w.week).collect();
-        let want: Vec<i64> = (0..=WEEKS).map(|k| next - 7 * k).filter(|w| !have.contains(w)).collect();
+        let have: HashSet<i64> = self.store().weekly_weeks(symbol)?.into_iter().collect();
+        let fetched = self.store().fetched(symbol, "1d")?.map_or(0, |f| f.0);
+        let want: Vec<i64> = (0..=WEEKS)
+            .map(|k| next - 7 * k)
+            // The last price before the week must be a finished day's.
+            .filter(|w| !have.contains(w) && fetched >= (w - if len == 5 { 2 } else { 0 }) * DAY)
+            .collect();
         if want.is_empty() {
             return Ok(0);
         }
-        let (closes, fetched) = self.dated_closes(symbol)?;
+        let (closes, _) = self.dated_closes(symbol)?;
         let ex = exchange_of(symbol);
         let local = now.with_timezone(&ex.tz);
         let today = (local.date_naive() - NaiveDate::from_ymd_opt(1970, 1, 1).unwrap()).num_days();
         let rows: Vec<Weekly> = want
             .into_iter()
-            // The last price before the week must be a finished day's.
-            .filter(|w| fetched >= (w - if len == 5 { 2 } else { 0 }) * DAY)
             .filter_map(|week| {
                 let m = make(&closes, week, len)?;
                 let ahead = today < week || (today == week && local.hour() < 9);
@@ -347,10 +463,17 @@ impl Service {
         self.store().add_weekly(symbol, &rows)
     }
 
-    /// Saves the missing weekly forecasts of everything followed. Slow the first time.
-    pub fn save_all_weekly(&self) -> usize {
-        let all = self.followed_symbols().unwrap_or_default();
-        all.iter().map(|s| self.save_weekly(s, Utc::now()).unwrap_or(0)).sum()
+    /// Every share that gets a weekly forecast: what is followed first, then all the others whose
+    /// prices are kept (the members of each market, shares in the news and so on).
+    pub fn forecast_symbols(&self) -> Vec<String> {
+        let mut all = self.followed_symbols().unwrap_or_default();
+        all.extend(self.mentioned_symbols());
+        all
+    }
+
+    /// Saves these shares' missing weekly forecasts. Slow the first time.
+    pub fn save_weekly_for(&self, symbols: &[String]) -> usize {
+        symbols.iter().map(|s| self.save_weekly(s, Utc::now()).unwrap_or(0)).sum()
     }
 
     fn made(&self, symbol: &str) -> Result<Vec<(Weekly, Made)>> {
@@ -362,8 +485,8 @@ impl Service {
     pub fn weekly_forecast(&self, typed: &str, range: Range, week: Option<i64>) -> Result<ChartForecast> {
         let symbol = resolve(typed);
         let mut out = ChartForecast { symbol: symbol.clone(), ..Default::default() };
-        if !matches!(range, Range::M3 | Range::M6 | Range::Ytd | Range::Y1 | Range::Y5) {
-            out.note = Some("Weekly forecasts show on 3M to 5Y charts.".into());
+        if matches!(range, Range::Y10 | Range::Y20 | Range::Max) {
+            out.note = Some("Weekly forecasts show on 1D to 5Y charts.".into());
             return Ok(out);
         }
         self.save_weekly(&symbol, Utc::now())?;
@@ -376,15 +499,44 @@ impl Service {
         let (closes, fetched) = self.dated_closes(&symbol)?;
         let len = week_len(&symbol);
         let start = closes.iter().rfind(|x| x.0 <= m.from).ok_or_else(|| anyhow!("no price before that week"))?;
-        let r = row(w, m, &closes, len, fetched);
+        let r = row(w, m, &closes, len, len, fetched);
         out.start = start.1;
         out.start_day = start.0;
         out.ahead = len;
-        out.days = (0..len as i64).map(|d| w.week + d).collect();
-        out.paths.push(range_path(start.1, &m.spread));
+        let mut at: Vec<f64> = (1..=len).map(|d| d as f64).collect();
+        if range.is_intraday() {
+            let step = bar_secs(range);
+            let bars = self.chart(&symbol, range, Utc::now())?.bars;
+            let last = bars.last().map_or(0, |b| b.t);
+            let all_day = exchange_of(&symbol).sessions.is_empty();
+            let open = if all_day { 1.0 } else { self.open_part(&symbol)? };
+            // On a one-day chart, no further than the day it shows (or the first of a new week).
+            let to = if range == Range::D1 { day_at(&symbol, last).max(w.week) } else { i64::MAX };
+            at.clear();
+            for d in 0..len as i64 {
+                let day = w.week + d;
+                if day > to {
+                    break;
+                }
+                // The chart's own bars so far, which may not start on the same minutes, then those to come.
+                let had = bars.iter().map(|b| b.t).filter(|t| day_at(&symbol, *t) == day);
+                let mut times: Vec<i64> = had.chain(slots(&symbol, day, step).into_iter().filter(|t| *t > last)).collect();
+                times.sort_unstable();
+                let Some(from) = times.first().map(|t| day_start(&symbol, *t)) else { continue };
+                at.extend(times.iter().map(|t| d as f64 + 1.0 - open + open * ((t + step - from) as f64 / day_length(&symbol) as f64).clamp(0.0, 1.0)));
+                out.times.extend(times);
+            }
+            if out.times.is_empty() {
+                out.note = Some("That week is before this chart starts: choose a longer one.".into());
+            }
+        } else {
+            out.days = (0..len as i64).map(|d| w.week + d).collect();
+        }
+        let wide: Vec<f64> = at.iter().filter_map(|x| ahead::spread_at(&m.spread, *x)).collect();
+        out.paths.push(range_path(start.1, &wide));
         for x in Method::ALL {
             match m.lines.get(x.key()) {
-                Some(l) => out.paths.push(Path { how: how(x, len), ..priced(start.1, x.key(), l) }),
+                Some(l) => out.paths.push(Path { how: how(x, len), ..priced(start.1, x.key(), &at.iter().filter_map(|d| ahead::line_at(l, *d)).collect::<Vec<_>>()) }),
                 None => out.missing.push((x.key(), "It had nothing to say that week.".into())),
             }
         }
@@ -392,38 +544,74 @@ impl Service {
         Ok(out)
     }
 
-    fn week_rows(&self, symbol: &str) -> Result<Vec<WeekRow>> {
+    fn week_rows(&self, symbol: &str, days: Option<usize>, live: bool) -> Result<Vec<WeekRow>> {
         let all = self.made(symbol)?;
-        if all.is_empty() {
-            return Ok(vec![]);
-        }
-        let (closes, fetched) = self.dated_closes(symbol)?;
+        let Some(oldest) = all.first().map(|x| x.0.week) else { return Ok(vec![]) };
         let len = week_len(symbol);
-        Ok(all.iter().map(|(w, m)| row(w, m, &closes, len, fetched)).collect())
+        let recent = if live { vec![] } else { dated(&self.store().bars(symbol, "1d", Some((oldest - 20) * DAY))?) };
+        // Some indexes have few daily prices of their own; the rest comes from hourly ones.
+        let (closes, fetched) = if recent.len() < 60 { self.dated_closes(symbol)? } else { (recent, self.store().fetched(symbol, "1d")?.map_or(0, |f| f.0)) };
+        Ok(all.iter().map(|(w, m)| row(w, m, &closes, len, days.unwrap_or(len).clamp(1, len), fetched)).collect())
     }
 
-    /// How the saved weekly forecasts did: for one share, the watchlists' ("watch") or all.
-    /// `ahead_only` leaves out the weeks worked out later.
-    pub fn forecast_scores(&self, scope: &str, ahead_only: bool) -> Result<Scores> {
-        let one = !matches!(scope, "watch" | "all");
-        let symbols = if one {
-            let s = resolve(scope);
-            self.save_weekly(&s, Utc::now())?;
-            vec![s]
-        } else {
-            let mut v = self.store().weekly_symbols()?;
-            if scope == "watch" {
-                let watched: HashSet<String> = self.store().watched_symbols()?.into_iter().collect();
-                v.retain(|s| watched.contains(s));
+    /// A share's finished weeks, kept until its prices or saved weeks change.
+    fn finished_rows(&self, symbol: &str, days: Option<usize>) -> Result<Arc<Vec<WeekRow>>> {
+        let stamp = {
+            let store = self.store();
+            (store.fetched(symbol, "1d")?.map_or(0, |f| f.0), store.weekly_weeks(symbol)?.len())
+        };
+        let key = (symbol.to_string(), days);
+        if let Some((_, rows)) = self.weeks.lock().unwrap_or_else(|e| e.into_inner()).get(&key).filter(|x| x.0 == stamp) {
+            return Ok(rows.clone());
+        }
+        let rows = Arc::new(self.week_rows(symbol, days, false)?.into_iter().filter(|r| r.finished).collect::<Vec<_>>());
+        self.weeks.lock().unwrap_or_else(|e| e.into_inner()).insert(key, (stamp, rows.clone()));
+        Ok(rows)
+    }
+
+    /// How the saved weekly forecasts did: for one share, the watchlists' ("watch"), a market's
+    /// members ("mk:^NZ50") or all. `ahead_only` leaves out the weeks worked out later. `days`
+    /// measures them that many trading days into the week instead of at its end.
+    pub fn forecast_scores(&self, scope: &str, ahead_only: bool, days: Option<usize>) -> Result<Scores> {
+        let market = scope.strip_prefix("mk:");
+        let one = market.is_none() && !matches!(scope, "watch" | "all");
+        let saved = self.store().weekly_symbols()?;
+        let have: HashSet<&str> = saved.iter().map(String::as_str).collect();
+        let watched = self.store().watched_symbols()?;
+        let mut names: HashMap<String, String> = HashMap::new();
+        let mut members: Vec<String> = Vec::new();
+        let mut choices = vec![];
+        for m in market_names() {
+            let list: Vec<_> = self.saved_market(m.symbol).map(|s| s.members).unwrap_or_default().into_iter().filter(|x| have.contains(x.q.symbol.as_str())).collect();
+            if !list.is_empty() {
+                choices.push(Choice { scope: format!("mk:{}", m.symbol), name: m.label.to_string(), shares: list.len() });
             }
-            v
+            if market == Some(m.symbol) {
+                members = list.iter().map(|x| x.q.symbol.clone()).collect();
+            }
+            names.extend(list.into_iter().map(|x| (x.q.symbol, x.q.name)));
+        }
+        let of = |s: &str| names.get(s).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| self.name_of(s));
+        let mut out = Scores { choices, watched: watched.iter().map(|s| (s.clone(), of(s))).collect(), everything: saved.len(), ..Default::default() };
+
+        let symbols = match (scope, market) {
+            (_, Some(_)) => members,
+            ("all", _) => saved,
+            ("watch", _) => saved.into_iter().filter(|s| watched.contains(s)).collect(),
+            _ => {
+                let s = resolve(scope);
+                self.save_weekly(&s, Utc::now())?;
+                vec![s]
+            }
         };
         let mut all: Vec<(String, WeekRow)> = Vec::new();
         for s in &symbols {
-            all.extend(self.week_rows(s)?.into_iter().filter(|r| r.ahead || !ahead_only).map(|r| (s.clone(), r)));
+            let rows = if one { Arc::new(self.week_rows(s, days, true)?) } else { self.finished_rows(s, days)? };
+            all.extend(rows.iter().filter(|r| r.ahead || !ahead_only).map(|r| (s.clone(), r.clone())));
         }
         let done: Vec<&(String, WeekRow)> = all.iter().filter(|x| x.1.finished).collect();
-        let mut out = Scores { tries: done.len(), ahead: done.iter().filter(|x| x.1.ahead).count(), ..Default::default() };
+        out.tries = done.len();
+        out.ahead = done.iter().filter(|x| x.1.ahead).count();
         for m in Method::ALL {
             let tried: Vec<Tried> = done.iter().filter_map(|(_, r)| Some(Tried { week: r.week, said: r.said.get(m.key())?.ln_1p(), real: r.real?.ln_1p() })).collect();
             if let Some(t) = tally(&tried) {
@@ -433,7 +621,7 @@ impl Service {
         out.inside = (!done.is_empty()).then(|| done.iter().filter(|x| x.1.inside == Some(true)).count() as f64 / done.len() as f64);
         if one {
             out.symbol = symbols[0].clone();
-            out.name = self.name_of(&out.symbol);
+            out.name = of(&out.symbol);
             out.rows = all.into_iter().rev().map(|x| x.1).collect();
             return Ok(out);
         }
@@ -444,7 +632,7 @@ impl Service {
             shares.entry(s).or_default().push(r);
         }
         out.weeks = weeks.iter().rev().map(|(w, r)| Group { week: *w, ..group(r) }).collect();
-        out.shares = shares.iter().map(|(s, r)| Group { symbol: s.to_string(), name: self.name_of(s), ..group(r) }).collect();
+        out.shares = shares.iter().map(|(s, r)| Group { symbol: s.to_string(), name: of(s), ..group(r) }).collect();
         Ok(out)
     }
 }
@@ -500,12 +688,12 @@ mod tests {
         // Wednesday of the week.
         let svc = service(mon + 2, (mon + 2) * DAY + 80_000);
         svc.save_weekly("ZZZQ", at(mon + 2, 23)).unwrap();
-        let s = svc.forecast_scores("ZZZQ", false).unwrap();
+        let s = svc.forecast_scores("ZZZQ", false, None).unwrap();
         assert!(s.rows[0].week == mon && !s.rows[0].finished && s.rows[0].real.is_some() && s.rows[0].inside.is_none());
         assert_eq!((s.tries, s.ahead), (WEEKS as usize, 0));
         assert!(s.methods.iter().all(|m| m.1.weeks <= WEEKS as usize));
         // Nothing was made ahead.
-        assert_eq!(svc.forecast_scores("ZZZQ", true).unwrap().tries, 0);
+        assert_eq!(svc.forecast_scores("ZZZQ", true, None).unwrap().tries, 0);
         let f = svc.weekly_forecast("ZZZQ", Range::M6, None).unwrap();
         assert_eq!(f.days, (0..5).map(|d| mon + d).collect::<Vec<_>>());
         assert_eq!(f.start_day, mon - 3);
@@ -514,6 +702,54 @@ mod tests {
         let old = svc.weekly_forecast("ZZZQ", Range::M6, Some(mon - 7)).unwrap().week.unwrap();
         assert!(old.finished && old.newer);
         assert!(svc.weekly_forecast("ZZZQ", Range::Y10, None).unwrap().note.is_some());
+        // On a chart within the day: Wednesday's bars half gone, stamped on the hour as some are.
+        let bars: Vec<Bar> = (0..12).map(|i| Bar::new((mon + 2) * DAY + 54_000 + i * 900, 100.0, 100.0, 100.0, 100.0, 1.0)).collect();
+        svc.store().put_bars("ZZZQ", "5m", &bars).unwrap();
+        let f = svc.weekly_forecast("ZZZQ", Range::D5, None).unwrap();
+        assert!(f.note.is_none() && f.times.windows(2).all(|w| w[0] < w[1]));
+        assert_eq!(f.times[..12], bars.iter().map(|b| b.t).collect::<Vec<_>>()[..]);
+        assert_eq!(day_at("ZZZQ", *f.times.last().unwrap()), mon + 4);
+        let (r, week) = (&f.paths[0], svc.weekly_forecast("ZZZQ", Range::M6, None).unwrap());
+        assert!(r.high.len() == f.times.len() && (r.high.last().unwrap() - week.paths[0].high[4]).abs() < 1e-9);
+        assert!(svc.weekly_forecast("ZZZQ", Range::D5, Some(mon - 70)).unwrap().note.is_some());
+    }
+
+    #[test]
+    fn a_week_can_be_scored_after_its_first_day() {
+        let mon = monday(20_800);
+        // Wednesday of the week: its first day is over, the week isn't.
+        let svc = service(mon + 2, (mon + 2) * DAY + 80_000);
+        svc.save_weekly("ZZZQ", at(mon + 2, 23)).unwrap();
+        let day = svc.forecast_scores("ZZZQ", false, Some(1)).unwrap();
+        assert!(day.rows[0].week == mon && day.rows[0].finished);
+        assert_eq!(day.tries, WEEKS as usize + 1);
+        // The watchlist's scores are kept, but not for another number of days.
+        for (d, n) in [(Some(1), WEEKS + 1), (None, WEEKS), (Some(1), WEEKS + 1)] {
+            assert_eq!(svc.forecast_scores("all", false, d).unwrap().tries, n as usize);
+        }
+        // A day's range is narrower than a week's.
+        assert!(day.rows[1].high < svc.forecast_scores("ZZZQ", false, None).unwrap().rows[1].high);
+        assert!(!svc.forecast_scores("ZZZQ", false, Some(3)).unwrap().rows[0].finished, "Wednesday isn't settled yet");
+    }
+
+    #[test]
+    fn bars_to_come_on_short_charts() {
+        // Tuesday 22 December 2026, 19:00 UTC: two hours of New York's day left.
+        let day = 20_809;
+        let now = day * DAY + 19 * 3600;
+        let (t, at, started) = bars_to_come("ZZZQ", 300, 1, now - 300, now, 0.8);
+        assert!(started && t.len() == 24 && t[0] == now);
+        assert!((at[23] - 0.8 * 24.0 / 78.0).abs() < 1e-9);
+        // Once shut, the whole of the next day, ending a full day ahead.
+        let (t, at, started) = bars_to_come("ZZZQ", 300, 1, day * DAY + 75_300, day * DAY + 80_000, 0.8);
+        assert!(!started && t.len() == 78 && t[0] == (day + 1) * DAY + 52_200);
+        assert!((at[77] - 1.0).abs() < 1e-9 && at[0] > 0.2);
+        // A share that last traded at noon has nothing drawn before now.
+        assert!(bars_to_come("ZZZQ", 900, 5, now - 7200, now, 0.8).0[0] >= now);
+        // A week skips the weekend.
+        let (t, _, _) = bars_to_come("ZZZQ", 3600, 5, day * DAY + 73_800, day * DAY + 80_000, 0.8);
+        assert_eq!((t.len(), day_at("ZZZQ", t[34])), (35, day + 7));
+        assert_eq!(bars_to_come("BTC-USD", 300, 1, now, now, 0.8).0.len(), 96);
     }
 
     #[test]
@@ -528,8 +764,9 @@ mod tests {
     #[test]
     fn a_short_week_is_measured_on_its_last_day() {
         let c = vec![(97, 100.0), (100, 101.0), (102, 104.0)];
-        assert_eq!(outcome(&c, 97, 100, 5), Some((100.0, 2, 104.0)));
-        assert_eq!(outcome(&c, 97, 107, 5), None);
+        assert_eq!(outcome(&c, 97, 100, 5, 5), Some((100.0, 2, 104.0)));
+        assert_eq!(outcome(&c, 97, 100, 5, 1), Some((100.0, 0, 101.0)));
+        assert_eq!(outcome(&c, 97, 107, 5, 5), None);
     }
 
     /// Real prices: `cargo test --release -p mm-service live_forecasts -- --ignored --nocapture`.
@@ -539,10 +776,10 @@ mod tests {
         let svc = Service::with_store(Store::open_in_memory().unwrap(), std::path::PathBuf::from("/tmp"));
         for s in ["^GSPC", "^NZ50", "AAPL", "BTC-USD"] {
             svc.ensure_history(s).await.unwrap();
-            for (r, pick) in [(Range::M3, ""), (Range::Y1, ""), (Range::Y5, ""), (Range::Max, "")] {
+            for (r, pick) in [(Range::D1, ""), (Range::D1, "1W"), (Range::D5, ""), (Range::D5, "1M"), (Range::M1, ""), (Range::M3, ""), (Range::Y1, ""), (Range::Y5, ""), (Range::Max, "")] {
                 let t = std::time::Instant::now();
                 let f = svc.chart_forecast(s, r, pick, false, false).await.unwrap();
-                println!("{s} {r:?} {} ahead, {} dates from {} in {:?}", f.ahead, f.days.len(), f.start_day, t.elapsed());
+                println!("{s} {r:?} {} ahead, {} points from {} in {:?}", f.ahead, f.days.len().max(f.times.len()), f.start_day, t.elapsed());
                 for p in &f.paths {
                     println!("  {:8} {:?} {:?}", p.key, p.mid.last().map(|x| x / f.start - 1.0), p.test);
                 }
@@ -550,8 +787,18 @@ mod tests {
             let t = std::time::Instant::now();
             let n = svc.save_weekly(s, Utc::now()).unwrap();
             println!("{n} weeks saved in {:?}", t.elapsed());
+            for r in [Range::D1, Range::D5, Range::M1] {
+                let bars: HashSet<i64> = svc.chart(s, r, Utc::now()).unwrap().bars.iter().map(|b| b.t).collect();
+                let f = svc.weekly_forecast(s, r, None).unwrap();
+                println!("  week on {r:?}: {} points, {} of {} bars matched, {:?}", f.times.len(), f.times.iter().filter(|t| bars.contains(t)).count(), bars.len(), f.note);
+            }
         }
-        let v = svc.forecast_scores("all", false).unwrap();
+        let t = std::time::Instant::now();
+        let v = svc.forecast_scores("all", false, None).unwrap();
+        println!("scores in {:?}", t.elapsed());
+        let t = std::time::Instant::now();
+        svc.forecast_scores("all", false, None).unwrap();
+        println!("again in {:?}", t.elapsed());
         println!("{} tries, inside {:?}\n{:#?}", v.tries, v.inside, v.methods);
         let f = svc.chart_forecast("AAPL", Range::M3, "", true, true).await.unwrap();
         println!("{:?} {:?}", f.paths.iter().map(|p| (p.key, p.mid.len(), p.low.len())).collect::<Vec<_>>(), f.missing);

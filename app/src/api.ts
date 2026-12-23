@@ -37,7 +37,7 @@ export const api = {
   chart: (symbol: string, range: string) => call<ChartData>("chart", { symbol, range }),
   chartForecast: (symbol: string, range: string, ahead: string, analysts: boolean, options: boolean) => call<ChartForecast>("chart_forecast", { symbol, range, ahead, analysts, options }),
   weeklyForecast: (symbol: string, range: string, week: number | null) => call<ChartForecast>("weekly_forecast", { symbol, range, week }),
-  forecastScores: (scope: string, aheadOnly: boolean) => call<ForecastScores>("forecast_scores", { scope, aheadOnly }),
+  forecastScores: (scope: string, aheadOnly: boolean, days: number | null) => call<ForecastScores>("forecast_scores", { scope, aheadOnly, days }),
   calendarMonth: (year: number, month: number) => call<CalMonth>("calendar_month", { year, month }),
   company: (symbol: string, refresh = false) => call<CompanyPage>("company", { symbol, refresh }),
   watchInfo: (symbols: string[]) => call<WatchInfo[]>("watch_info", { symbols }),

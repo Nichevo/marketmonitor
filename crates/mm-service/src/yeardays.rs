@@ -4,9 +4,9 @@
 use crate::defaults::{label_for, resolve};
 use crate::Service;
 use anyhow::{anyhow, Result};
-use chrono::{Datelike, TimeZone, Utc};
+use chrono::{TimeZone, Utc};
 use mm_core::bars::trading_day;
-use mm_core::hours::{exchange_of, Kind};
+use mm_core::hours::day_at;
 use mm_core::yeardays::{seasons, years, Season, Year};
 use serde::Serialize;
 
@@ -24,16 +24,6 @@ pub struct DaysView {
     pub seasons: [Season; 12],
     /// Why the latest download failed (saved prices are shown).
     pub note: Option<String>,
-}
-
-/// The trading date of a price at `t`, as a day number: the exchange's own date. Daily bars for
-/// currencies start at midnight in London.
-fn day_at(symbol: &str, t: i64) -> i64 {
-    let ex = exchange_of(symbol);
-    match ex.kind {
-        Kind::Fx => (t + 3600).div_euclid(86_400),
-        _ => Utc.timestamp_opt(t, 0).single().map_or(0, |d| i64::from(d.with_timezone(&ex.tz).num_days_from_ce()) - 719_163),
-    }
 }
 
 impl Service {
@@ -66,21 +56,5 @@ impl Service {
         all.truncate(SHOWN);
         let name = label_for(&symbol).map(String::from).or_else(|| quote.as_ref().and_then(|q| q.name.clone())).unwrap_or_else(|| symbol.clone());
         Ok(DaysView { price: quote.and_then(|q| q.price).or(closes.last().map(|x| x.1)), symbol, name, years: all, seasons, note })
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_price_falls_on_the_exchanges_own_date() {
-        // Friday 18 December 2026 is day 20805.
-        let fri = 20_805 * 86_400;
-        // New York: the bar at its open and the last price at 4 pm are both Friday's.
-        assert_eq!((trading_day(fri + 52_200), day_at("ZZZQ", fri + 75_600)), (20_805, 20_805));
-        // Auckland opens on Thursday evening UTC and closes early on Friday.
-        assert_eq!((trading_day(fri - 10_800), day_at("ZZZQ.NZ", fri - 7_200), day_at("ZZZQ.NZ", fri + 13_500)), (20_805, 20_805, 20_805));
-        assert_eq!(day_at("NZDUSD=X", fri + 40_000), 20_805);
     }
 }

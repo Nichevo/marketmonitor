@@ -171,6 +171,29 @@ pub fn day_length(symbol: &str) -> i64 {
     }
 }
 
+/// The trading date of a price at `t`, as days since 1970: the exchange's own date. Daily bars for
+/// currencies start at midnight in London.
+pub fn day_at(symbol: &str, t: i64) -> i64 {
+    let ex = exchange_of(symbol);
+    match ex.kind {
+        Kind::Fx => (t + 3600).div_euclid(86_400),
+        _ => DateTime::<Utc>::from_timestamp(t, 0).map_or(0, |d| i64::from(d.with_timezone(&ex.tz).num_days_from_ce()) - 719_163),
+    }
+}
+
+/// The start of each `step`-second bar of a trading day (days since 1970), as Yahoo stamps them.
+/// Empty at weekends, except where trading never stops.
+pub fn slots(symbol: &str, day: i64, step: i64) -> Vec<i64> {
+    let ex = exchange_of(symbol);
+    if ex.kind != Kind::AllDay && (day + 3).rem_euclid(7) >= 5 {
+        return vec![];
+    }
+    // Six in the morning UTC is on the same date from New York to Auckland.
+    let start = day_start(symbol, day * 86_400 + 6 * 3600);
+    let open = |t: &i64| DateTime::<Utc>::from_timestamp(*t, 0).is_some_and(|t| is_open(&ex, t));
+    (start..start + day_length(symbol)).step_by(step.max(60) as usize).filter(open).collect()
+}
+
 /// Whether the exchange is in a trading session at `now`.
 pub fn is_open(ex: &Exchange, now: DateTime<Utc>) -> bool {
     let local = now.with_timezone(&ex.tz);
@@ -257,6 +280,32 @@ mod tests {
         assert!(!is_open(&US, utc("2026-12-21T14:00:00Z")));
         // 10:00 EDT = 14:00 UTC in July.
         assert!(is_open(&US, utc("2026-07-14T14:00:00Z")));
+    }
+
+    #[test]
+    fn a_price_falls_on_the_exchanges_own_date() {
+        use crate::bars::trading_day;
+        // Friday 18 December 2026 is day 20805.
+        let fri = 20_805 * 86_400;
+        // New York: the bar at its open and the last price at 4 pm are both Friday's.
+        assert_eq!((trading_day(fri + 52_200), day_at("ZZZQ", fri + 75_600)), (20_805, 20_805));
+        // Auckland opens on Thursday evening UTC and closes early on Friday.
+        assert_eq!((trading_day(fri - 10_800), day_at("ZZZQ.NZ", fri - 7_200), day_at("ZZZQ.NZ", fri + 13_500)), (20_805, 20_805, 20_805));
+        assert_eq!(day_at("NZDUSD=X", fri + 40_000), 20_805);
+    }
+
+    #[test]
+    fn bars_of_a_day() {
+        // Tuesday 22 December 2026.
+        let day = utc("2026-12-22T00:00:00Z").timestamp() / 86_400;
+        let us = slots("ZZZQ", day, 900);
+        assert_eq!((us.len(), us[0], us[25]), (26, utc("2026-12-22T14:30:00Z").timestamp(), utc("2026-12-22T20:45:00Z").timestamp()));
+        let nz = slots("ZZZQ.NZ", day, 3600);
+        assert_eq!((nz.len(), nz[0]), (7, utc("2026-12-21T21:00:00Z").timestamp()));
+        // Tokyo's lunch is left out, and so are weekends.
+        assert_eq!(slots("ZZZQ.T", day, 1800).len(), 11);
+        assert!(slots("ZZZQ", day + 4, 900).is_empty());
+        assert_eq!(slots("BTC-USD", day + 4, 3600).len(), 24);
     }
 
     #[test]

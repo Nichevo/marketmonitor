@@ -459,7 +459,7 @@ function renderWork(el: HTMLElement) {
       <header><span class="code">NW</span><span class="title">NEWS</span><span class="ntabs"></span><span class="sp"></span><button id="nw-full" title="All news (F11)">FULL</button></header>
       <div class="body"></div>
     </section>
-      ${pane("FA", "FORECASTS", "p-fcast", `<span class="fa-tabs"></span><button id="fa-full" title="The whole forecast record (ACCURACY)">FULL</button>`)}
+      ${pane("FA", "FORECASTS", "p-fcast", `<button id="fa-full" title="The whole forecast record (ACCURACY)">FULL</button>`)}
     </div>
     <div class="col" style="grid-area:r">
       ${pane("M1", "WORLD MARKETS", "p-markets", "", "grow")}
@@ -552,7 +552,7 @@ function renderWork(el: HTMLElement) {
 /** The FORECASTS box, for the share on screen. */
 function loadForecastBox() {
   const box = document.querySelector<HTMLElement>("#p-fcast");
-  if (box) renderForecastBox(box, S.symbol, { openSymbol, showWeek: (w) => showSavedWeek(S.symbol, w), full: () => show("acc") });
+  if (box) renderForecastBox(box, S.symbol, { openSymbol, showWeek: showSavedWeek, full: () => show("acc") });
 }
 
 /** A share's chart with the forecast saved for a week, on a range that shows it. */
@@ -560,7 +560,8 @@ function showSavedWeek(sym: string, monday: number) {
   newShare();
   showWeek(monday);
   const back = Date.now() / 86400000 - monday;
-  if (!["3M", "6M", "YTD", "1Y", "5Y"].includes(S.range) || back > 80) { S.range = back > 170 ? "1Y" : back > 80 ? "6M" : "3M"; localStorage.setItem("mm.range", S.range); }
+  const fits = S.range === "5D" ? back < 5 : S.range === "1M" ? back < 28 : ["3M", "6M", "YTD", "1Y", "5Y"].includes(S.range) && back <= 80;
+  if (!fits) { S.range = back > 170 ? "1Y" : back > 80 ? "6M" : "3M"; localStorage.setItem("mm.range", S.range); }
   if (S.view !== "work" || sym !== S.symbol) { S.symbol = sym; localStorage.setItem("mm.symbol", sym); show("work"); return; }
   document.querySelectorAll<HTMLButtonElement>(".rg").forEach((b) => b.classList.toggle("on", b.dataset.r === S.range));
   loadSymbol(sym, true);
@@ -1262,7 +1263,7 @@ function renderHelp(el: HTMLElement) {
     <p>Type in the command line at the top (press <code>/</code> to jump there), then Enter. Or press ☰ ALL SCREENS (Ctrl+K) and pick a page by what it is for. Arrow keys recall earlier commands.</p>
     <table>${rows.map(([c, d]) => `<tr><td><code>${esc(c)}</code></td><td>${esc(d)}</td></tr>`).join("")}</table>
     <p><b>Chart studio.</b> Ranges go back to the first trading day Yahoo has. Candles, line or area; 20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale. S/R draws the support (S1) and resistance (R1) found from recent swing lows and highs, TREND the line through the latest swing points, SIGNALS marks crosses and RSI turns. Draw your own trend lines and levels with ╱ LINE and ― LEVEL; they are kept per symbol. The trend read under the chart explains each call.</p>
-    <p><b>Forecasts.</b> FORECAST on the chart studio draws where a share might go, on 3M and longer charts; switch each method on or off. LIKELY RANGE says how far, not which way: the price should end inside the lighter band four times in five. TREND carries on the recent pace, GROWTH the long-run one, PULL BACK goes back to the last year's average, LOOK-ALIKES shows what followed the past stretches most like this one, AVERAGE is the average of those four, ANALYSTS heads for their price target and OPTIONS shows the move option prices expect (US shares). HOW GOOD? tries each on the share's own past, against simply saying the price won't move. NEW is worked out from the latest price; WEEKLY is the forecast of the week, saved before it began and never changed, with what happened over it. The FORECASTS box and the ACCURACY page keep the score: ● was saved ahead, ○ was worked out afterwards from the prices known then. Past patterns, not advice.</p>
+    <p><b>Forecasts.</b> FORECAST on the chart studio draws where a share might go, on any chart; switch each method on or off. AHEAD sets how far: up to a week on 1D and a month on 5D and 1M. 1D on AUTO shows only the likely range for the rest of the day, as the methods say nothing useful about one day. LIKELY RANGE says how far, not which way: the price should end inside the lighter band four times in five. TREND carries on the recent pace, GROWTH the long-run one, PULL BACK goes back to the last year's average, LOOK-ALIKES shows what followed the past stretches most like this one, AVERAGE is the average of those four, ANALYSTS heads for their price target and OPTIONS shows the move option prices expect (US shares). HOW GOOD? tries each on the share's own past, against simply saying the price won't move. NEW is worked out from the latest price; WEEKLY is the forecast of the week, saved before it began and never changed, with what happened over it. The FORECASTS box and the ACCURACY page keep the score for one share, the watchlist, a market's members or everything, measured after the week's first day, third day or at its end: ● was saved ahead, ○ was worked out afterwards from the prices known then. Past patterns, not advice.</p>
     <p><b>Calendar (F10).</b> A month at a glance: central bank decisions (highlighted), data releases with forecast, previous and actual figures, public holidays (hatched), and results and dividend dates for the companies in your watchlists. Times and dates are New Zealand time, so US releases show on the NZ morning they land. Filter by economy and impact; click a day for the details, double-click a company to chart it.</p>
     <p><b>Company (DES).</b> Press CO on the chart, right-click a share, or type <code>DES NVDA</code>. What the company does, its staff and leaders; size and value (market value, P/E, yield, price to book, beta, 52-week range); analysts' view and target; who owns it; figures by year or quarter (revenue, margins, profit, free cash flow, cash, debt, equity, shares) with growth; next results and ex-dividend dates, recent results against forecast, dividends, reports filed, and its Newsdesk stories. Details come from Yahoo Finance, saved for a day (REFRESH downloads again).</p>
     <p><b>Congress trades (CONG).</b> Share trades by US House and Senate members, from the Periodic Transaction Reports they must file within 45 days under the STOCK Act. Bought and sold by month, the members and shares with the most trading, and every trade; click a member or share to filter, double-click a trade for its chart. The CG box on the workspace shows the latest trades in your watchlist shares, the share on screen, or everyone; CONGRESS on the chart marks them (▲C bought, ▼C sold). Amounts are only disclosed as ranges, so totals use the middle of each range. Reports come from the House Clerk and Senate eFD sites (paper filings are scans and can't be read); the first download takes a few hours, then new reports are checked every few hours. Set <code>congress</code> to <code>off</code> in Settings to stop it.</p>

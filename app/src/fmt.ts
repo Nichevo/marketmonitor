@@ -105,7 +105,8 @@ export function resolveSymbol(typed: string, fixed: { symbol: string; label: str
   const exact = fixed.find((f) => f.symbol.toUpperCase() === t.toUpperCase());
   if (exact) return exact.symbol;
   const f = fixed.find((x) => (x.symbol.startsWith("^") && x.symbol.slice(1).toUpperCase() === t.toUpperCase()) || norm(x.label) === n);
-  return f ? f.symbol : t.toUpperCase();
+  // A US share class: Yahoo writes BRK.B as BRK-B.
+  return f ? f.symbol : t.toUpperCase().replace(/^([A-Z]{1,5})\.([AB])$/, "$1-$2");
 }
 
 /** Exchange clocks for the header. */

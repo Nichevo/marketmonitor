@@ -5,7 +5,8 @@ use crate::econ_figures::{row_key, target, tone, COMPARE_ROWS};
 use crate::economy::{day_move, indicator, market_pair, number, wm_entity, Release, COUNTRIES};
 use crate::sync::Service;
 use chrono::{Duration, NaiveDate, Utc};
-use mm_core::calendar::Kind;
+use mm_core::calendar::{nz_date, Kind};
+use mm_core::hours::day_length;
 use mm_core::econ::{self, Summary};
 use mm_core::brief;
 use mm_sources::worldmodel::{self, Expected};
@@ -192,7 +193,7 @@ impl Service {
                 let gap = number(&actual)? - number(&forecast)?;
                 let (fx, label, _, _) = market_pair(&e.country);
                 let bars = self.store().bars(fx, "1d", None).unwrap_or_default();
-                let fx = e.at.and_then(|at| day_move(&bars, at)).map(|m| (label.to_string(), m));
+                let fx = e.at.and_then(|at| day_move(&bars, at, day_length(fx))).map(|m| (label.to_string(), m));
                 Some(brief::Surprise { code: e.country, title: e.title, date: e.date, impact: e.impact, actual, forecast, gap, fx })
             })
             .collect()
@@ -200,7 +201,7 @@ impl Service {
 
     /// The picture and the missed list, with `home` as the country being looked at.
     pub fn economy_brief(&self, home: &str) -> EconomyBrief {
-        let today = Utc::now().date_naive();
+        let today = nz_date(Utc::now().timestamp());
         let home = COUNTRIES.iter().map(|c| c.0).find(|c| *c == home).unwrap_or("NZ");
         let economies: Vec<brief::Economy> = COUNTRIES.iter().map(|(c, n)| self.brief_economy(c, n)).collect();
         let watched: Vec<brief::Market> = WATCHED.iter().map(|(s, l)| self.market(s, l)).collect();

@@ -5,7 +5,7 @@
 use crate::calendar::has_company_dates;
 use crate::sync::Service;
 use chrono::Utc;
-use mm_core::calendar::{Event, Kind};
+use mm_core::calendar::{nz_date, Event, Kind};
 use mm_core::forecast::{defaults, Inputs};
 use mm_core::fundamentals::{cagr, growth, net_cash, place, ratio};
 use mm_sources::profile::{Period, Profile};
@@ -82,14 +82,14 @@ pub fn forecast_start(profile: &Profile, years: &[Row], price: Option<f64>) -> O
     Some(ForecastStart { inputs, basis })
 }
 
-/// Rows with margins and growth on the period before (for quarters, the same quarter a year
-/// earlier when `step` is 4).
-pub fn rows(periods: &[Period], step: usize) -> Vec<Row> {
+/// Rows with margins and growth on the same period a year earlier, found by its date: many
+/// companies in New Zealand, Australia and Britain report every half year, not every quarter.
+pub fn rows(periods: &[Period], annual: bool) -> Vec<Row> {
+    let end = |p: &Period| chrono::NaiveDate::parse_from_str(&p.end, "%Y-%m-%d").ok();
     periods
         .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            let before = i.checked_sub(step).map(|j| &periods[j]);
+        .map(|p| {
+            let before = end(p).and_then(|e| periods.iter().find(|b| end(b).is_some_and(|x| (350..=380).contains(&(e - x).num_days()))));
             Row {
                 end: p.end.clone(),
                 currency: p.currency.clone(),
@@ -107,7 +107,7 @@ pub fn rows(periods: &[Period], step: usize) -> Vec<Row> {
                 debt: p.debt,
                 net_cash: net_cash(p.cash, p.debt),
                 equity: p.equity,
-                return_on_equity: if step == 1 { ratio(p.net_income, p.equity) } else { None },
+                return_on_equity: if annual { ratio(p.net_income, p.equity) } else { None },
                 shares: p.shares,
             }
         })
@@ -148,10 +148,11 @@ impl Service {
     {
         let now = Utc::now().timestamp();
         let saved = self.store().blob(key).ok().flatten();
-        let fresh = saved.as_ref().is_some_and(|(at, _)| now - at < DAY);
-        if fresh && !refresh {
-            let (at, j) = saved.unwrap();
-            return (serde_json::from_str(&j).ok(), Some(at), None);
+        if let Some((at, j)) = saved.as_ref().filter(|(at, _)| now - at < DAY && !refresh) {
+            // Details an older version saved may not read any more: download them again.
+            if let Ok(v) = serde_json::from_str(j) {
+                return (Some(v), Some(*at), None);
+            }
         }
         match fetch().await {
             Some(Ok(v)) => {
@@ -218,11 +219,12 @@ impl Service {
         // Dates: fetched with the chart's events when more than a day old.
         self.sync_company(&symbol).await;
         let events = self.store().events_for(&symbol).unwrap_or_default();
-        let today = Utc::now().date_naive();
-        let mut upcoming: Vec<Event> = events.iter().filter(|e| e.date >= today && matches!(e.kind, Kind::Results | Kind::Dividend)).cloned().collect();
+        // By New Zealand's date, as events are saved. Results out this morning are no longer ahead.
+        let today = nz_date(Utc::now().timestamp());
+        let mut upcoming: Vec<Event> = events.iter().filter(|e| e.date >= today && matches!(e.kind, Kind::Results | Kind::Dividend) && !(e.kind == Kind::Results && e.actual.is_some())).cloned().collect();
         upcoming.sort_by_key(|e| e.date);
         upcoming.dedup_by(|a, b| a.date == b.date && a.kind == b.kind);
-        let mut results: Vec<Event> = events.iter().filter(|e| e.date < today && e.kind == Kind::Results && e.actual.is_some()).cloned().collect();
+        let mut results: Vec<Event> = events.iter().filter(|e| e.date <= today && e.kind == Kind::Results && e.actual.is_some()).cloned().collect();
         results.sort_by_key(|e| std::cmp::Reverse(e.date));
         results.dedup_by(|a, b| a.date == b.date);
         results.truncate(12);
@@ -234,8 +236,8 @@ impl Service {
         dividends.truncate(12);
         let quote = self.store().quote(&symbol).ok().flatten();
         let price = quote.as_ref().and_then(|q| q.price);
-        let years = rows(&annual.unwrap_or_default(), 1);
-        let quarters = rows(&quarterly.unwrap_or_default(), 4);
+        let years = rows(&annual.unwrap_or_default(), true);
+        let quarters = rows(&quarterly.unwrap_or_default(), false);
         let span = match (years.first(), years.last()) {
             (Some(a), Some(b)) => (chrono::NaiveDate::parse_from_str(&b.end, "%Y-%m-%d").ok(), chrono::NaiveDate::parse_from_str(&a.end, "%Y-%m-%d").ok()),
             _ => (None, None),
@@ -270,7 +272,7 @@ mod tests {
     #[test]
     fn year_rows() {
         let p = |end: &str, rev: f64, ni: f64| Period { end: end.into(), revenue: Some(rev), net_income: Some(ni), gross_profit: Some(rev / 2.0), equity: Some(100.0), cash: Some(30.0), debt: Some(50.0), ..Default::default() };
-        let r = rows(&[p("2030-03-31", 100.0, 10.0), p("2031-03-31", 125.0, 20.0)], 1);
+        let r = rows(&[p("2030-03-31", 100.0, 10.0), p("2031-03-31", 125.0, 20.0)], true);
         assert_eq!(r[0].revenue_growth, None);
         assert_eq!(r[1].revenue_growth, Some(0.25));
         assert_eq!(r[1].income_growth, Some(1.0));
@@ -278,15 +280,18 @@ mod tests {
         assert_eq!(r[1].net_margin, Some(0.16));
         assert_eq!(r[1].net_cash, Some(-20.0));
         assert_eq!(r[1].return_on_equity, Some(0.2));
-        let q = rows(&[p("2030-03-31", 100.0, 10.0), p("2030-06-30", 100.0, 10.0)], 4);
+        let q = rows(&[p("2030-03-31", 100.0, 10.0), p("2030-06-30", 100.0, 10.0)], false);
         assert_eq!(q[1].revenue_growth, None);
+        // Half-yearly: against the same half, two rows back.
+        let h = rows(&[p("2030-03-31", 100.0, 10.0), p("2030-09-30", 200.0, 10.0), p("2031-03-31", 110.0, 10.0)], false);
+        assert!((h[2].revenue_growth.unwrap() - 0.1).abs() < 1e-9);
         assert_eq!(q[1].return_on_equity, None);
     }
 
     #[test]
     fn forecast_from_figures() {
         let p = |end: &str, rev: f64, ni: f64, sh: f64| Period { end: end.into(), revenue: Some(rev), net_income: Some(ni), shares: Some(sh), ..Default::default() };
-        let years = rows(&[p("2030-03-31", 100.0, 10.0, 100.0), p("2031-03-31", 110.0, 11.0, 100.0)], 1);
+        let years = rows(&[p("2030-03-31", 100.0, 10.0, 100.0), p("2031-03-31", 110.0, 11.0, 100.0)], true);
         let mut prof = Profile { pe: Some(20.0), currency: Some("USD".into()), financial_currency: Some("TWD".into()), ..Default::default() };
         let f = forecast_start(&prof, &years, Some(50.0)).unwrap();
         assert_eq!(f.inputs.value_now, 220.0);
@@ -295,7 +300,7 @@ mod tests {
         assert_eq!(f.inputs.dilution, 0.0);
         assert!(f.basis[0].contains("last 1 years"));
         // A loss in another currency: no fair starting value.
-        let loss = rows(&[p("2031-03-31", 110.0, -5.0, 100.0)], 1);
+        let loss = rows(&[p("2031-03-31", 110.0, -5.0, 100.0)], true);
         assert!(forecast_start(&prof, &loss, Some(50.0)).is_none());
         prof.financial_currency = None;
         prof.market_cap = Some(1000.0);

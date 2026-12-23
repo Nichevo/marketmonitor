@@ -1,5 +1,6 @@
 //! Whether a market is open, from each exchange's regular hours in its own time zone (so
-//! daylight saving is handled). Weekends are closed; public holidays are not yet included.
+//! daylight saving is handled). Weekends are closed. Public holidays aren't known here: see
+//! [`crate::tape::trading`], which tells one by its old prices.
 
 use chrono::{DateTime, Datelike, NaiveTime, TimeZone, Timelike, Utc, Weekday};
 use chrono_tz::Tz;
@@ -44,6 +45,17 @@ pub const US: Exchange = ex!("US", "New York", Tz::America__New_York, Kind::Shar
 pub const LSE: Exchange = ex!("LSE", "London", Tz::Europe__London, Kind::Shares, [(hm(8, 0), hm(16, 30))]);
 pub const XETRA: Exchange = ex!("XETRA", "Frankfurt", Tz::Europe__Berlin, Kind::Shares, [(hm(9, 0), hm(17, 30))]);
 pub const EURONEXT: Exchange = ex!("EURONEXT", "Euronext", Tz::Europe__Paris, Kind::Shares, [(hm(9, 0), hm(17, 30))]);
+pub const ZURICH: Exchange = ex!("SIX", "Zurich", Tz::Europe__Zurich, Kind::Shares, [(hm(9, 0), hm(17, 30))]);
+pub const MILAN: Exchange = ex!("MIL", "Milan", Tz::Europe__Rome, Kind::Shares, [(hm(9, 0), hm(17, 30))]);
+pub const MADRID: Exchange = ex!("BME", "Madrid", Tz::Europe__Madrid, Kind::Shares, [(hm(9, 0), hm(17, 30))]);
+pub const VIENNA: Exchange = ex!("VIE", "Vienna", Tz::Europe__Vienna, Kind::Shares, [(hm(9, 0), hm(17, 30))]);
+pub const LISBON: Exchange = ex!("ELI", "Lisbon", Tz::Europe__Lisbon, Kind::Shares, [(hm(8, 0), hm(16, 30))]);
+pub const DUBLIN: Exchange = ex!("ISE", "Dublin", Tz::Europe__Dublin, Kind::Shares, [(hm(8, 0), hm(16, 30))]);
+pub const STOCKHOLM: Exchange = ex!("STO", "Stockholm", Tz::Europe__Stockholm, Kind::Shares, [(hm(9, 0), hm(17, 30))]);
+pub const COPENHAGEN: Exchange = ex!("CPH", "Copenhagen", Tz::Europe__Copenhagen, Kind::Shares, [(hm(9, 0), hm(17, 0))]);
+pub const HELSINKI: Exchange = ex!("HEL", "Helsinki", Tz::Europe__Helsinki, Kind::Shares, [(hm(10, 0), hm(18, 30))]);
+pub const OSLO: Exchange = ex!("OSL", "Oslo", Tz::Europe__Oslo, Kind::Shares, [(hm(9, 0), hm(16, 30))]);
+pub const SINGAPORE: Exchange = ex!("SGX", "Singapore", Tz::Asia__Singapore, Kind::Shares, [(hm(9, 0), hm(12, 0)), (hm(13, 0), hm(17, 0))]);
 pub const TOKYO: Exchange = ex!("TSE", "Tokyo", Tz::Asia__Tokyo, Kind::Shares, [(hm(9, 0), hm(11, 30)), (hm(12, 30), hm(15, 30))]);
 pub const HK: Exchange = ex!("HKEX", "Hong Kong", Tz::Asia__Hong_Kong, Kind::Shares, [(hm(9, 30), hm(12, 0)), (hm(13, 0), hm(16, 0))]);
 pub const TAIWAN: Exchange = ex!("TWSE", "Taiwan", Tz::Asia__Taipei, Kind::Shares, [(hm(9, 0), hm(13, 30))]);
@@ -63,7 +75,10 @@ pub fn exchange_of(symbol: &str) -> Exchange {
         "^AXJO" | "^AORD" => return ASX,
         "^FTSE" => return LSE,
         "^GDAXI" | "^STOXX50E" => return XETRA,
-        "^FCHI" => return EURONEXT,
+        "^FCHI" | "^AEX" | "^BFX" => return EURONEXT,
+        "^SSMI" => return ZURICH,
+        "^IBEX" => return MADRID,
+        "^STI" => return SINGAPORE,
         "^N225" => return TOKYO,
         "^HSI" => return HK,
         "^TWII" => return TAIWAN,
@@ -94,6 +109,17 @@ pub fn exchange_of(symbol: &str) -> Exchange {
         Some("SS") | Some("SZ") => CHINA,
         Some("NS") | Some("BO") => INDIA,
         Some("TO") | Some("V") => TORONTO,
+        Some("SW") => ZURICH,
+        Some("MI") => MILAN,
+        Some("MC") => MADRID,
+        Some("VI") => VIENNA,
+        Some("LS") => LISBON,
+        Some("IR") => DUBLIN,
+        Some("ST") => STOCKHOLM,
+        Some("CO") => COPENHAGEN,
+        Some("HE") => HELSINKI,
+        Some("OL") => OSLO,
+        Some("SI") => SINGAPORE,
         _ => US,
     }
 }
@@ -110,7 +136,8 @@ pub fn market_name(symbol: &str) -> &'static str {
         "ASX" => "Australia",
         "US" => "United States",
         "LSE" => "United Kingdom",
-        "XETRA" | "EURONEXT" => "Europe",
+        "XETRA" | "EURONEXT" | "SIX" | "MIL" | "BME" | "VIE" | "ELI" | "ISE" | "STO" | "CPH" | "HEL" | "OSL" => "Europe",
+        "SGX" => "Singapore",
         "TSE" => "Japan",
         "HKEX" => "Hong Kong",
         "TWSE" => "Taiwan",
@@ -121,6 +148,26 @@ pub fn market_name(symbol: &str) -> &'static str {
         "FX" => "Currencies",
         "FUT" => "Futures",
         _ => "Crypto",
+    }
+}
+
+/// When the trading day that holds a moment started, as daily bars are stamped: the exchange's
+/// opening time on its own date, or midnight UTC where trading goes on around the clock.
+pub fn day_start(symbol: &str, t: i64) -> i64 {
+    let ex = exchange_of(symbol);
+    let midnight = t - t.rem_euclid(86_400);
+    let Some((open, _)) = ex.sessions.first() else { return midnight };
+    let local = DateTime::<Utc>::from_timestamp(t, 0).unwrap_or_default().with_timezone(&ex.tz).date_naive();
+    local.and_hms_opt(open / 60, open % 60, 0).and_then(|x| ex.tz.from_local_datetime(&x).earliest()).map_or(midnight, |x| x.timestamp())
+}
+
+/// How long after its start a symbol's daily bar runs: the length of the trading day, or a whole
+/// day where trading goes on around the clock.
+pub fn day_length(symbol: &str) -> i64 {
+    let s = exchange_of(symbol).sessions;
+    match (s.first(), s.last()) {
+        (Some(a), Some(b)) => i64::from(b.1 - a.0) * 60,
+        _ => 86_400,
     }
 }
 
@@ -186,6 +233,11 @@ mod tests {
         assert_eq!(market_name("NVDA"), "United States");
         assert_eq!(market_name("ASML.AS"), "Europe");
         assert_eq!(market_name("NZDUSD=X"), "Currencies");
+        for s in ["ZZZQ.SW", "ZZZQ.ST", "ZZZQ.CO", "ZZZQ.HE", "ZZZQ.OL", "ZZZQ.MI", "ZZZQ.MC", "ZZZQ.VI", "ZZZQ.LS", "ZZZQ.IR"] {
+            assert_eq!(market_name(s), "Europe", "{s}");
+            // 10:00 in Zurich in winter: open across Europe, hours before New York.
+            assert!(is_open(&exchange_of(s), utc("2026-12-21T09:00:00Z")), "{s}");
+        }
     }
 
     #[test]
@@ -205,6 +257,17 @@ mod tests {
         assert!(!is_open(&US, utc("2026-12-21T14:00:00Z")));
         // 10:00 EDT = 14:00 UTC in July.
         assert!(is_open(&US, utc("2026-07-14T14:00:00Z")));
+    }
+
+    #[test]
+    fn trading_days_have_a_length() {
+        assert_eq!(day_length("NVDA"), 23_400);
+        assert_eq!(day_length("^N225"), 23_400);
+        assert_eq!(day_length("NZDUSD=X"), 86_400);
+        // The close in New York and Auckland belongs to the bar stamped at that day's open.
+        assert_eq!(day_start("NVDA", utc("2026-12-22T21:00:01Z").timestamp()), utc("2026-12-22T14:30:00Z").timestamp());
+        assert_eq!(day_start("^NZ50", utc("2026-12-22T03:45:00Z").timestamp()), utc("2026-12-21T21:00:00Z").timestamp());
+        assert_eq!(day_start("BTC-USD", utc("2026-12-22T03:45:00Z").timestamp()), utc("2026-12-22T00:00:00Z").timestamp());
     }
 
     #[test]

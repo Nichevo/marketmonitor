@@ -66,7 +66,7 @@ pub struct WatchInfo {
     pub sector: Option<String>,
     pub industry: Option<String>,
     pub country: Option<String>,
-    /// Market value at today's price, in `currency`.
+    /// Market value at today's price, in `currency` (pounds for a share quoted in pence).
     pub market_cap: Option<f64>,
     /// The same in US dollars, so companies in different currencies sort fairly.
     pub market_cap_usd: Option<f64>,
@@ -113,7 +113,8 @@ pub fn info_row(symbol: &str, f: &Facts, price: Option<f64>) -> WatchInfo {
         country: f.country.clone(),
         market_cap: f.market_cap.map(|m| m * scale),
         market_cap_usd: None,
-        currency: f.currency.clone(),
+        // Shares in London trade in pence, but Yahoo gives the company's value in pounds.
+        currency: f.currency.as_deref().map(|c| crate::holdings::unit(c).0.to_string()),
         pe: f.pe.map(|x| x * scale),
         forward_pe: f.forward_pe.map(|x| x * scale),
         dividend_yield: f.dividend_yield.map(|x| x / scale),
@@ -160,7 +161,6 @@ impl Service {
             "USD" => Some(1.0),
             "JPY" => self.price("JPY=X").map(|x| 1.0 / x),
             "GBP" => Some(self.price("NZDUSD=X")? / self.price("NZDGBP=X")?),
-            "GBp" => Some(self.price("NZDUSD=X")? / self.price("NZDGBP=X")? / 100.0),
             c => self.price(&format!("{c}USD=X")),
         }
     }
@@ -219,6 +219,7 @@ impl Service {
         let mut out: Vec<String> = watched
             .iter()
             .filter_map(|s| self.saved_facts(s)?.currency)
+            .map(|c| crate::holdings::unit(&c).0.to_string())
             .filter(|c| c.len() == 3 && c.chars().all(|x| x.is_ascii_uppercase()) && self.usd_per(c).is_none())
             .map(|c| format!("{c}USD=X"))
             .collect();

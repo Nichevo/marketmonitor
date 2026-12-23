@@ -13,6 +13,7 @@ use futures::stream::{self, StreamExt};
 use mm_core::bars::SAME_DAY;
 use mm_core::hours::{exchange_of, is_open};
 use mm_core::longview::{self, LongStats};
+use mm_core::tape::trading;
 use mm_core::trend::{self, TrendRead};
 use mm_core::Bar;
 use mm_sources::yahoo::{self, Interval, Span};
@@ -161,6 +162,11 @@ pub fn fill_daily(symbol: &str, daily: Vec<Bar>, hourly: &[Bar]) -> Vec<Bar> {
     made.extend(daily);
     made.sort_by_key(|b| b.t);
     made
+}
+
+/// The newest split the saved history hasn't been put right for yet.
+fn new_split(splits: &[i64], done: Option<i64>) -> Option<i64> {
+    splits.iter().max().copied().filter(|t| done.is_none_or(|d| *t > d))
 }
 
 fn quote_from(meta: &yahoo::Meta, now: i64) -> Quote {
@@ -366,9 +372,14 @@ impl Service {
         let mut changed = false;
         for (iv, full, stale, overlap, kept) in plan.into_iter().take(if daily_only { 1 } else { 4 }) {
             let code = iv.code();
-            let (fetched, last) = {
+            let split_key = format!("split:{symbol}:{code}");
+            let (fetched, last, split_done) = {
                 let s = self.store();
-                (s.fetched(symbol, code)?, s.last_bar_time(symbol, code)?)
+                // Checking the price saves today's 5-minute bars, so the last bar can be newer than
+                // the last top-up, with days between them missing if the app was closed.
+                let fetched = s.fetched(symbol, code)?;
+                let last = s.last_bar_time(symbol, code)?.map(|l| fetched.map_or(l, |(at, _)| l.min(at)));
+                (fetched, last, s.fetched_at(&split_key)?)
             };
             let span = match (fetched, last) {
                 (Some((at, true)), Some(_)) if now - at < stale => continue,
@@ -378,11 +389,30 @@ impl Service {
                 (Some((_, true)), Some(l)) if now - (l - overlap) < kept => Span::Since(l - overlap),
                 _ => Span::Range(full),
             };
-            let complete = matches!(span, Span::Range(_)) || fetched.is_some_and(|f| f.1);
-            match yahoo::fetch_chart(&self.client, symbol, iv, span).await {
+            let mut whole = matches!(span, Span::Range(_));
+            let mut answer = yahoo::fetch_chart(&self.client, symbol, iv, span).await;
+            // Split since the history was saved: all of it is in the old prices, so get it again.
+            let split = answer.as_ref().ok().and_then(|c| new_split(&c.splits, split_done));
+            let renew = split.is_some() && !whole;
+            if renew {
+                whole = true;
+                answer = yahoo::fetch_chart(&self.client, symbol, iv, Span::Range(full)).await;
+            }
+            let complete = whole || fetched.is_some_and(|f| f.1);
+            match answer {
                 Ok(c) => {
                     let mut s = self.store();
-                    s.put_bars(symbol, code, &c.bars)?;
+                    if renew {
+                        s.replace_bars(symbol, code, &c.bars)?;
+                    } else {
+                        s.put_bars(symbol, code, &c.bars)?;
+                    }
+                    for (t, close) in &c.late_closes {
+                        s.set_close(symbol, code, *t, *close)?;
+                    }
+                    if let Some(t) = split.or(c.splits.iter().max().copied()) {
+                        s.mark_fetch(&split_key, t)?;
+                    }
                     s.mark_fetched(symbol, code, now, complete)?;
                     changed |= !c.bars.is_empty();
                 }
@@ -416,11 +446,20 @@ impl Service {
     /// Folds 5-minute bars older than 60 days into hourly ones, a symbol at a time so the
     /// screens never wait long for the store.
     pub fn tidy(&self) -> Result<usize> {
-        let before = Utc::now().timestamp() - 60 * 86400;
+        const CLEANED: &str = "tidy:live-bars";
+        let now = Utc::now().timestamp();
         let symbols = self.store().bar_symbols()?;
+        // Once: the live bars that older versions saved.
+        let clean = self.store().fetched_at(CLEANED)?.is_none();
         let mut n = 0;
         for s in symbols {
-            n += self.store().fold_intraday(&s, before)?;
+            if clean {
+                self.store().drop_live_bars(&s)?;
+            }
+            n += self.store().fold_intraday(&s, now - 60 * 86400)?;
+        }
+        if clean {
+            self.store().mark_fetch(CLEANED, now)?;
         }
         Ok(n)
     }
@@ -480,6 +519,7 @@ impl Service {
         let t = now.timestamp();
         let jan1 = chrono::NaiveDate::from_ymd_opt(chrono::Datelike::year(&now), 1, 1).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp();
         let quote = s.quote(symbol)?;
+        let quote_time = quote.as_ref().and_then(|q| q.market_time);
         let returns = vec![
             ("1D".to_string(), quote.as_ref().and_then(|q| q.change_pct())),
             ("5D".into(), ret(t - 7 * 86400)),
@@ -496,7 +536,11 @@ impl Service {
             label: defaults::label_for(symbol).map(str::to_string),
             quote,
             exchange: ex.name.to_string(),
-            open: is_open(&ex, now),
+            // The index's price as well: a small share can go hours without a trade.
+            open: {
+                let index = s.quote(bench_sym)?.filter(|_| exchange_of(bench_sym) == ex).and_then(|q| q.market_time);
+                trading(symbol, quote_time.max(index), now)
+            },
             benchmark: bench_name.to_string(),
             trend,
             long,
@@ -567,6 +611,14 @@ mod tests {
         let m5: Vec<Bar> = (0..10).map(|i| Bar::new(midnight + 5 * 3600 + i * 300, 2.0, 2.0, 2.0, 2.0, 0.0)).collect();
         let d = with_today("NZDUSD=X", vec![Bar::new(midnight, 1.0, 1.0, 1.0, 1.0, 0.0)], &m5);
         assert_eq!((d.len(), d[0].t, d[0].c), (1, midnight, 2.0));
+    }
+
+    #[test]
+    fn a_split_is_dealt_with_once() {
+        assert_eq!(new_split(&[], None), None);
+        assert_eq!(new_split(&[100, 300], None), Some(300));
+        assert_eq!(new_split(&[100, 300], Some(300)), None);
+        assert_eq!(new_split(&[100, 400], Some(300)), Some(400));
     }
 
     #[test]

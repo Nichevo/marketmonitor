@@ -24,6 +24,22 @@ pub fn trading_day(t: i64) -> i64 {
     (t + 9 * 3600).div_euclid(86_400)
 }
 
+/// The previous close behind today's change. Yahoo's own figure is days old for many indexes (the
+/// S&P 500, NZX 50, ASX 200, DAX and more), while the change it gives in percent is right, so the
+/// close is worked back from the change when the two disagree. A change that would put the close
+/// more than a quarter away from the one given is left out: Yahoo sometimes sends a wild one.
+pub fn previous_close(price: Option<f64>, given: Option<f64>, change_pct: Option<f64>) -> Option<f64> {
+    let given = given.filter(|g| g.is_finite() && *g > 0.0);
+    let implied = match (price, change_pct) {
+        (Some(p), Some(c)) if p > 0.0 && c.is_finite() && c > -100.0 => Some(p / (1.0 + c / 100.0)),
+        _ => None,
+    };
+    match (given, implied) {
+        (Some(g), Some(i)) => Some(if (1e-4..0.25).contains(&(i / g - 1.0).abs()) { i } else { g }),
+        (g, i) => g.or(i),
+    }
+}
+
 /// Closing prices of a run of bars.
 pub fn closes(bars: &[Bar]) -> Vec<f64> {
     bars.iter().map(|b| b.c).collect()
@@ -76,6 +92,30 @@ fn is_live(b: &Bar) -> bool {
     b.t.rem_euclid(300) != 0
 }
 
+/// Short bars (`secs` long) with Yahoo's live bar put where it belongs. An answer ends with a bar
+/// for the latest trade, stamped with the time of that trade; saved as it is, a new one would be
+/// added at every check. It goes into the bar it falls in, or starts that bar.
+pub fn settle(bars: &[Bar], secs: i64) -> Vec<Bar> {
+    let mut out: Vec<Bar> = Vec::with_capacity(bars.len());
+    for b in bars {
+        match out.last_mut() {
+            _ if !is_live(b) => out.push(*b),
+            Some(last) if b.t - last.t < secs => {
+                last.h = last.h.max(b.h);
+                last.l = last.l.min(b.l);
+                last.c = b.c;
+            }
+            // Counted from the bar before, as New York's hourly bars start on the half hour.
+            Some(last) => {
+                let t = b.t - (b.t - last.t).rem_euclid(secs);
+                out.push(Bar { t, ..*b });
+            }
+            None => out.push(Bar { t: b.t - b.t.rem_euclid(secs), ..*b }),
+        }
+    }
+    out
+}
+
 /// Runs of bars that belong to one day or month: each real bar with the live ones after it.
 /// `near` is the closest two real bars can be and `far` the longest a day or month lasts.
 fn periods(bars: &[Bar], near: i64, far: i64) -> Vec<&[Bar]> {
@@ -125,6 +165,34 @@ mod tests {
         for hour in [14.5, 13.5, -3.0, -2.0, -1.0, 8.0] {
             assert_eq!(trading_day(day * 86_400 + (hour * 3600.0) as i64), day, "{hour}");
         }
+    }
+
+    #[test]
+    fn previous_close_follows_the_change_given() {
+        let near = |a: Option<f64>, b: f64| (a.unwrap() - b).abs() < 1e-6;
+        // They agree: the figure given, to the cent.
+        assert_eq!(previous_close(Some(101.0), Some(100.0), Some(1.0)), Some(100.0));
+        // The close given is a day old.
+        assert!(near(previous_close(Some(99.0), Some(98.0), Some(-1.0)), 100.0));
+        // A wild change is not believed.
+        assert_eq!(previous_close(Some(15.0), Some(14.8), Some(-49.5)), Some(14.8));
+        assert_eq!(previous_close(Some(15.0), Some(14.8), None), Some(14.8));
+        assert!(near(previous_close(Some(110.0), None, Some(10.0)), 100.0));
+        assert_eq!(previous_close(None, None, Some(1.0)), None);
+        assert_eq!(previous_close(Some(5.0), Some(0.0), None), None);
+    }
+
+    #[test]
+    fn a_live_bar_joins_the_bar_it_falls_in() {
+        let b = |t: i64, c: f64| Bar::new(t, c, c, c, c, 1.0);
+        // In the 14:30 hourly bar; then past its end, in the 15:30 one.
+        let half = 14 * 3600 + 1800;
+        assert_eq!(settle(&[b(half, 10.0), b(half + 1207, 12.0)], 3600), vec![Bar::new(half, 10.0, 12.0, 10.0, 12.0, 1.0)]);
+        assert_eq!(settle(&[b(half, 10.0), b(half + 3661, 12.0)], 3600), vec![b(half, 10.0), b(half + 3600, 12.0)]);
+        // The next morning.
+        assert_eq!(settle(&[b(half, 10.0), b(half + 86_400 + 31, 12.0)], 3600)[1].t, half + 86_400);
+        assert_eq!(settle(&[b(645, 9.0)], 300), vec![b(600, 9.0)]);
+        assert_eq!(settle(&[b(300, 9.0), b(600, 9.5)], 300).len(), 2);
     }
 
     #[test]

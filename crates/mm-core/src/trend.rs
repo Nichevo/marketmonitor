@@ -49,10 +49,13 @@ pub struct TrendRead {
     pub support: Option<f64>,
     pub resistance: Option<f64>,
     pub trend_line: Option<Line>,
+    /// Newest first.
     pub signals: Vec<Signal>,
     pub high_52w: f64,
     pub low_52w: f64,
 }
+
+const DAY: i64 = 86_400;
 
 fn slope_dir(a: Option<f64>, b: Option<f64>) -> Option<f64> {
     Some(b? - a?)
@@ -161,8 +164,9 @@ pub fn read(bars: &[Bar], benchmark: Option<(&str, &[Bar])>) -> Option<TrendRead
     }
 
     if let Some((name, b)) = benchmark {
+        // By date, not by count of bars: crypto trades every day, and holidays differ.
         let ret = |x: &[Bar]| -> Option<f64> {
-            let k = x.len().checked_sub(64)?;
+            let k = x.partition_point(|b| b.t <= bars[n - 1].t - 91 * DAY).checked_sub(1)?;
             Some(pct(x[x.len() - 1].c, x[k].c))
         };
         if let (Some(a), Some(bm)) = (ret(bars), ret(b)) {
@@ -180,7 +184,7 @@ pub fn read(bars: &[Bar], benchmark: Option<(&str, &[Bar])>) -> Option<TrendRead
     if let Some(av) = a[n - 1] {
         let now = av / last * 100.0;
         let mut hist: Vec<f64> = a.iter().zip(&c).skip(n.saturating_sub(250)).filter_map(|(x, p)| x.map(|x| x / p * 100.0)).collect();
-        hist.sort_by(|x, y| x.partial_cmp(y).unwrap());
+        hist.sort_by(f64::total_cmp);
         let med = hist[hist.len() / 2];
         rows.push(Row {
             label: "Volatility".into(),
@@ -190,13 +194,13 @@ pub fn read(bars: &[Bar], benchmark: Option<(&str, &[Bar])>) -> Option<TrendRead
         });
     }
 
-    let year = &bars[n.saturating_sub(252)..];
+    let recent = bars.partition_point(|b| b.t <= bars[n - 1].t - 365 * DAY);
+    let year = &bars[recent..];
     let high_52w = year.iter().map(|b| b.h).fold(f64::MIN, f64::max);
     let low_52w = year.iter().map(|b| b.l).fold(f64::MAX, f64::min);
 
     let lows = swings(bars, 5, true);
     let highs = swings(bars, 5, false);
-    let recent = n.saturating_sub(250);
     let support = lows.iter().rev().filter(|&&i| i >= recent).map(|&i| bars[i].l).filter(|&p| p < last).fold(None, |m: Option<f64>, p| Some(m.map_or(p, |m| m.max(p))));
     let resistance = highs.iter().rev().filter(|&&i| i >= recent).map(|&i| bars[i].h).filter(|&p| p > last).fold(None, |m: Option<f64>, p| Some(m.map_or(p, |m| m.min(p))));
 

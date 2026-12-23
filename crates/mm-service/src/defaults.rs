@@ -71,9 +71,12 @@ pub fn benchmark_for(symbol: &str) -> &'static str {
         Some("AX") => "^AXJO",
         Some("T") => "^N225",
         Some("HK") => "^HSI",
-        Some("TW") => "^TWII",
+        Some("TW") | Some("TWO") => "^TWII",
+        Some("KS") | Some("KQ") => "^KS11",
+        Some("SS") | Some("SZ") => "000300.SS",
+        Some("NS") | Some("BO") => "^NSEI",
         Some("L") => "^FTSE",
-        Some("DE") | Some("PA") | Some("AS") => "^STOXX50E",
+        _ if mm_core::hours::market_name(&s) == "Europe" => "^STOXX50E",
         _ => "^GSPC",
     }
 }
@@ -98,7 +101,7 @@ pub fn resolve(typed: &str) -> String {
             return f.symbol.to_string();
         }
     }
-    t.to_uppercase()
+    mm_core::symbols::us_class(&t.to_uppercase())
 }
 
 /// The Yahoo form of a market typed by name or without its prefix ("FTSE" -> "^FTSE",

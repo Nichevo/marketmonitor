@@ -123,10 +123,11 @@ pub struct ChartData {
     pub low: Option<f64>,
 }
 
-/// Weekly bars starting on Mondays (UTC), from daily bars.
+/// Weekly bars starting on Mondays, from daily bars. Each day counts on its own trading date:
+/// Monday's session in Auckland and Sydney starts on Sunday in UTC.
 pub fn weekly(daily: &[Bar]) -> Vec<Bar> {
     const MONDAY: i64 = 4 * 86400; // 1970-01-05 was a Monday
-    let shifted: Vec<Bar> = daily.iter().map(|b| Bar { t: b.t - MONDAY, ..*b }).collect();
+    let shifted: Vec<Bar> = daily.iter().map(|b| Bar { t: mm_core::bars::trading_day(b.t) * 86400 - MONDAY, ..*b }).collect();
     fold(&shifted, 7 * 86400).into_iter().map(|b| Bar { t: b.t + MONDAY, ..b }).collect()
 }
 

@@ -19,7 +19,7 @@ const DELTA: f64 = 2.5;
 const TAU: f64 = 0.05;
 
 /// The trading date of a daily bar, as a day number (bars are stamped at the session's open).
-fn day_of(t: i64) -> i64 {
+pub(crate) fn day_of(t: i64) -> i64 {
     (t + 43_200).div_euclid(86_400)
 }
 
@@ -73,6 +73,9 @@ pub struct RegimeRead {
     /// Day number of the last close used, and the years of history the model was fitted on.
     pub last_day: i64,
     pub years: f64,
+    /// The last close used, which moves until the market shuts.
+    #[serde(default)]
+    pub last_close: f64,
     /// Set when the market can't be read yet (too little history).
     #[serde(default)]
     pub note: Option<String>,
@@ -97,6 +100,7 @@ pub fn regime_read(symbol: &str, closes: &[(i64, f64)]) -> Option<RegimeRead> {
         stay,
         strip: states[states.len().saturating_sub(250)..].iter().map(|s| *s as u8).collect(),
         last_day: closes.last()?.0,
+        last_close: closes.last()?.1,
         years: r.len() as f64 / models::DAYS_A_YEAR,
         note: None,
     })
@@ -298,6 +302,17 @@ fn period_start(last_day: i64, days: i64) -> i64 {
     jan1.and_hms_opt(0, 0, 0).map(|x| x.and_utc().timestamp() / 86_400 - 1).unwrap_or(last_day)
 }
 
+/// Days the label of a symbol's closes (see [`day_of`]) is ahead of the trading date: one in New
+/// York and Toronto, whose evening close is already the next day in UTC and in New Zealand.
+fn day_late(symbol: &str) -> i64 {
+    matches!(mm_core::hours::exchange_of(symbol).code, "US" | "TSX") as i64
+}
+
+/// Where each of [`VS_PERIODS`] starts for a symbol, given the S&P 500's latest day.
+fn vs_starts(last: i64, symbol: &str) -> Vec<i64> {
+    VS_PERIODS.iter().map(|(_, days)| if *days == 0 { period_start(last - day_late("^GSPC"), 0) + day_late(symbol) } else { period_start(last, *days) }).collect()
+}
+
 /// Closes from the last one on or before `start` onwards; None when the history starts later
 /// (with a few days' grace for holidays).
 fn from_start(v: &[(i64, f64)], start: i64) -> Option<&[(i64, f64)]> {
@@ -330,7 +345,7 @@ impl Service {
             return VsView { periods: VS_PERIODS.iter().map(|p| p.0).collect(), period, skipped, status: "Waiting for the S&P 500's daily history to download.".into(), ..Default::default() };
         };
         markets.insert("^GSPC".into(), gspc);
-        let starts: Vec<i64> = VS_PERIODS.iter().map(|p| period_start(last, p.1)).collect();
+        let starts = vs_starts(last, "^GSPC");
         let market_ret = |m: &[(i64, f64)]| -> Vec<Option<f64>> {
             starts.iter().map(|st| from_start(m, *st).and_then(|w| Some(w.last()?.1 / w.first()?.1 - 1.0))).collect()
         };
@@ -355,8 +370,8 @@ impl Service {
                 continue;
             }
             let mut row = VsRow { symbol: sym.clone(), market: mk.into(), ..Default::default() };
-            for (k, st) in starts.iter().enumerate() {
-                let v = from_start(&s, *st).zip(from_start(m, *st)).and_then(|(a, b)| models::vs_market(a, b));
+            for (k, (st, mst)) in vs_starts(last, sym).iter().zip(vs_starts(last, mk)).enumerate() {
+                let v = from_start(&s, *st).zip(from_start(m, mst)).and_then(|(a, b)| models::vs_market(a, b));
                 row.excess.push(v.as_ref().map(|x| x.excess));
                 row.ret.push(v.as_ref().map(|x| x.ret));
                 if k == period {
@@ -406,20 +421,21 @@ impl Service {
         v.split([',', ' ']).map(|s| crate::defaults::resolve(s.trim())).filter(|s| !s.is_empty()).collect()
     }
 
-    /// Calm / normal / stressed for each regime market, refitted when a new close arrives
+    /// Calm / normal / stressed for each regime market, refitted when the latest close changes
     /// (saved as `regime:SYMBOL`).
     pub fn regime_view(&self) -> Vec<RegimeRead> {
         self.regime_symbols()
             .iter()
             .map(|sym| {
                 let closes = self.daily_closes(sym, 11 * 365);
-                let waiting = || RegimeRead { symbol: sym.clone(), name: label(sym), state: 1, probs: vec![], days_in: 0, ret: vec![], vol: vec![], stay: vec![], strip: vec![], last_day: 0, years: 0.0, note: Some("not enough history yet (a year of daily prices needed)".into()) };
-                let Some(last) = closes.last().map(|x| x.0) else { return waiting() };
+                let waiting = || RegimeRead { symbol: sym.clone(), name: label(sym), state: 1, probs: vec![], days_in: 0, ret: vec![], vol: vec![], stay: vec![], strip: vec![], last_day: 0, last_close: 0.0, years: 0.0, note: Some("not enough history yet (a year of daily prices needed)".into()) };
+                let Some((last, close)) = closes.last().copied() else { return waiting() };
                 let key = format!("regime:{sym}");
                 let saved = self.store().blob(&key).ok().flatten();
                 if let Some((at, j)) = saved {
                     if at == last {
-                        if let Ok(r) = serde_json::from_str::<RegimeRead>(&j) {
+                        // Read during trading: the close has moved since.
+                        if let Some(r) = serde_json::from_str::<RegimeRead>(&j).ok().filter(|r| r.last_close == close) {
                             return r;
                         }
                     }
@@ -629,6 +645,20 @@ mod tests {
             assert!((s - 1.0).abs() < 1e-6, "{} sums to {s}", m.key);
             assert!(m.weights.iter().all(|x| *x <= 0.45 + 1e-9 && *x >= -1e-12), "{}: {:?}", m.key, m.weights);
         }
+    }
+
+    #[test]
+    fn the_year_so_far_starts_from_the_old_years_last_close() {
+        let day = |y: i32, m: u32, d: u32| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap().and_hms_opt(0, 0, 0).unwrap().and_utc().timestamp() / 86_400;
+        // New York's session of 22 December counts as the 23rd, and that of 31 December as 1 January.
+        let last = day_of(day(2030, 12, 22) * 86_400 + 52_200);
+        assert_eq!(last, day(2030, 12, 23));
+        assert_eq!(vs_starts(last, "^GSPC")[3], day(2030, 1, 1));
+        assert_eq!(vs_starts(last, "ZZZQ")[3], day(2030, 1, 1));
+        assert_eq!(vs_starts(last, "ZZZQ.NZ")[3], day(2029, 12, 31));
+        assert_eq!(vs_starts(last, "ZZZQ.NZ")[0], last - 7);
+        // Until the new year's first session, the year so far is still the old one.
+        assert_eq!(vs_starts(day(2031, 1, 1), "^GSPC")[3], day(2030, 1, 1));
     }
 
     #[test]

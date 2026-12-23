@@ -333,10 +333,12 @@ mod tests {
         let svc = Service::with_store(mm_store::Store::open_in_memory().unwrap(), std::env::temp_dir());
         let mut a = trade("House", "Alex Demo", "ZZ03");
         a.traded = Utc::now().format("%Y-%m-%d").to_string();
+        a.filed = a.traded.clone();
         let mut b = trade("Senate", "Pat Example", "ZY");
         b.symbol = "ZZW".into();
         b.side = Side::Sell;
         b.traded = a.traded.clone();
+        b.filed = a.traded.clone();
         svc.store().put_congress(&[a, b]).unwrap();
         let v = svc.congress(&CongressQuery { days: 30, ..Default::default() });
         assert_eq!(v.matched, 2);

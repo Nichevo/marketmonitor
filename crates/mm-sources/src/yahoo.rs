@@ -93,6 +93,11 @@ pub struct Meta {
 pub struct Chart {
     pub meta: Meta,
     pub bars: Vec<Bar>,
+    /// Daily history only: the close of a day (by its bar's time) that Yahoo left out of the bars.
+    /// It often has no figures at all yet for the day before.
+    pub late_closes: Vec<(i64, f64)>,
+    /// When the share was split. Every price from before a split has been restated.
+    pub splits: Vec<i64>,
 }
 
 #[derive(Deserialize)]
@@ -115,6 +120,8 @@ struct RawMeta {
     exchange_name: Option<String>,
     instrument_type: Option<String>,
     regular_market_price: Option<f64>,
+    regular_market_change_percent: Option<f64>,
+    data_granularity: Option<String>,
     previous_close: Option<f64>,
     chart_previous_close: Option<f64>,
     regular_market_day_high: Option<f64>,
@@ -129,6 +136,15 @@ struct RawResult {
     meta: RawMeta,
     timestamp: Option<Vec<i64>>,
     indicators: Option<RawIndicators>,
+    events: Option<RawEvents>,
+}
+#[derive(Deserialize)]
+struct RawEvents {
+    splits: Option<std::collections::HashMap<String, RawSplit>>,
+}
+#[derive(Deserialize)]
+struct RawSplit {
+    date: Option<i64>,
 }
 #[derive(Deserialize)]
 struct RawIndicators {
@@ -143,8 +159,56 @@ struct RawQuote {
     volume: Option<Vec<Option<f64>>>,
 }
 
-/// Reads a chart answer. Bars with no close (Yahoo leaves gaps) are skipped; a missing open,
-/// high or low falls back to the close.
+/// One row of the answer: a bar whose figures may be missing.
+struct Row {
+    t: i64,
+    o: Option<f64>,
+    h: Option<f64>,
+    l: Option<f64>,
+    c: Option<f64>,
+    v: Option<f64>,
+}
+
+impl Row {
+    /// The bar with this close; a missing open, high or low falls back to the close.
+    fn bar(&self, c: f64) -> Bar {
+        Bar { t: self.t, o: self.o.unwrap_or(c), h: self.h.map_or(c, |h| h.max(c)), l: self.l.map_or(c, |l| l.min(c)), c, v: self.v.unwrap_or(0.0) }
+    }
+}
+
+/// Yahoo leaves the close out of the last finished day's bar for hours, and often everything out of
+/// the day before's. The price and the previous close say what they were. Fills in the closes it
+/// can, and returns those of days with nothing else to show.
+fn fill_closes(rows: &mut [Row], meta: &Meta) -> Vec<(i64, f64)> {
+    let Some(at) = meta.market_time else { return vec![] };
+    // Each day's own row: the live one Yahoo adds at the end starts too soon after it.
+    let mut days: Vec<usize> = Vec::new();
+    for (i, r) in rows.iter().enumerate() {
+        if r.t <= at && r.t.rem_euclid(300) == 0 && days.last().is_none_or(|d| r.t - rows[*d].t >= mm_core::bars::SAME_DAY) {
+            days.push(i);
+        }
+    }
+    let Some(&today) = days.last().filter(|d| at - rows[**d].t < 86_400) else { return vec![] };
+    // Crypto never closes: a day ends where the next one starts.
+    let before = if meta.kind.as_deref() == Some("CRYPTOCURRENCY") { rows[today].o } else { meta.previous_close };
+    let yesterday = days.len().checked_sub(2).map(|i| (days[i], before));
+    let mut late = Vec::new();
+    for (i, close) in yesterday.into_iter().chain([(today, meta.price)]) {
+        let (r, Some(c)) = (&mut rows[i], close.filter(|c| *c > 0.0)) else { continue };
+        if r.c.is_some() {
+            continue;
+        }
+        if r.o.is_some() && r.h.is_some() && r.l.is_some() {
+            r.c = Some(c);
+        } else {
+            late.push((r.t, c));
+        }
+    }
+    late
+}
+
+/// Reads a chart answer. Bars with no close (Yahoo leaves gaps) are skipped, except where the rest
+/// of the answer gives it (see [`fill_closes`]).
 pub fn parse_chart(text: &str, range_is_one_day: bool) -> Result<Chart> {
     let root: Root = serde_json::from_str(text).map_err(|e| SourceError::Parse(e.to_string()))?;
     if let Some(err) = root.chart.error.filter(|e| !e.is_null()) {
@@ -155,7 +219,9 @@ pub fn parse_chart(text: &str, range_is_one_day: bool) -> Result<Chart> {
     let symbol = m.symbol.clone().unwrap_or_default();
     // previousClose is yesterday's close; chartPreviousClose is the close before the range starts,
     // which is the same thing only for a one-day range.
-    let previous_close = m.previous_close.or(if range_is_one_day { m.chart_previous_close } else { None });
+    let given = m.previous_close.or(if range_is_one_day { m.chart_previous_close } else { None });
+    // Yahoo's change for crypto is over 24 hours, not since the day began.
+    let change = m.regular_market_change_percent.filter(|_| m.instrument_type.as_deref() != Some("CRYPTOCURRENCY"));
     let meta = Meta {
         symbol: symbol.clone(),
         name: m.long_name.or(m.short_name),
@@ -163,7 +229,7 @@ pub fn parse_chart(text: &str, range_is_one_day: bool) -> Result<Chart> {
         exchange: m.full_exchange_name.or(m.exchange_name),
         kind: m.instrument_type,
         price: m.regular_market_price,
-        previous_close,
+        previous_close: mm_core::bars::previous_close(m.regular_market_price, given, change),
         day_high: m.regular_market_day_high,
         day_low: m.regular_market_day_low,
         volume: m.regular_market_volume,
@@ -171,25 +237,23 @@ pub fn parse_chart(text: &str, range_is_one_day: bool) -> Result<Chart> {
         high_52w: m.fifty_two_week_high,
         low_52w: m.fifty_two_week_low,
     };
-    let mut bars = Vec::new();
+    let mut rows = Vec::new();
     if let (Some(ts), Some(q)) = (r.timestamp, r.indicators.and_then(|i| i.quote).and_then(|mut q| if q.is_empty() { None } else { Some(q.remove(0)) })) {
-        let get = |v: &Option<Vec<Option<f64>>>, i: usize| v.as_ref().and_then(|v| v.get(i).copied().flatten());
-        for (i, t) in ts.iter().enumerate() {
-            let Some(c) = get(&q.close, i) else { continue };
-            if !c.is_finite() {
-                continue;
-            }
-            bars.push(Bar {
-                t: *t,
-                o: get(&q.open, i).unwrap_or(c),
-                h: get(&q.high, i).unwrap_or(c),
-                l: get(&q.low, i).unwrap_or(c),
-                c,
-                v: get(&q.volume, i).unwrap_or(0.0),
-            });
-        }
+        let get = |v: &Option<Vec<Option<f64>>>, i: usize| v.as_ref().and_then(|v| v.get(i).copied().flatten()).filter(|x| x.is_finite());
+        // A price of exactly nothing is one that isn't known yet (the VIX's open and low, early on).
+        let price = |v: &Option<Vec<Option<f64>>>, i: usize| get(v, i).filter(|x| *x != 0.0);
+        rows = ts.iter().enumerate().map(|(i, t)| Row { t: *t, o: price(&q.open, i), h: price(&q.high, i), l: price(&q.low, i), c: price(&q.close, i), v: get(&q.volume, i) }).collect();
     }
-    Ok(Chart { meta, bars })
+    let step = m.data_granularity.unwrap_or_default();
+    let late_closes = if step == "1d" { fill_closes(&mut rows, &meta) } else { vec![] };
+    let bars: Vec<Bar> = rows.iter().filter_map(|r| r.c.map(|c| r.bar(c))).collect();
+    let bars = match step.as_str() {
+        "5m" => mm_core::bars::settle(&bars, 300),
+        "60m" | "1h" => mm_core::bars::settle(&bars, 3600),
+        _ => bars,
+    };
+    let splits = r.events.and_then(|e| e.splits).map(|s| s.values().filter_map(|x| x.date).collect()).unwrap_or_default();
+    Ok(Chart { meta, bars, late_closes, splits })
 }
 
 /// Fetches a chart, trying Yahoo's second host if the first refuses.

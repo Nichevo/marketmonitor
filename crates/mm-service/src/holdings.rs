@@ -7,11 +7,13 @@ use crate::calendar::has_company_dates;
 use crate::defaults::{benchmark_for, label_for};
 use crate::dig::{sector_without, tidy, Reason};
 use crate::markets::{change_of, def_for, Saved, Share, STARTS_KEEP};
+use crate::models::day_of;
 use crate::Service;
 use anyhow::{anyhow, Result};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use futures::stream::{self, StreamExt};
 use mm_core::calendar::{nz_date, Kind};
+use mm_core::hours::day_start;
 use mm_core::holdings::{causes, mix, path, together, Causes, Closes, Held, Item, Leg, Mix, Row, HOME};
 use mm_core::market::{period_index, period_starts, start_closes, PERIODS};
 use mm_core::moves::beta;
@@ -115,7 +117,7 @@ pub struct SharesEvents {
 }
 
 /// A currency's code and how many of Yahoo's units make one: London quotes in pence.
-fn unit(currency: &str) -> (&str, f64) {
+pub(crate) fn unit(currency: &str) -> (&str, f64) {
     match currency {
         "GBp" | "GBX" => ("GBP", 100.0),
         "ZAc" => ("ZAR", 100.0),
@@ -309,7 +311,7 @@ impl Service {
     /// Daily closes ending with the latest price.
     fn closes_to_now(&self, prices: &Prices, symbol: &str) -> Closes {
         let mut c = self.daily_closes(symbol, 800);
-        if let Some((day, p)) = prices.get(symbol).and_then(|s| Some((s.q.time? / DAY, s.q.price?))) {
+        if let Some((day, p)) = prices.get(symbol).and_then(|s| Some((day_of(day_start(symbol, s.q.time?)), s.q.price?))) {
             c.retain(|x| x.0 < day);
             c.push((day, p));
         }

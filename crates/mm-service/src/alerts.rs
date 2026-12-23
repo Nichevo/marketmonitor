@@ -180,7 +180,7 @@ pub fn moves(told: &mut HashMap<String, Told>, quotes: &[Quote], p: &Prefs) -> V
             continue;
         }
         *top = reached;
-        let price = q.price.map(|p| format!(" at {p:.2}")).unwrap_or_default();
+        let price = q.price.map(|p| format!(" at {}", price_text(p))).unwrap_or_default();
         out.push(Alert {
             kind: "move".into(),
             symbol: q.symbol.clone(),
@@ -189,6 +189,15 @@ pub fn moves(told: &mut HashMap<String, Told>, quotes: &[Quote], p: &Prefs) -> V
         });
     }
     out
+}
+
+/// A price with enough decimals for its size: two would show a share worth 0.004 as 0.00.
+pub(crate) fn price_text(p: f64) -> String {
+    match p.abs() {
+        a if a >= 1.0 => format!("{p:.2}"),
+        a if a >= 0.1 => format!("{p:.3}"),
+        _ => format!("{p:.4}"),
+    }
 }
 
 /// Several alerts told as one.
@@ -245,6 +254,11 @@ mod tests {
 
     fn q(c: f64, t: i64) -> Quote {
         Quote { symbol: "ZZZQ.NZ".into(), price: Some(100.0 + c), prev_close: Some(100.0), market_time: Some(t), ..Default::default() }
+    }
+
+    #[test]
+    fn small_prices_keep_their_decimals() {
+        assert_eq!([123.456, 0.456, 0.0042].map(price_text), ["123.46", "0.456", "0.0042"]);
     }
 
     fn a(kind: &str, title: &str) -> Alert {

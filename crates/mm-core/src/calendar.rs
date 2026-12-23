@@ -76,8 +76,9 @@ const RBNZ: &[(&str, bool)] = &[
     ("2027-12-08", true), ("2028-02-09", false),
 ];
 const RBA: &[&str] = &["2026-12-08", "2027-02-09", "2027-03-23", "2027-05-04", "2027-06-22", "2027-08-10", "2027-09-28", "2027-11-02", "2027-12-14"];
-/// FOMC: the second (decision) day, New York date.
-const FED: &[&str] = &["2026-12-09", "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09", "2027-07-28", "2027-09-15", "2027-10-27", "2027-11-17"];
+/// FOMC: the second (decision) day, New York date. The October 2027 meeting is about strategy only,
+/// with no decision on rates.
+const FED: &[&str] = &["2026-12-09", "2027-01-27", "2027-03-17", "2027-04-28", "2027-06-09", "2027-07-28", "2027-09-15", "2027-11-17"];
 const ECB: &[&str] = &["2027-02-04", "2027-03-18", "2027-04-29", "2027-06-10", "2027-07-22", "2027-09-09", "2027-10-28", "2027-12-16"];
 /// The Bank of Canada's fixed announcement dates.
 const BOC: &[&str] = &["2026-12-09", "2027-01-27", "2027-03-03", "2027-04-28", "2027-06-02", "2027-07-21", "2027-09-08", "2027-10-27", "2027-12-08"];
@@ -87,6 +88,13 @@ const BOJ: &[&str] = &["2026-12-18", "2027-01-22", "2027-03-18", "2027-04-28", "
 /// BLS release days (New York date).
 const US_CPI: &[&str] = &["2026-12-10", "2027-01-13", "2027-02-11", "2027-03-10", "2027-04-13", "2027-05-12", "2027-06-10", "2027-07-14", "2027-08-11", "2027-09-14", "2027-10-14", "2027-11-10", "2027-12-10"];
 const US_JOBS: &[&str] = &["2026-12-04", "2027-01-08", "2027-02-05", "2027-03-05", "2027-04-02", "2027-05-07", "2027-06-04", "2027-07-02", "2027-08-06", "2027-09-03", "2027-10-08", "2027-11-05", "2027-12-03"];
+
+/// The New Zealand date when it is noon in London.
+fn london_noon(day: NaiveDate) -> NaiveDate {
+    use chrono::TimeZone;
+    let noon = day.and_hms_opt(12, 0, 0).and_then(|t| chrono_tz::Europe::London.from_local_datetime(&t).single());
+    noon.map_or(day, |t| nz_date(t.timestamp()))
+}
 
 /// The last day the built-in lists cover.
 pub fn built_in_until() -> NaiveDate {
@@ -98,8 +106,13 @@ pub fn built_in_until() -> NaiveDate {
 pub fn built_in(from: NaiveDate, to: NaiveDate) -> Vec<Event> {
     let mut out = Vec::new();
     let mut push = |date: &str, country: &str, title: &str, kind: Kind, impact: u8| {
-        // North American and European announcements land overnight in New Zealand: the next NZ day.
-        let dt = d(date) + Duration::days(if matches!(country, "US" | "CA" | "EU" | "GB") { 1 } else { 0 });
+        // North American and euro area announcements land overnight in New Zealand: the next NZ
+        // day. London's come at noon there: 11 pm the same day here in our winter.
+        let dt = match country {
+            "US" | "CA" | "EU" => d(date) + Duration::days(1),
+            "GB" => london_noon(d(date)),
+            _ => d(date),
+        };
         if dt >= from && dt <= to {
             out.push(Event::new(dt, country, title, kind, impact, "built-in"));
         }
@@ -373,6 +386,8 @@ mod tests {
         // ECB and BoE on 4 Feb in Europe: 5 Feb in New Zealand.
         assert!(ev.iter().any(|e| e.country == "EU" && e.date == d("2027-02-05")));
         assert!(ev.iter().any(|e| e.country == "GB" && e.date == d("2027-02-05")));
+        // Noon in London in June is 11 pm the same day in New Zealand.
+        assert_eq!((london_noon(d("2027-06-17")), london_noon(d("2027-11-04"))), (d("2027-06-17"), d("2027-11-05")));
         assert!(built_in(d("2027-01-01"), d("2027-01-31")).iter().any(|e| e.country == "CA" && e.date == d("2027-01-28")));
         // GDT: 1st and 3rd Tuesday (2 and 16 Feb 2027), results the next day.
         let gdt: Vec<_> = ev.iter().filter(|e| e.title.contains("Dairy")).map(|e| e.date).collect();

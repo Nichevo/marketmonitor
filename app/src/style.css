@@ -175,10 +175,25 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .strip .logo b { margin: 0; }
 
 /* ── Pinned panel ────────────────────────────────────── */
-.pinned { display: flex; flex-direction: column; height: 100%; }
+.pinned { position: relative; display: flex; flex-direction: column; height: 100%; }
 .pinned-head { display: flex; align-items: center; gap: 6px; padding: 4px 6px; background: var(--panel); border-bottom: 1px solid var(--line); }
-.pinned-list { flex: 1; overflow: auto; padding: 4px; display: flex; flex-direction: column; gap: 4px; }
-.pin { background: var(--panel); border: 1px solid var(--line); padding: 4px 6px; }
+.pinned-head[hidden] { display: none; }
+.pinned-head #pm-sum { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+/* The panel's boxes: pinned.ts sets their heights (see pinsizes.ts). */
+.pbox { position: relative; flex: none; display: flex; flex-direction: column; min-height: 0; }
+.pbox > .pinned-head { flex: none; }
+.pbox.shut > :not(.pinned-head) { display: none; }
+.ps-edge { top: -4px; left: 0; right: 0; height: 8px; }
+.ps-menu { position: absolute; top: 28px; left: 4px; right: 4px; z-index: 30; background: var(--panel); border: 1px solid var(--navy); box-shadow: 0 4px 14px rgb(0 0 0 / 18%); padding: 6px 8px; }
+.ps-menu[hidden] { display: none; }
+.ps-t { font-weight: 700; color: var(--navy); margin-bottom: 4px; }
+.ps-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 3px 0; }
+.ps-row > span:last-child { display: flex; flex: none; }
+.ps-row .tool + .tool { margin-left: -1px; }
+.pm-list { overflow: hidden; min-height: 0; flex: 1; }
+.pm-list tr.grp td { padding: 0; height: 4px; }
+.pinned-list { flex: 1; min-height: 0; overflow: auto; padding: 4px; display: flex; flex-direction: column; gap: 4px; }
+.pin { flex: none; background: var(--panel); border: 1px solid var(--line); padding: 4px 6px; }
 .pin .row { display: flex; gap: 6px; align-items: baseline; white-space: nowrap; }
 .pin .row .grow { overflow: hidden; text-overflow: ellipsis; color: var(--muted); flex: 1; min-width: 0; }
 .pin .row > b:first-child { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex: 0 1 auto; }
@@ -186,10 +201,9 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .pinned-movers { border-top: 1px solid var(--line); background: var(--panel); }
 .pinned-movers .name { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
 .pinned-head .tool.on { background: var(--navy); color: #fff; border-color: var(--navy); }
-.pinned-news { border-top: 1px solid var(--line); display: flex; flex-direction: column; max-height: 38%; min-height: 0; }
-.pinned-news.hidden .pn-list { display: none; }
+.pinned-news { border-top: 1px solid var(--line); }
 .pinned-news .tool.on { background: var(--navy); color: #fff; border-color: var(--navy); }
-.pn-list { overflow: auto; min-height: 0; background: var(--panel); }
+.pn-list { flex: 1; overflow: auto; min-height: 0; background: var(--panel); }
 .pn-list .nw .hd { font-size: 11px; }
 .pin .x { visibility: hidden; border: 0; background: transparent; cursor: pointer; color: var(--muted); padding: 0 2px; }
 .pin:hover .x { visibility: visible; }

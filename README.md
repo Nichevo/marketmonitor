@@ -80,7 +80,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   minimised (or always, if you choose) it can stay along the top of the screen, with other windows starting below it. Right-click
   it for its settings. It can also be left for the separate Window Dock app to place.
 - **Tray and pinned panel**: closing the window keeps it in the tray. Pin charts (F6) to a narrow
-  always-on-top panel (F7) docked to the right edge of the screen.
+  always-on-top panel (F7) docked to the right edge of the screen. Drag the lines between its charts, movers and
+  news to size them, or use SIZES to choose which shrinks first when the panel is short of space.
 - **Alerts**: a notification when a watchlist share moves 3% in a day (and 6%, 9%…).
 - **Command line**: type `NVDA 5Y`, `ADD FPH.NZ, 2330.TW`, `WL Chips`, `SEARCH fisher paykel`,
   `PIN`, `WALL`, `SCAN`, `CAL MAR`, `HELP`. Press `/` to jump to it.

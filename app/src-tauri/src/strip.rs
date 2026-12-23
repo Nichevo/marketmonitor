@@ -1,14 +1,21 @@
 //! The ticker strip: a thin window along the top of the screen while the main window is
 //! minimised, or all the time if chosen. One background task opens, places and closes it, so quick minimising and
 //! restoring can't race.
+//!
+//! With "Let Window Dock place it" on, the strip is instead an ordinary window that another
+//! program moves, sizes and hides: this task only opens it, and never touches it again.
 
-use crate::AppState;
+use crate::{windows, AppState};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Manager, Monitor, PhysicalPosition, PhysicalSize, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const LABEL: &str = "strip";
+/// Window Dock finds the window by this title, so it must not change.
+const TITLE: &str = "MarketMonitor · ticker";
+/// The smallest it can be made while Window Dock places it, in screen pixels.
+const DOCK_MIN: (u32, u32) = (400, 40);
 
 /// A rectangle in screen pixels: left, top, width, height.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -98,15 +105,37 @@ struct Band {
 pub async fn run(app: AppHandle, st: Arc<AppState>) {
     let mut band: Option<(Band, i32)> = None;
     let mut was: Option<(String, Main)> = None;
+    let mut was_docked = false;
     loop {
         let set = |k: &str| st.svc.store().setting(k).ok().flatten();
-        let mode = set("float_tape").unwrap_or_else(|| "minimised".into());
+        let docked = set("float_dock").as_deref() == Some("1");
+        // Window Dock's ticker stays open wherever the main window is.
+        let mode = if docked { "always".into() } else { set("float_tape").unwrap_or_else(|| "minimised".into()) };
         let main = main_window(&app);
         let up = wanted(&mode, main);
         if forget_closing(was.as_ref(), &mode, main) {
             st.strip_dismissed.store(false, Ordering::SeqCst);
         }
         was = Some((mode, main));
+        if docked != was_docked {
+            // The two kinds of window are built differently, so start again.
+            close(&app, &mut band).await;
+            st.strip_dismissed.store(false, Ordering::SeqCst);
+            was_docked = docked;
+        }
+        if docked {
+            if st.strip_dismissed.load(Ordering::SeqCst) {
+                close(&app, &mut band).await;
+            } else if app.get_webview_window(LABEL).is_none() {
+                let _ = open_docked(&app, set("tape_size").as_deref().unwrap_or(""), set("float_news").as_deref() == Some("1"));
+            }
+            // Nothing to keep an eye on: wait to be told the main window or a setting changed.
+            tokio::select! {
+                _ = tokio::time::sleep(Duration::from_secs(60)) => {}
+                _ = st.strip.notified() => {}
+            }
+            continue;
+        }
         let mon = if up && !st.strip_dismissed.load(Ordering::SeqCst) { screen(&app) } else { None };
         // Out of the way of full-screen video, games and slide shows on the same screen.
         let mon = mon.filter(|m| !os::full_screen_on(Rect { x: m.position().x, y: m.position().y, w: m.size().width as i32, h: m.size().height as i32 }));
@@ -120,11 +149,7 @@ pub async fn run(app: AppHandle, st: Arc<AppState>) {
             let want = Band { area: Rect { x: work.position.x, y, w: work.size.width as i32, h: m.size().height as i32 }, h, reserve };
             let _ = place(&app, &mut band, want, m.scale_factor());
         } else if app.get_webview_window(LABEL).is_some() || band.is_some() {
-            release();
-            band = None;
-            if let Some(w) = app.get_webview_window(LABEL) {
-                let _ = w.destroy();
-            }
+            close(&app, &mut band).await;
         }
         // While it is wanted, look again each second (full screen, the pinned panel, another screen).
         let wait = Duration::from_secs(if up { 1 } else { 60 });
@@ -133,6 +158,44 @@ pub async fn run(app: AppHandle, st: Arc<AppState>) {
             _ = st.strip.notified() => {}
         }
     }
+}
+
+/// Closes the strip and gives back its space, and waits until it has gone.
+async fn close(app: &AppHandle, band: &mut Option<(Band, i32)>) {
+    release();
+    *band = None;
+    if let Some(w) = app.get_webview_window(LABEL) {
+        let _ = w.destroy();
+    }
+    for _ in 0..40 {
+        if app.get_webview_window(LABEL).is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Opens the ticker as an ordinary window without a title bar, where it was last left (or along
+/// the top the first time). From then on only other programs and the person move it.
+fn open_docked(app: &AppHandle, size: &str, news: bool) -> tauri::Result<()> {
+    let (x, y, w, h) = windows::saved_place(app, "float_place", (100.0, 20.0)).unwrap_or_else(|| {
+        let h = (line_height(size) * if news { 2.0 } else { 1.0 }).max(DOCK_MIN.1 as f64);
+        let Some(m) = screen(app) else { return (0.0, 0.0, 1200.0, h) };
+        let (s, a) = (m.scale_factor(), m.work_area());
+        (a.position.x as f64 / s, a.position.y as f64 / s, a.size.width as f64 / s, h)
+    });
+    let win = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#strip".into()))
+        .title(TITLE)
+        .decorations(false)
+        .shadow(false)
+        .resizable(true)
+        .min_inner_size(100.0, 16.0)
+        .always_on_top(false)
+        .focused(false)
+        .position(x, y)
+        .inner_size(w, h)
+        .build()?;
+    win.set_min_size(Some(PhysicalSize::new(DOCK_MIN.0, DOCK_MIN.1)))
 }
 
 /// Opens the strip if it isn't there and puts it in its place.
@@ -146,7 +209,7 @@ fn place(app: &AppHandle, band: &mut Option<(Band, i32)>, want: Band, scale: f64
             let r = beside(want.area, want.h, panel);
             // Never takes the keyboard from the window being worked in.
             WebviewWindowBuilder::new(app, LABEL, WebviewUrl::App("index.html#strip".into()))
-                .title("MarketMonitor · ticker")
+                .title(TITLE)
                 .decorations(false)
                 .shadow(false)
                 .resizable(false)
@@ -309,6 +372,11 @@ mod tests {
         assert!(forget(was("off", Main::Open), "always", Main::Open));
         assert!(!forget(was("minimised", Main::Minimised), "minimised", Main::Minimised));
         assert!(forget(was("minimised", Main::Minimised), "minimised", Main::Open));
+    }
+
+    #[test]
+    fn window_dock_knows_the_title() {
+        assert_eq!(TITLE, "MarketMonitor · ticker");
     }
 
     #[test]

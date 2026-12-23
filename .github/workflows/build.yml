@@ -57,6 +57,14 @@ jobs:
         run: |
           npm ci
           npx tauri build --bundles nsis
+      - name: The ticker strip on a real Windows desktop
+        run: python scripts/windows-ticker-test.py target/release/marketmonitor.exe
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ticker-test-screens
+          path: ticker-*.png
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: MarketMonitor-windows-installer

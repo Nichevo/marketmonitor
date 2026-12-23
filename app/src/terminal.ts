@@ -162,6 +162,7 @@ export async function startTerminal(root: HTMLElement) {
     }
   });
   setupCommandLine();
+  new ResizeObserver(() => applyTape()).observe(root);
   document.addEventListener("contextmenu", (e) => contextMenu(e));
   document.addEventListener("click", (e) => { if (!(e.target as HTMLElement).closest(".ctx")) closeMenu(); });
   window.addEventListener("blur", closeMenu);
@@ -283,7 +284,7 @@ function applyTape() {
   const shell = document.querySelector<HTMLElement>(".shell");
   if (!shell) return;
   shell.classList.toggle("no-news", S.settings.news_tape === "0");
-  styleTapes(shell, S.settings);
+  styleTapes(shell, S.settings, { empty: true });
 }
 
 async function renderNewsTape(force = false) {
@@ -1090,7 +1091,7 @@ function drawScan() {
 const pick = (now: string, list: [string, string][]) => list.map(([v, words]) => `<option value="${v}" ${now === v ? "selected" : ""}>${words}</option>`).join("");
 
 function renderSettings(el: HTMLElement) {
-  const s = S.settings;
+  const s = S.settings, docked = s.float_dock === "1" ? "disabled" : "";
   el.innerHTML = `<div class="full"><section class="pane grow"><header><span class="code">F9</span><span class="title">SETTINGS</span></header><div class="body settings">
     <div class="box"><h4>Prices</h4>
       <label>Refresh open markets every <input type="number" min="10" step="5" data-k="quote_secs" value="${esc(s.quote_secs)}"> seconds</label>
@@ -1107,9 +1108,11 @@ function renderSettings(el: HTMLElement) {
       <label><input type="checkbox" data-k="tape_other" ${s.tape_other !== "0" ? "checked" : ""}> Currencies, rates, commodities and crypto too</label>
       <label><input type="checkbox" data-k="news_tape" ${s.news_tape !== "0" ? "checked" : ""}> News ticker under it</label>
       <label><input type="checkbox" data-k="news_prices" ${s.news_prices !== "0" ? "checked" : ""}> Show the company's price and move beside its news</label>
-      <label>Keep the ticker along the top of the screen <select data-k="float_tape">${pick(s.float_tape || "minimised", [["minimised", "when the window is minimised"], ["tray", "when it is minimised or closed to the tray"], ["always", "always, even with the window open"], ["off", "never"]])}</select></label>
-      <label><input type="checkbox" data-k="float_reserve" ${s.float_reserve !== "0" ? "checked" : ""}> Other windows start below it <span class="muted">off: it lies over the top of them, title bars and browser tabs included</span></label>
+      <label>Keep the ticker along the top of the screen <select data-k="float_tape" ${docked}>${pick(s.float_tape || "minimised", [["minimised", "when the window is minimised"], ["tray", "when it is minimised or closed to the tray"], ["always", "always, even with the window open"], ["off", "never"]])}</select></label>
+      <label><input type="checkbox" data-k="float_reserve" ${docked} ${s.float_reserve !== "0" ? "checked" : ""}> Other windows start below it <span class="muted">off: it lies over the top of them, title bars and browser tabs included</span></label>
       <label><input type="checkbox" data-k="float_news" ${s.float_news === "1" ? "checked" : ""}> With the news ticker as a second line there</label>
+      <label><input type="checkbox" data-k="float_dock" ${s.float_dock === "1" ? "checked" : ""}> Let Window Dock place it</label>
+      <div class="muted">For the separate Window Dock app: the ticker is an ordinary window that stays open, never moves itself and does not go on top.</div>
     </div>
     <div class="box"><h4>Window</h4>
       <label>Workspace blocks: drag a title bar to move one, or pick its place in the BLOCKS menu; drag the edges between them to resize; ▁ shrinks one to its title; double-click a title to fill the workspace (Esc to put it back). <button class="tool" id="reset-layout">Reset layout</button></label>
@@ -1145,6 +1148,7 @@ function renderSettings(el: HTMLElement) {
     S.settings[i.dataset.k!] = v;
     renderTape();
     renderNewsTape();
+    if (i.dataset.k === "float_dock") el.querySelectorAll<HTMLInputElement>("[data-k=float_tape], [data-k=float_reserve]").forEach((x) => (x.disabled = v === "1"));
     setStatus(`Saved ${i.dataset.k}`);
   }));
   $("#alertpage").onclick = () => show("alerts");
@@ -1224,7 +1228,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>Economy (F12).</b> New Zealand, the US, Australia, the euro area, the UK, Japan, China and Canada, in four views. <b>BRIEF</b> starts with the picture in a few lines, then what you might have missed: rate moves, inflation crossing or leaving its target, jobs turning, figures at a multi-year high or low, markets that moved far more than usual in a month, and releases that missed their forecast. These are written by fixed rules from the published figures, not by an AI model; NEW marks what appeared in the last day. Below are the key figures. <b>FIGURES</b> has every figure as a tile, with a five-year graph, where it sits in its ten-year range, and the IMF outlook. <b>COMPARE</b> puts the eight economies side by side; striped figures are out of date. <b>BANKS</b> shows the central banks: each rate, whether it is being raised, cut or held, what is left after inflation, the next decision (New Zealand dates), how many banks raised and cut each month, and the rates of every other bank Worldmodel follows. Rates are monthly; a decision made since is added when the calendar has its result, and marked as not in yet when it does not. Click any figure for its whole history (2Y to MAX); right-click another, or use SECOND LINE, to draw two together. Dashed lines mark the central bank's inflation target. Below the chart: recent releases against forecast with how the currency and share index moved that day, and what's coming up, with what Worldmodel expects and how far off it usually is. Figures come from Worldmodel when it is running (Settings, <code>Worldmodel address</code>), and from FRED where that is newer or Worldmodel has none, which needs a free API key (Settings, <code>FRED API key</code>). All are saved in the data folder. To use a different FRED series for a tile, set <code>econ_series</code> in Settings, e.g. <code>nz_cpi=CPALTT01NZQ659N</code>.</p>
     <p><b>Events and news on charts.</b> EVENTS marks results (R, square), dividends (D), splits (S), annual and quarterly reports (AR, Q) above the bars, and the big releases and rate decisions for the share's own market (OCR, FED, CPI, GDP, JOBS) below them. NEWS marks Newsdesk stories (N; bigger for market-moving news). Point at a bar to read what happened. The strip under the price lists what is coming up.</p>
     <p><b>News.</b> From Newsdesk on this PC. The NEWS pane under the chart lists stories about your watchlist companies, Newsdesk's markets and finance stories, and the share on screen; F11 shows all three side by side. Click a headline to open the story in Newsdesk, a ticker to chart it. ★ marks market-moving stories; the number is how many outlets covered it.</p>
-    <p><b>Ticker.</b> Your watchlist companies with share market indexes mixed in. An index with a green dot is trading now and comes round every few companies; one with a grey dot is shut and shows its last close. US index futures stand in while New York is shut. In the news ticker each company's story carries its latest price and the day's move; click the company for its chart, or the headline for the story. When you minimise MarketMonitor the ticker stays along the top of the screen: click a price to come back to its chart, MM to come back where you were, or ✕ to hide it until the next time you minimise. It can also stay up all the time, with MarketMonitor open. It steps aside for full-screen video. Right-click the ticker to change any of this, here or at the top of the screen (on a price in this window, pick Ticker settings), or use Settings (TICKER).</p>
+    <p><b>Ticker.</b> Your watchlist companies with share market indexes mixed in. An index with a green dot is trading now and comes round every few companies; one with a grey dot is shut and shows its last close. US index futures stand in while New York is shut. In the news ticker each company's story carries its latest price and the day's move; click the company for its chart, or the headline for the story. When you minimise MarketMonitor the ticker stays along the top of the screen: click a price to come back to its chart, MM to come back where you were, or ✕ to hide it until the next time you minimise. It can also stay up all the time, with MarketMonitor open. It steps aside for full-screen video. Right-click the ticker to change any of this, here or at the top of the screen (on a price in this window, pick Ticker settings), or use Settings (TICKER). If you use the separate Window Dock app, turn on Let Window Dock place it: the ticker is then an ordinary window that stays open and that Window Dock moves, sizes and hides.</p>
     <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top.</p>
     <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, and again at 6%, 9%… The ALERT page (ALERTS) sets how each kind tells you: a Windows pop-up, a note in MarketMonitor only, just a line on the list, or not at all. It also picks the watchlists that count, quiet hours, and what each kind needs to go off. <code>ALERT NVDA 8%</code> gives a share its own step and <code>MUTE NVDA</code> silences it (price levels set for it still go off); both are on the right-click menu or the ALERT page. Alerts that come while paused or in quiet hours are summed up in one afterwards. Pause from the ALERT page or the tray.</p>
   </div></section></div>`;

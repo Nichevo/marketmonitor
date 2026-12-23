@@ -28,7 +28,11 @@ const SWITCHES: &[(&str, &str)] = &[
     ("news_tape", "News ticker in the MarketMonitor window"),
     ("float_news", "News as a second line at the top of the screen"),
     ("float_reserve", "Other windows start below it"),
+    ("float_dock", "Let Window Dock place it"),
 ];
+
+/// Settings that mean nothing while Window Dock places the ticker.
+const NOT_DOCKED: &[&str] = &["float_tape", "float_reserve"];
 
 /// What clicking an item does: "tick:key=value" sets a setting.
 fn setting_of(id: &str) -> Option<(&str, &str)> {
@@ -39,16 +43,18 @@ pub fn show(win: &WebviewWindow, st: &Arc<AppState>, showing: &Showing) -> tauri
     let app = win.app_handle();
     let menu = Menu::new(app)?;
     let line = || PredefinedMenuItem::separator(app);
+    let docked = commands::setting_now(st, "float_dock") == "1";
+    let usable = |key: &str| !(docked && NOT_DOCKED.contains(&key));
     for (key, head, choices) in PICKS {
         let now = commands::setting_now(st, key);
         let items = choices.iter().map(|(v, words)| CheckMenuItem::with_id(app, format!("tick:{key}={v}"), words, true, now == *v, None::<&str>)).collect::<tauri::Result<Vec<_>>>()?;
         let refs: Vec<&dyn IsMenuItem<Wry>> = items.iter().map(|i| i as _).collect();
-        menu.append(&Submenu::with_items(app, head, true, &refs)?)?;
+        menu.append(&Submenu::with_items(app, head, usable(key), &refs)?)?;
     }
     menu.append(&line()?)?;
     for (key, words) in SWITCHES {
         let on = commands::setting_now(st, key) != "0";
-        menu.append(&CheckMenuItem::with_id(app, format!("tick:{key}={}", if on { "0" } else { "1" }), words, true, on, None::<&str>)?)?;
+        menu.append(&CheckMenuItem::with_id(app, format!("tick:{key}={}", if on { "0" } else { "1" }), words, usable(key), on, None::<&str>)?)?;
     }
     menu.append(&line()?)?;
     if win.label() == strip::LABEL {

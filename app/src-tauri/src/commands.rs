@@ -720,6 +720,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("float_tape", "minimised"),
     ("float_news", "0"),
     ("float_reserve", "1"),
+    ("float_dock", "0"),
     ("pinned_movers", "0"),
     ("chart_news", "1"),
     ("calendar_countries", "NZ,AU,US,EU,GB,JP,CN"),

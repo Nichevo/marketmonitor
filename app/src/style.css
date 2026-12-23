@@ -167,7 +167,8 @@ td.spark { width: 70px; padding: 0 4px !important; }
 
 /* ── Ticker strip (main window minimised) ────────────── */
 .strip { --tape-h: 30px; --tape-font: 14px; display: flex; height: 100%; background: var(--head); }
-.strip .tapes { flex: 1; min-width: 0; }
+.strip .tapes { flex: 1; min-width: 0; display: flex; flex-direction: column; justify-content: center; }
+.strip .tape { height: var(--tape-h); flex: none; }
 .strip .tape[hidden] { display: none; }
 .strip > button { border: 0; background: var(--panel); padding: 0 8px; cursor: pointer; border-bottom: 1px solid var(--line); }
 .strip > button:hover { background: var(--sel); }

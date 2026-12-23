@@ -73,7 +73,7 @@ button, input, select { font: inherit; color: inherit; }
 .work { display: grid; gap: 4px; padding: 4px; min-height: 0; grid-template-columns: 330px 1fr 340px; grid-template-rows: 1fr 260px; grid-template-areas: "w g r" "w b r"; }
 .col { display: flex; flex-direction: column; gap: 4px; min-height: 0; min-width: 0; }
 .pane { background: var(--panel); border: 1px solid var(--line); display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; }
-.pane > header { user-select: none; display: flex; align-items: center; gap: 8px; height: 22px; padding: 0 6px; background: var(--head); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
+.pane > header { user-select: none; display: flex; align-items: center; gap: 6px; height: 22px; padding: 0 6px; background: var(--head); border-bottom: 1px solid var(--line); white-space: nowrap; overflow: hidden; }
 .pane > header .code { background: var(--navy); color: #fff; padding: 0 4px; font-weight: 700; }
 .pane > header .title { font-weight: 700; }
 .pane > header .sp { flex: 1; }
@@ -115,6 +115,12 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .toolbar { display: flex; gap: 3px; padding: 3px 6px; border-bottom: 1px solid var(--line2); flex-wrap: wrap; align-items: center; }
 .toolbar .sep { width: 1px; height: 16px; background: var(--line); margin: 0 4px; }
 .chart-wrap { position: relative; flex: 1; min-height: 0; }
+/* A short chart pane: one line of figures and the ranges, with the rest behind TOOLS. */
+#st-tools { display: none; }
+.short #st-tools { display: inline-block; }
+.short .studio-head { flex-wrap: nowrap; overflow: hidden; white-space: nowrap; }
+.short:not(.tools) .toolbar:not(.fc-strip) > :not(.rg, #st-tools) { display: none; }
+.tiny .ev-strip { display: none; }
 .chart-el { position: absolute; inset: 0; }
 .legend { position: absolute; left: 8px; top: 4px; z-index: 3; pointer-events: none; font-size: 11px; background: rgba(255, 255, 255, 0.85); padding: 1px 4px; }
 .legend span { margin-right: 8px; }
@@ -223,7 +229,7 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .cal > header .sep, .pane > header .sep { width: 1px; height: 14px; background: var(--line); }
 .cal > header button.on { background: var(--navy); color: #fff; border-color: var(--navy); }
 .cal-body { display: grid; grid-template-columns: 1fr 380px; min-height: 0; flex: 1; }
-.cal-grid { display: grid; grid-template-columns: repeat(5, 1fr) 0.55fr 0.55fr; grid-template-rows: 22px; grid-auto-rows: minmax(104px, auto); align-content: start; overflow: auto; min-height: 0; border-right: 1px solid var(--line); }
+.cal-grid { display: grid; grid-template-columns: repeat(5, 1fr) 0.55fr 0.55fr; grid-template-rows: 22px; grid-auto-rows: minmax(104px, auto); align-content: stretch; overflow: auto; min-height: 0; border-right: 1px solid var(--line); }
 .cal-h { position: sticky; top: 0; z-index: 2; background: var(--head); font-weight: 700; padding: 2px 6px; border-bottom: 1px solid var(--line); height: 20px; }
 .cal-d { border-right: 1px solid var(--line2); border-bottom: 1px solid var(--line2); padding: 2px 3px 4px; cursor: pointer; min-width: 0; overflow: hidden; }
 .cal-d:hover { background: #fafbf9; }
@@ -741,7 +747,8 @@ table.t td.dg-wrap .hl-tag { font-size: 10px; }
 .settings .dg-row label, .dg-lists label { gap: 5px; }
 .hl-svg .up { fill: var(--up); }
 .hl-svg .down { fill: var(--down); }
-@media (max-width: 1880px) { .fkeys button { padding: 0 6px; } }
+/* Narrower: MKT, SECT and the like say enough by themselves, so the bar stays on one line. */
+@media (max-width: 1880px) { .fkeys button { padding: 0 4px; } .fkeys button b { padding: 0 3px; margin-right: 4px; } .fkeys .word span { display: none; } .fkeys .word b { margin-right: 0; } }
 
 /* The swarm of companies by sector */
 .mk-swarm { grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); }
@@ -980,12 +987,12 @@ table.dy-m td, table.dy-m th { padding: 3px 4px; }
 @media (max-width: 1200px) { .dp-two { grid-template-columns: minmax(0, 1fr); } }
 
 /* ── Forecasts ───────────────────────────────────────── */
-.sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; background: var(--c); }
+.fc-sw { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; background: var(--c); }
 .fc-strip { background: var(--panel); }
 .fc-chip { color: var(--muted); }
-.fc-chip .sw { opacity: 0.3; }
+.fc-chip .fc-sw { opacity: 0.3; }
 .fc-chip.sel { color: var(--text); border-color: var(--c); box-shadow: inset 0 -2px 0 var(--c); }
-.fc-chip.sel .sw { opacity: 1; }
+.fc-chip.sel .fc-sw { opacity: 1; }
 .fc-week { min-width: 130px; text-align: center; font-weight: 700; }
 .fc-note { color: var(--amber); }
 .fc-how { max-width: min(860px, 96vw); max-height: 80vh; overflow: auto; }

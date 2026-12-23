@@ -66,7 +66,7 @@ const SIGN: Record<string, string> = { USD: "$", NZD: "$", AUD: "$", GBP: "£", 
 export function money(x: number | null | undefined, cur?: string | null): string {
   if (x == null || !isFinite(x) || x === 0) return "—";
   const a = Math.abs(x);
-  const s = a >= 1e12 ? `${(a / 1e12).toFixed(2)}T` : a >= 1e9 ? `${(a / 1e9).toFixed(a >= 1e11 ? 0 : 1)}B` : `${(a / 1e6).toFixed(0)}M`;
+  const s = a >= 999.5e9 ? `${(a / 1e12).toFixed(2)}T` : a >= 999.5e6 ? `${(a / 1e9).toFixed(a >= 1e11 ? 0 : 1)}B` : `${(a / 1e6).toFixed(0)}M`;
   return `${x < 0 ? "−" : ""}${SIGN[cur ?? ""] ?? ""}${s}`;
 }
 const moneyChange = (x: number, cur?: string | null) => (x > 0 ? "+" : "") + money(x, cur);

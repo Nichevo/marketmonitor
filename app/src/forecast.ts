@@ -3,10 +3,10 @@
 // profit margin and P/E. The sums are in mm-core (forecast.rs); this only draws them.
 
 import { api } from "./api";
-import { big, esc, price } from "./fmt";
+import { big, esc, pct, price } from "./fmt";
 import type { CompanyPage, CompanyProfile, Estimate, Forecast, ForecastInputs } from "./types";
 
-const pc = (x: number | null | undefined, d = 1) => (x == null || !Number.isFinite(x) ? "—" : `${x > 0 ? "+" : ""}${(x * 100).toFixed(d)}%`);
+const pc = (x: number | null | undefined, d = 1) => pct(x == null ? null : x * 100, d);
 const plain = (x: number | null | undefined, d = 1) => (x == null || !Number.isFinite(x) ? "—" : `${(x * 100).toFixed(d)}%`);
 const tone = (x: number | null | undefined) => (x == null ? "" : x > 0 ? "up" : x < 0 ? "down" : "");
 const PERIOD: Record<string, string> = { "0q": "This quarter", "+1q": "Next quarter", "0y": "This year", "+1y": "Next year" };

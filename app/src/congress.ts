@@ -160,7 +160,7 @@ let boxTab = (localStorage.getItem("mm.cg.box") as BoxTab) || "watch";
 export async function renderCongressBox(pane: HTMLElement, symbol: string, hooks: Hooks & { full: () => void }) {
   const head = pane.querySelector<HTMLElement>(":scope > header .cg-tabs");
   if (head) {
-    head.innerHTML = ([["watch", "WATCHLIST"], ["this", symbol.length > 8 ? "THIS" : symbol], ["all", "ALL"]] as [BoxTab, string][]).map(([k, l]) => `<button class="tool ${boxTab === k ? "on" : ""}" data-t="${k}">${esc(l)}</button>`).join("");
+    head.innerHTML = ([["watch", "LIST"], ["this", symbol.length > 8 ? "THIS" : symbol], ["all", "ALL"]] as [BoxTab, string][]).map(([k, l]) => `<button class="tool ${boxTab === k ? "on" : ""}" data-t="${k}"${k === "watch" ? ` title="Shares on your watchlists"` : ""}>${esc(l)}</button>`).join("");
     head.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = (e) => { e.stopPropagation(); boxTab = b.dataset.t as BoxTab; localStorage.setItem("mm.cg.box", boxTab); renderCongressBox(pane, symbol, hooks); }));
   }
   const body = pane.querySelector<HTMLElement>(".body")!;

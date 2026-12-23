@@ -107,6 +107,6 @@ export function sorted<T>(items: T[], val: (t: T) => number | string | null, dir
   });
 }
 
-export const GROUP_LABEL: Record<Group, string> = { none: "NO GROUPS", market: "BY MARKET", sector: "BY SECTOR" };
+export const GROUP_LABEL: Record<Group, string> = { none: "GROUP", market: "BY MARKET", sector: "BY SECTOR" };
 export const groupOf = (g: Group, i: WatchInfo | undefined, unlisted: boolean): string =>
   unlisted ? "Unlisted" : g === "market" ? i?.market ?? "Other" : i?.sector ?? "Not downloaded yet";

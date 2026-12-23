@@ -214,8 +214,8 @@ function analysis(symbol: string): Analysis {
       support: lo + (last - lo) * 0.45, resistance: hi * 0.995,
       trend_line: { kind: "support", t1: d[tl].t, p1: d[tl].l, t2: d[d.length - 10].t, p2: d[d.length - 10].l, now: d[d.length - 10].l * 1.01 },
       signals: [
-        { t: d[d.length - 30].t, text: "Crossed above 50-day average", tone: 1 },
         { t: d[d.length - 8].t, text: "RSI back under 70", tone: -1 },
+        { t: d[d.length - 30].t, text: "Crossed above 50-day average", tone: 1 },
       ],
       high_52w: hi, low_52w: lo,
     },
@@ -233,7 +233,7 @@ function scan(symbols: string[]): ScanRow[] {
     const dirs = [t.short, t.medium, t.long];
     return {
       symbol: s, short: t.short, medium: t.medium, long: t.long, rsi: Number(t.rows[3].why.split(" is ")[1]),
-      from_high_pct: (last / t.high_52w - 1) * 100, from_low_pct: (last / t.low_52w - 1) * 100, latest: t.signals[1],
+      from_high_pct: (last / t.high_52w - 1) * 100, from_low_pct: (last / t.low_52w - 1) * 100, latest: t.signals[0],
       agree: dirs.every((d) => d === "Up") ? 1 : dirs.every((d) => d === "Down") ? -1 : 0,
     };
   });

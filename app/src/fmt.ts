@@ -18,7 +18,9 @@ export function price(p: number | null | undefined): string {
 
 export function pct(x: number | null | undefined, digits = 2): string {
   if (x == null || !isFinite(x)) return "—";
-  return (x > 0 ? "+" : x < 0 ? "−" : "") + Math.abs(x).toFixed(digits) + "%";
+  // Signed by what is shown: a change too small to see is 0.00%, not −0.00%.
+  const shown = Math.abs(x).toFixed(digits);
+  return (Number(shown) === 0 ? "" : x > 0 ? "+" : "−") + shown + "%";
 }
 
 export function signed(x: number | null | undefined): string {
@@ -29,8 +31,10 @@ export function signed(x: number | null | undefined): string {
 export function big(x: number | null | undefined): string {
   if (x == null || !isFinite(x)) return "—";
   const a = Math.abs(x);
-  if (a >= 1e9) return (x / 1e9).toFixed(1) + "B";
-  if (a >= 1e6) return (x / 1e6).toFixed(1) + "M";
+  // From where the smaller unit would round up to a thousand.
+  if (a >= 999.95e9) return (x / 1e12).toFixed(2) + "T";
+  if (a >= 999.95e6) return (x / 1e9).toFixed(1) + "B";
+  if (a >= 999.5e3) return (x / 1e6).toFixed(1) + "M";
   if (a >= 1e3) return (x / 1e3).toFixed(0) + "K";
   return x.toFixed(0);
 }
@@ -109,15 +113,15 @@ export function resolveSymbol(typed: string, fixed: { symbol: string; label: str
   return f ? f.symbol : t.toUpperCase().replace(/^([A-Z]{1,5})\.([AB])$/, "$1-$2");
 }
 
-/** Exchange clocks for the header. */
-export const CLOCKS: { code: string; tz: string; open: [number, number][] }[] = [
-  { code: "AKL", tz: "Pacific/Auckland", open: [[600, 1005]] },
-  { code: "SYD", tz: "Australia/Sydney", open: [[600, 960]] },
-  { code: "TYO", tz: "Asia/Tokyo", open: [[540, 690], [750, 930]] },
-  { code: "HKG", tz: "Asia/Hong_Kong", open: [[570, 720], [780, 960]] },
-  { code: "LON", tz: "Europe/London", open: [[480, 990]] },
-  { code: "FRA", tz: "Europe/Berlin", open: [[540, 1050]] },
-  { code: "NYC", tz: "America/New_York", open: [[570, 960]] },
+/** Exchange clocks for the header, each with the index whose price shows whether it is trading. */
+export const CLOCKS: { code: string; tz: string; index: string; open: [number, number][] }[] = [
+  { code: "AKL", tz: "Pacific/Auckland", index: "^NZ50", open: [[600, 1005]] },
+  { code: "SYD", tz: "Australia/Sydney", index: "^AXJO", open: [[600, 960]] },
+  { code: "TYO", tz: "Asia/Tokyo", index: "^N225", open: [[540, 690], [750, 930]] },
+  { code: "HKG", tz: "Asia/Hong_Kong", index: "^HSI", open: [[570, 720], [780, 960]] },
+  { code: "LON", tz: "Europe/London", index: "^FTSE", open: [[480, 990]] },
+  { code: "FRA", tz: "Europe/Berlin", index: "^GDAXI", open: [[540, 1050]] },
+  { code: "NYC", tz: "America/New_York", index: "^GSPC", open: [[570, 960]] },
 ];
 
 export function clock(tz: string, open: [number, number][]): { time: string; open: boolean } {
@@ -133,7 +137,7 @@ export function clock(tz: string, open: [number, number][]): { time: string; ope
 /** A dollar amount in short form: 15000 → "$15K", 1000001 → "$1M". */
 export function usdShort(x: number): string {
   const a = Math.abs(x);
-  const s = a >= 1e9 ? `${+(a / 1e9).toFixed(1)}B` : a >= 1e6 ? `${+(a / 1e6).toFixed(1)}M` : a >= 1e3 ? `${Math.round(a / 1e3)}K` : `${Math.round(a)}`;
+  const s = a >= 999.95e6 ? `${+(a / 1e9).toFixed(1)}B` : a >= 999.5e3 ? `${+(a / 1e6).toFixed(1)}M` : a >= 1e3 ? `${Math.round(a / 1e3)}K` : `${Math.round(a)}`;
   return `${x < 0 ? "-" : ""}$${s}`;
 }
 

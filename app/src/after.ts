@@ -5,7 +5,7 @@
 // the result could be chance. Past patterns, not predictions.
 
 import { api } from "./api";
-import { ago, esc } from "./fmt";
+import { ago, esc, pct } from "./fmt";
 import type { AfterPath, AfterRow, AfterStat, AfterView } from "./types";
 
 type Hooks = { openSymbol: (s: string) => void; setStatus: (m: string) => void };
@@ -24,12 +24,12 @@ const save = () => {
   localStorage.setItem("mm.af.family", A.family);
 };
 
-const pc = (x: number | null | undefined, d = 1) => (x == null || !isFinite(x) ? "—" : `${x > 0 ? "+" : ""}${(x * 100).toFixed(d)}%`);
+const pc = (x: number | null | undefined, d = 1) => pct(x == null ? null : x * 100, d);
 const tone = (x: number | null | undefined) => (x == null ? "" : x > 0 ? "up" : x < 0 ? "down" : "");
 const verdictCell = (s: AfterStat | undefined) => {
   if (!s || s.n === 0) return `<span class="muted">not yet</span>`;
   const cls = s.verdict === "better than the market" ? "up" : s.verdict === "worse than the market" ? "down" : "muted";
-  return `<span class="${cls}">${esc(s.verdict)}</span>`;
+  return `<span class="${cls}" title="${esc(s.verdict)}">${esc(s.verdict.replace(" than the market", ""))}</span>`;
 };
 /** A median cell, faded when there are too few cases or no clear link. */
 const medCell = (s: AfterStat | undefined) => {

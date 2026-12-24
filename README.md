@@ -11,6 +11,9 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Chart studio**: 1D to MAX (back to the first trading day Yahoo has), candles / line / area,
   20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale, support and
   resistance, the computed trend line, signal markers, and your own trend lines and levels.
+- **Charts in NZ dollars** (NZ$ on the chart studio, G2 and the graph wall, or `NZD`): a share or index
+  from abroad with each bar at the exchange rate of its own time, and the change split into what the
+  share did and what its currency did. Yahoo's exchange rates start in December 2003.
 - **Forecasts** (FORECAST on the chart studio): lines for where a share might go, each switched on or
   off: a likely range from how jumpy it is (GARCH), the recent trend, long-run growth, a pull back to
   its average, what followed similar past stretches, their average, analysts' targets and option

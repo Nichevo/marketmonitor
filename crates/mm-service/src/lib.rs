@@ -4,6 +4,7 @@
 //! - [`defaults`]: the market and macro symbols every install watches.
 //! - [`charts`]: chart data for a range, with indicators (pure, tested).
 //! - [`ahead`]: forecast lines for a chart, and how each did on the past.
+//! - [`athome`]: charts and trend reads in NZ dollars.
 //! - [`scan`]: the trend scanner and movers (pure, tested).
 //! - [`calendar`]: the economic and company calendar and chart event markers.
 //! - [`alerts`]: which moves are worth a notification (pure, tested).
@@ -20,6 +21,7 @@ pub mod ahead;
 pub mod alerts;
 pub mod announcements;
 pub mod around;
+pub mod athome;
 pub mod dock;
 pub mod backups;
 pub mod calendar;

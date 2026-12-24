@@ -27,7 +27,7 @@ import { justRestored, keepLayout, renderBackups } from "./backups";
 import { renderUpdates, watchUpdates } from "./updates";
 import { renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, stoppedMark, tone } from "./fmt";
-import type { Alert, Analysis, Announced, AppInfo, CalEvent, Fixed, Found, Light, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
+import type { Abroad, Alert, Analysis, Announced, AppInfo, CalEvent, Fixed, Found, Light, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
 import { drawLight, renderUpkeep } from "./upkeep";
 import type { TapeItem, WatchInfo } from "./types";
@@ -49,6 +49,10 @@ const S = {
   winfo: new Map<string, WatchInfo>(),
   symbol: localStorage.getItem("mm.symbol") ?? "^NZ50",
   range: localStorage.getItem("mm.range") ?? "1Y",
+  /** Charts in NZ dollars, where the share trades in something else. */
+  nzd: localStorage.getItem("mm.nzd") === "1",
+  /** What the exchange rate did to the chart shown. */
+  abroad: null as (Abroad & { symbol: string }) | null,
   analysis: null as Analysis | null,
   view: "work" as View,
   wallRange: localStorage.getItem("mm.wallRange") ?? "1D",
@@ -198,7 +202,8 @@ export async function startTerminal(root: HTMLElement) {
     onQuotes();
   });
   on<string>("history", (sym) => {
-    if (sym === S.symbol) loadSymbol(S.symbol, false);
+    // Newer prices, or newer exchange rates for a chart in NZ dollars.
+    if (sym === S.symbol || (S.nzd && S.abroad && sym === `${S.abroad.currency}NZD=X`)) loadSymbol(S.symbol, false);
   });
   on<string>("status", (m) => setStatus(m));
   on<Alert>("alert", alertToast);
@@ -481,6 +486,8 @@ function renderWork(el: HTMLElement) {
         ${RANGES.map((r) => `<button class="tool rg" data-r="${r}">${r}</button>`).join("")}
         <button class="tool" id="st-tools" title="Show or hide the chart's other buttons, which make room for the chart when it is short">TOOLS</button>
         <span class="sep"></span>
+        <button class="tool nzd" id="st-nzd">NZ$</button>
+        <span class="sep"></span>
         <button class="tool sty" data-s="candles">CANDLE</button><button class="tool sty" data-s="line">LINE</button><button class="tool sty" data-s="area">AREA</button>
         <span class="sep"></span>
         ${(["sma20", "sma50", "sma200", "kal", "mkt", "bb", "vol", "rsi", "macd", "sr", "trend", "sig", "log", "ev", "news", "cong"] as (keyof Overlays)[]).map((k) => `<button class="tool ov" data-o="${k}" ${k === "ev" ? `title="Results, dividends, splits, annual reports, and the big releases and rate decisions for this market"` : k === "news" ? `title="News stories from Newsdesk"` : k === "cong" ? `title="US Congress members' trades in this share (▲C bought, ▼C sold; daily and longer charts)"` : k === "mkt" ? `title="The S&amp;P 500 (or the home market: Settings) drawn from the share's price at the left edge: share above the line = ahead of the market since then. Daily and longer charts"` : k === "kal" ? `title="Kalman trend: a smooth trend line that follows the price with less lag than a moving average"` : ""}>${{ sma20: "MA20", sma50: "MA50", sma200: "MA200", kal: "KALMAN", mkt: "VS MKT", bb: "BOLL", vol: "VOL", rsi: "RSI", macd: "MACD", sr: "S/R", trend: "TREND", sig: "SIGNALS", log: "LOG", ev: "EVENTS", news: "NEWS DOTS", cong: "CONGRESS" }[k]}</button>`).join("")}
@@ -496,7 +503,7 @@ function renderWork(el: HTMLElement) {
     </div>
     <div class="bottom" style="grid-area:b">
     <section class="pane" id="p-read">
-      <header><span class="code">TR</span><span class="title">TREND READ</span><span class="sp"></span><span class="code">LV</span><span class="title">LONG VIEW</span></header>
+      <header><span class="code">TR</span><span class="title">TREND READ</span><span class="nzd-tag"></span><span class="sp"></span><span class="code">LV</span><span class="title">LONG VIEW</span></header>
       <div class="body"></div>
     </section>
     <section class="pane" id="p-news">
@@ -574,6 +581,8 @@ function renderWork(el: HTMLElement) {
     box.classList.toggle("short", h < 480);
     box.classList.toggle("tiny", h < 300);
   }).observe(box);
+  $("#st-nzd").onclick = () => toggleNzd();
+  drawNzd();
   $("#dr-line").onclick = () => studio!.startDrawing("line");
   $("#dr-h").onclick = () => studio!.startDrawing("hline");
   $("#dr-clear").onclick = () => studio!.clearDrawings();
@@ -582,7 +591,7 @@ function renderWork(el: HTMLElement) {
   $("#nw-full").onclick = () => show("news");
   $("#st-fc").onclick = () => toggleForecast();
   $("#fa-full").onclick = () => show("acc");
-  mountForecast({ symbol: () => S.symbol, range: () => S.range, draw: (f) => studio?.setForecast(f), setStatus, full: () => { setScope(S.symbol); show("acc"); } });
+  mountForecast({ symbol: () => S.symbol, range: () => S.range, draw: (f) => studio?.setForecast(f), drawn: () => studio?.drawn() ?? null, setStatus, full: () => { setScope(S.symbol); show("acc"); } });
   $("#cg-full").onclick = () => show("cong");
   renderWatchlist();
   renderMarkets();
@@ -927,6 +936,25 @@ function toggleG2(on = !g2State().on, symbol?: string) {
   if (S.view === "work") show("work");
 }
 
+/** Charts in NZ dollars, or in the money each share trades in. */
+function toggleNzd() {
+  S.nzd = !S.nzd;
+  localStorage.setItem("mm.nzd", S.nzd ? "1" : "0");
+  drawNzd();
+  if (S.view === "work") loadSymbol(S.symbol, false);
+  else if (S.view === "wall") renderWall();
+  else setStatus(S.nzd ? "Charts are in NZ dollars" : "Charts are in the money each share trades in");
+}
+
+/** The NZ$ button: faded when this one can't be, or already is. */
+function drawNzd(asIs?: string | null) {
+  const b = document.querySelector<HTMLButtonElement>("#st-nzd");
+  if (!b) return;
+  b.classList.toggle("on", S.nzd);
+  b.classList.toggle("idle", S.nzd && !!asIs);
+  b.title = S.nzd && asIs ? `${asIs}, so this chart stays as it is` : "The chart and the trend read in NZ dollars, each bar at the exchange rate of its own time: what the share did for you (NZD)";
+}
+
 function setRange(r: string) {
   S.range = r;
   localStorage.setItem("mm.range", r);
@@ -942,9 +970,10 @@ async function loadMore() {
   const seq = ++loadSeq, sym = S.symbol, r = order[i + 1];
   setStatus(`Loading older ${sym} history (${r})…`);
   try {
-    const [chart, an] = await Promise.all([api.chart(sym, r), api.analysis(sym).catch(() => null)]);
+    const [chart, an] = await Promise.all([api.chart(sym, r, S.nzd), api.analysis(sym, S.nzd).catch(() => null)]);
     if (seq !== loadSeq || !studio || sym !== S.symbol) return;
     S.range = r;
+    S.abroad = chart.abroad ? { ...chart.abroad, symbol: sym } : null;
     localStorage.setItem("mm.range", r);
     document.querySelectorAll<HTMLButtonElement>(".rg").forEach((b) => b.classList.toggle("on", b.dataset.r === r));
     S.analysis = an;
@@ -952,7 +981,7 @@ async function loadMore() {
     loadForecast();
     renderQuoteHead(chart.change_pct);
     loadEvents(sym);
-    setStatus(`${sym} · ${chart.bars.length} bars of ${chart.bar_label} (${r}; drag further left for more)`);
+    setStatus(`${sym} · ${chart.bars.length} bars of ${chart.bar_label} (${r}; ${chart.abroad?.from ? firstRate(chart.abroad) : "drag further left for more"})`);
   } catch (e) {
     setStatus(`Could not load more of ${sym}: ${e}`);
   }
@@ -969,8 +998,10 @@ async function loadSymbol(sym: string, fit: boolean) {
   setStatus(`Loading ${sym} ${S.range}…`);
   drawCongressBox(sym);
   try {
-    const [chart, an] = await Promise.all([api.chart(sym, S.range), api.analysis(sym).catch(() => null)]);
+    const [chart, an] = await Promise.all([api.chart(sym, S.range, S.nzd), api.analysis(sym, S.nzd).catch(() => null)]);
     if (seq !== loadSeq || !studio) return;
+    S.abroad = chart.abroad ? { ...chart.abroad, symbol: sym } : null;
+    drawNzd(chart.as_is);
     S.analysis = an;
     if (fit) studio.setData(chart, an);
     else { studio.setData(chart, an); }
@@ -981,11 +1012,14 @@ async function loadSymbol(sym: string, fit: boolean) {
     loadEvents(sym);
     const np = document.querySelector<HTMLElement>("#p-news");
     if (np) renderNewsPane(np, sym, openSymbol);
-    setStatus(chart.bars.length ? `${sym} · ${chart.bars.length} bars of ${chart.bar_label}` : `No prices found for ${sym}. Check the symbol (try SEARCH ${sym}).`);
+    setStatus(chart.bars.length ? `${sym} · ${chart.bars.length} bars of ${chart.bar_label}${chart.abroad ? ` in NZ dollars${chart.abroad.from ? ` (${firstRate(chart.abroad)})` : ""}` : chart.as_is ? ` · NZ$: ${chart.as_is}` : ""}` : `No prices found for ${sym}. Check the symbol (try SEARCH ${sym}).`);
   } catch (e) {
     setStatus(`Could not load ${sym}: ${e}`);
   }
 }
+
+/** Yahoo's exchange rates don't go back as far as many shares do. */
+const firstRate = (a: Abroad) => `the exchange rates start in ${new Date(a.from! * 1000).toLocaleDateString("en-NZ", { month: "long", year: "numeric" })}`;
 
 /** Years of events and days of news to ask for, by chart range. */
 function eventSpan(range: string): [number, number] {
@@ -1060,10 +1094,13 @@ function renderQuoteHead(rangeChange?: number | null) {
   const rc = rangeChange !== undefined ? rangeChange : (el.dataset.rc ? Number(el.dataset.rc) : null);
   if (rangeChange !== undefined) el.dataset.rc = rangeChange == null ? "" : String(rangeChange);
   const a = S.analysis?.symbol === S.symbol ? S.analysis : null;
+  const ab = S.nzd && S.abroad?.symbol === S.symbol ? S.abroad : null;
+  // What the share did, what its currency did, and the two together.
+  const both = ab ? ` in NZ$ <span class="nzd-split" title="The share's change in its own currency, and that currency's change against the NZ dollar. Together they make the change in NZ dollars">share <span class="${tone(ab.own_pct)}">${pct(ab.own_pct)}</span>, ${esc(ab.currency)} <span class="${tone(ab.rate_pct)}">${pct(ab.rate_pct)}</span></span>` : "";
   el.innerHTML = `<span class="s">${esc(S.symbol)}</span><span class="n">${esc(label(S.symbol))}</span>
     <span class="p">${price(q?.price)}</span>${stoppedMark(q) || `<span class="${tone(c)}">${q?.prev_close && q?.price != null ? (c! >= 0 ? "▲ " : "▼ ") + price(Math.abs(q.price - q.prev_close)) : ""} ${pct(c)}</span>`}
-    <span class="muted">${esc(q?.currency ?? "")}</span>
-    <span class="muted">${S.range} <span class="${tone(rc)}">${pct(rc)}</span></span>
+    <span class="muted">${esc(q?.currency ?? "")}${ab && q?.price != null ? ` = <b class="nzd-now">NZ$${price(q.price * ab.each)}</b>` : ""}</span>
+    <span class="muted">${S.range} <span class="${tone(rc)}">${pct(rc)}</span>${both}</span>
     <span class="muted">day ${price(q?.day_low)}–${price(q?.day_high)}</span>
     <span class="muted">vol ${big(q?.volume)}${a?.avg_volume ? ` (avg ${big(a.avg_volume)})` : ""}</span>
     ${a ? `<span><span class="dot ${a.open ? "open" : ""}"></span> ${esc(a.exchange)} ${a.open ? "open" : "closed"}</span>` : ""}
@@ -1074,6 +1111,7 @@ function renderRead() {
   const p = document.querySelector<HTMLElement>("#p-read .body");
   if (!p) return;
   const a = S.analysis;
+  document.querySelector("#p-read .nzd-tag")!.textContent = a?.in_home ? "in NZ$" : "";
   if (!a) { p.innerHTML = `<div class="empty">No analysis yet.</div>`; return; }
   const t = a.trend;
   const returns = `<div class="returns">${a.returns.map(([k, v]) => `<div><small>${k}</small><span class="${tone(v)}">${pct(v, 1)}</span></div>`).join("")}</div>`;
@@ -1128,33 +1166,41 @@ async function renderWall() {
     <span class="sep" style="width:1px;height:16px;background:var(--line)"></span>
     <button class="tool ws ${S.wallSet === "all" ? "on" : ""}" data-w="all">ALL</button>
     ${sets.map((s) => `<button class="tool ws ${S.wallSet === s[0] ? "on" : ""}" data-w="${s[0]}">${esc(s[1].toUpperCase())}</button>`).join("")}
+    <span class="sep" style="width:1px;height:16px;background:var(--line)"></span>
+    <button class="tool wn ${S.nzd ? "on" : ""}" title="The charts and their changes in NZ dollars (NZD)">NZ$</button>
     <span class="muted" style="margin-left:8px">Click a chart to open it in the studio.</span></div>`;
   const syms = [...new Set(chosen.flatMap((s) => s[2]))];
   let series: Record<string, [number, number][]> = {};
   let base: Record<string, number | null> = {};
-  if (S.wallRange === "1D") {
+  const home = new Map<string, Abroad>();
+  if (S.wallRange === "1D" && !S.nzd) {
     series = S.sparks;
     syms.forEach((s) => (base[s] = S.quotes.get(s)?.prev_close ?? null));
     const missing = syms.filter((s) => !series[s]);
     if (missing.length) Object.assign(series, await api.sparklines(missing));
   } else {
-    const charts = await Promise.all(syms.map((s) => api.chart(s, S.wallRange).catch(() => null)));
+    const charts = await Promise.all(syms.map((s) => api.chart(s, S.wallRange, S.nzd).catch(() => null)));
     charts.forEach((c, i) => {
       if (!c) return;
       series[syms[i]] = c.bars.map((b) => [b.t, b.c]);
       base[syms[i]] = c.bars[0]?.o ?? null;
+      if (c.abroad) home.set(syms[i], c.abroad);
+      // A day counts from the close before it.
+      const last = c.bars[c.bars.length - 1];
+      if (S.wallRange === "1D" && last && c.change_pct != null) base[syms[i]] = last.c / (1 + c.change_pct / 100);
     });
   }
   const card = (s: string) => {
     const q = S.quotes.get(s);
     const pts = series[s] ?? [];
     const b = base[s];
-    const c = S.wallRange === "1D" ? change(q) : pts.length && b ? (pts[pts.length - 1][1] / b - 1) * 100 : null;
+    const c = S.wallRange === "1D" && !S.nzd ? change(q) : pts.length && b ? (pts[pts.length - 1][1] / b - 1) * 100 : null;
     return `<div class="card" data-s="${esc(s)}"><div class="row"><b>${esc(label(s))}</b><span class="${tone(c)}">${pct(c)}</span></div>
-      <div class="row muted"><span>${esc(s)}</span><span>${price(q?.price)}</span></div>${miniChart(pts, { w: size[0], h: size[1], base: b, labels: true })}</div>`;
+      <div class="row muted"><span>${esc(s)}</span><span>${home.has(s) && q?.price != null ? `NZ$${price(q.price * home.get(s)!.each)}` : price(q?.price)}</span></div>${miniChart(pts, { w: size[0], h: size[1], base: b, labels: true })}</div>`;
   };
   el.innerHTML = bar + chosen.map(([, name, list]) => (list.length ? `<h3>${esc(name)}</h3><div class="wall-grid">${list.map(card).join("")}</div>` : "")).join("");
   el.querySelectorAll<HTMLButtonElement>(".wz").forEach((b) => (b.onclick = () => { localStorage.setItem("mm.wallSize", b.dataset.z!); renderWall(); }));
+  el.querySelector<HTMLButtonElement>(".wn")!.onclick = toggleNzd;
   el.querySelectorAll<HTMLButtonElement>(".wr").forEach((b) => (b.onclick = () => { S.wallRange = b.dataset.r!; localStorage.setItem("mm.wallRange", S.wallRange); renderWall(); }));
   el.querySelectorAll<HTMLButtonElement>(".ws").forEach((b) => (b.onclick = () => { S.wallSet = b.dataset.w!; localStorage.setItem("mm.wallSet", S.wallSet); renderWall(); }));
   el.querySelectorAll<HTMLElement>(".card").forEach((c) => (c.onclick = () => openSymbol(c.dataset.s!)));
@@ -1346,6 +1392,7 @@ function renderHelp(el: HTMLElement) {
     ["MIX", "Suggested mixes of the shares in a list: equal, by market value, least risk, Black-Litterman with your views"],
     ["BLOCKS", "Turn workspace blocks on and off and choose where each sits: left, middle, bottom or right (also the BLOCKS button on the chart studio). Or drag a block by its title bar"],
     ["G2", "A second chart under the chart studio; G2 NVDA opens NVDA in it"],
+    ["NZD", "Charts in NZ dollars, or back to the money each share trades in (also the NZ$ button)"],
     ["KALMAN, VSM", "Chart lines: Kalman trend; the S&P 500 drawn from the share's price at the left edge"],
     ["FORECAST", "Forecast lines on the chart, on or off; FORECAST WEEKLY shows the one saved for this week"],
     ["ACCURACY / ACCURACY NVDA", "Every saved weekly forecast and how it did, for all shares or one"],
@@ -1358,6 +1405,7 @@ function renderHelp(el: HTMLElement) {
     <p>Type in the command line at the top (press <code>/</code> to jump there), then Enter. Or press ☰ ALL SCREENS (Ctrl+K) and pick a page by what it is for. Arrow keys recall earlier commands.</p>
     <table>${rows.map(([c, d]) => `<tr><td><code>${esc(c)}</code></td><td>${esc(d)}</td></tr>`).join("")}</table>
     <p><b>Chart studio.</b> Ranges go back to the first trading day Yahoo has. Candles, line or area; 20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale. S/R draws the support (S1) and resistance (R1) found from recent swing lows and highs, TREND the line through the latest swing points, SIGNALS marks crosses and RSI turns. Draw your own trend lines and levels with ╱ LINE and ― LEVEL; they are kept per symbol. The trend read under the chart explains each call.</p>
+    <p><b>In NZ dollars.</b> NZ$ on the chart studio, on G2 and on the graph wall turns a share or index from abroad into NZ dollars, each bar at the exchange rate of its own time, so the chart shows what it really did for you. The line above the chart splits the change in two: what the share did, and what its currency did against the NZ dollar. The averages, the S&amp;P 500 line, the forecast and the trend read are then in NZ dollars too; lines and levels you draw are kept apart from those on the other chart. Yahoo's exchange rates start in December 2003, so MAX starts there. Shares that trade in NZ dollars stay as they are, and so do exchange rates, yields and the VIX.</p>
     <p><b>Forecasts.</b> FORECAST on the chart studio draws where a share might go, on any chart; switch each method on or off. AHEAD sets how far: up to a week on 1D and a month on 5D and 1M. 1D on AUTO shows only the likely range for the rest of the day, as the methods say nothing useful about one day. LIKELY RANGE says how far, not which way: the price should end inside the lighter band four times in five. TREND carries on the recent pace, GROWTH the long-run one, PULL BACK goes back to the last year's average, LOOK-ALIKES shows what followed the past stretches most like this one, AVERAGE is the average of those four, ANALYSTS heads for their price target and OPTIONS shows the move option prices expect (US shares). HOW GOOD? tries each on the share's own past, against simply saying the price won't move. NEW is worked out from the latest price; WEEKLY is the forecast of the week, saved before it began and never changed, with what happened over it. The FORECASTS box and the ACCURACY page keep the score for one share, the watchlist, a market's members or everything, measured after the week's first day, third day or at its end: ● was saved ahead, ○ was worked out afterwards from the prices known then. Past patterns, not advice.</p>
     <p><b>Calendar (F10).</b> A month at a glance: central bank decisions (highlighted), data releases with forecast, previous and actual figures, public holidays (hatched), and results and dividend dates for the companies in your watchlists. Times and dates are New Zealand time, so US releases show on the NZ morning they land. Results come within a few minutes of each release, with the forecast beside them; "was" marks a figure that has been changed since it was first published. Filter by economy and impact: MORE has another twenty economies, from Germany to Brazil, showing their high-impact releases only unless you untick that. Click a day for the details, a release for its past results and forecasts (with the long history where the Economy page has it), or double-click a company to chart it.</p>
     <p><b>Company (DES).</b> Press CO on the chart, right-click a share, or type <code>DES NVDA</code>. What the company does, its staff and leaders; size and value (market value, P/E, yield, price to book, beta, 52-week range); analysts' view and target; who owns it; figures by year or quarter (revenue, margins, profit, free cash flow, cash, debt, equity, shares) with growth; next results and ex-dividend dates, recent results against forecast, dividends, reports filed, and its Newsdesk stories. Details come from Yahoo Finance, saved for a day (REFRESH downloads again).</p>
@@ -1570,6 +1618,7 @@ async function run(raw: string) {
         return setStatus(p ? `Unpinned ${p.symbol}` : "Not pinned");
       }
       case "SEARCH": case "?": return await search(arg);
+      case "NZD": case "NZ$": return toggleNzd();
     }
     if (OVERLAY_WORDS[word] && studio) {
       const k = OVERLAY_WORDS[word];

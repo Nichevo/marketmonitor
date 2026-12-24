@@ -8,7 +8,7 @@ import {
 } from "lightweight-charts";
 import { F, METHODS, Shade } from "./ahead";
 import type { Analysis, Announced, CalEvent, ChartData, ChartForecast, CongressTrade, Story } from "./types";
-import { amountRange, esc, pct, price } from "./fmt";
+import { amountRange, esc, pct, price, rate } from "./fmt";
 
 const C = {
   up: "#0a7a3d", down: "#c2410c", text: "#14171a", muted: "#5b6470", grid: "#eceee9", line: "#d0d4cc",
@@ -63,6 +63,7 @@ export function onePerTime(d: ChartData): ChartData {
   return {
     ...d, bars: cut(d.bars), sma20: cut(d.sma20), sma50: cut(d.sma50), sma200: cut(d.sma200), kalman: cut(d.kalman),
     bands: cut(d.bands), rsi: cut(d.rsi), macd: cut(d.macd), market: d.market && cut(d.market),
+    abroad: d.abroad && { ...d.abroad, rates: cut(d.abroad.rates) },
   };
 }
 
@@ -200,7 +201,7 @@ export class Studio {
   /** Forecast lines to draw after the last bar, or a saved week's over its own days. When the
    *  latest bars are in view, the view makes room for them (and takes it back). */
   setForecast(f: ChartForecast | null) {
-    this.fc = f?.paths.length ? f : null;
+    this.fc = f?.paths.length ? this.atHome(f) : null;
     this.render(true);
     const d = this.data;
     if (!d?.bars.length) return;
@@ -226,6 +227,29 @@ export class Studio {
       const r = ts.getVisibleLogicalRange();
       if (this.data === d && r && r.to >= n - 2) ts.setVisibleLogicalRange({ from: r.from, to: n - 1 + room + (room ? 1 : 4) });
     });
+  }
+
+  /** The forecast as it is drawn. */
+  drawn(): ChartForecast | null {
+    return this.fc;
+  }
+
+  /** A forecast in the chart's money. On a chart in NZ dollars each point counts at the exchange
+   *  rate of its day, and those still to come at the latest one. */
+  private atHome(f: ChartForecast): ChartForecast {
+    const d = this.data, a = d?.abroad, now = a?.rates[a.rates.length - 1];
+    if (!d || !a || !now) return f;
+    const intra = this.intraday(), bars = d.bars.map((b) => toTime(b.t, intra) as number);
+    const on = (t: number) => {
+      const next = bars.findIndex((x) => x > t);
+      return ((next < 0 ? now : a.rates[Math.max(0, next - 1)]) ?? now) * (a.each / now);
+    };
+    const times = intra ? f.times.map((t) => toTime(t, true) as number) : f.days.map((x) => x * 86400);
+    const at = times.map(on);
+    const turn = (v: number[]) => v.map((x, i) => x * at[i]);
+    // Within the day it starts from the bar before its first one.
+    const start = f.start * (intra ? on((times[0] ?? Infinity) - 1) : on(f.start_day * 86400));
+    return { ...f, start, paths: f.paths.map((p) => ({ ...p, mid: turn(p.mid), low: turn(p.low), high: turn(p.high), low50: turn(p.low50), high50: turn(p.high50) })) };
   }
 
   /** The chart times of the forecast's points: dates, or bars on charts within the day. */
@@ -525,8 +549,9 @@ export class Studio {
   }
 
   // ── Drawings, kept per symbol on this computer ──────────────────────────
+  /** A level in US dollars isn't one in NZ dollars, so a chart in each has its own drawings. */
   private key() {
-    return `mm.draw.${this.data?.symbol ?? ""}`;
+    return `mm.draw.${this.data?.symbol ?? ""}${this.data?.abroad ? ".NZD" : ""}`;
   }
   private drawings(): Drawn[] {
     try { return JSON.parse(localStorage.getItem(this.key()) ?? "[]"); } catch { return []; }
@@ -615,6 +640,7 @@ export class Studio {
       `<span>O ${price(b.o)}</span><span>H ${price(b.h)}</span><span>L ${price(b.l)}</span><span>C <b>${price(b.c)}</b></span>`,
       `<span class="${chg >= 0 ? "up" : "down"}">${pct(chg)}</span>`,
     ];
+    if (d.abroad) parts.push(`<span class="muted" title="Prices are in NZ dollars, each bar at the exchange rate of its own time">1 ${esc(d.abroad.currency)} = NZ$${rate(d.abroad.rates[i])}</span>`);
     if (this.ov.sma20) parts.push(`<span style="color:${C.blue}">MA20 ${v(d.sma20)}</span>`);
     if (this.ov.sma50) parts.push(`<span style="color:${C.amber}">MA50 ${v(d.sma50)}</span>`);
     if (this.ov.sma200) parts.push(`<span style="color:${C.purple}">MA200 ${v(d.sma200)}</span>`);

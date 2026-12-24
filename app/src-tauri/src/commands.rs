@@ -107,8 +107,8 @@ pub async fn quotes(st: St<'_>) -> Res<Vec<Quote>> {
 
 /// Gets a share's prices ready to draw. Waits only when part of its history was never
 /// downloaded; otherwise what is saved is drawn at once and the newest bars follow.
-async fn have_history(app: &AppHandle, st: &AppState, symbol: &str) {
-    match st.svc.open_symbol(symbol) {
+async fn have_history(app: &AppHandle, st: &AppState, symbol: &str, need: Need) {
+    match need {
         Need::Nothing => {}
         Need::Download => {
             let _ = st.svc.ensure_history(symbol).await;
@@ -125,10 +125,26 @@ async fn have_history(app: &AppHandle, st: &AppState, symbol: &str) {
 }
 
 #[tauri::command]
-pub async fn chart(app: AppHandle, st: St<'_>, symbol: String, range: String) -> Res<ChartData> {
+pub async fn chart(app: AppHandle, st: St<'_>, symbol: String, range: String, home: Option<bool>) -> Res<ChartData> {
     let r = Range::parse(&range).ok_or_else(|| format!("unknown range {range}"))?;
-    have_history(&app, &st, &symbol).await;
-    st.svc.chart(&symbol, r, chrono::Utc::now()).map_err(e)
+    let home = home == Some(true);
+    have_history(&app, &st, &symbol, st.svc.open_symbol(&symbol)).await;
+    if home {
+        have_rates(&app, &st, &symbol).await;
+        have_rates(&app, &st, st.svc.chart_market(&symbol)).await;
+    }
+    st.svc.chart_in(&symbol, r, chrono::Utc::now(), home).map_err(e)
+}
+
+/// The exchange rates that turn a symbol's prices into NZ dollars. Twice, as the first lot can
+/// show that others are needed.
+async fn have_rates(app: &AppHandle, st: &AppState, symbol: &str) {
+    st.svc.learn_currency(symbol).await;
+    for _ in 0..2 {
+        for r in st.svc.rates_needed(symbol) {
+            have_history(app, st, &r, st.svc.history_need(&r)).await;
+        }
+    }
 }
 
 /// New forecast lines for a chart, from the latest close.
@@ -153,11 +169,16 @@ pub async fn forecast_scores(st: St<'_>, scope: String, ahead_only: bool, days: 
 }
 
 #[tauri::command]
-pub async fn analysis(app: AppHandle, st: St<'_>, symbol: String) -> Res<Analysis> {
-    have_history(&app, &st, &symbol).await;
+pub async fn analysis(app: AppHandle, st: St<'_>, symbol: String, home: Option<bool>) -> Res<Analysis> {
+    let home = home == Some(true);
+    have_history(&app, &st, &symbol, st.svc.open_symbol(&symbol)).await;
     let bench = mm_service::defaults::benchmark_for(&symbol);
-    have_history(&app, &st, bench).await;
-    st.svc.analysis(&symbol).map_err(e)
+    have_history(&app, &st, bench, st.svc.open_symbol(bench)).await;
+    if home {
+        have_rates(&app, &st, &symbol).await;
+        have_rates(&app, &st, bench).await;
+    }
+    st.svc.analysis(&symbol, home).map_err(e)
 }
 
 #[tauri::command]

@@ -120,15 +120,34 @@ function rsi(x: number[], n = 14) {
   return out;
 }
 
-function chart(symbol: string, range: string): ChartData {
+/** Made-up NZ dollars for one US or Australian dollar. */
+const demoRate = (currency: string, t: number) => { const y = (t - NOW) / (365 * 86400); return currency === "AUD" ? 1.12 + 0.03 * Math.sin(y * 2.1) : 1.68 + 0.01 * y + 0.06 * Math.sin(y * 3.3); };
+const demoCurrency = (symbol: string) => (symbol.endsWith(".NZ") || symbol === "^NZ50" ? "NZD" : symbol.endsWith(".AX") || symbol === "^AXJO" ? "AUD" : "USD");
+const demoStays = (symbol: string) => (/=X$|^\^(VIX|TNX|FVX|TYX|IRX)$|^DX-Y/.test(symbol) ? "This isn't an amount of money" : demoCurrency(symbol) === "NZD" ? "It trades in NZ dollars" : null);
+const atHome = (symbol: string, bars: Bar[]): Bar[] => bars.map((b) => { const r = demoRate(demoCurrency(symbol), b.t); return { ...b, o: b.o * r, h: b.h * r, l: b.l * r, c: b.c * r }; });
+
+function chart(symbol: string, range: string, home = false): ChartData {
+  if (!home) return chartOf(symbol, range, (b) => b);
+  const stays = demoStays(symbol);
+  if (stays) return { ...chartOf(symbol, range, (b) => b), as_is: stays };
+  const own = chartOf(symbol, range, (b) => b), c = chartOf(symbol, range, (b) => atHome(symbol, b));
+  const rates = c.bars.map((b, i) => b.c / own.bars[i].c), own_pct = own.change_pct!;
+  const m = c.market && chart("^GSPC", range, true).bars.map((b) => b.c);
+  return {
+    ...c, market: m, market_name: m ? "S&P 500 in NZ$" : c.market_name,
+    abroad: { currency: demoCurrency(symbol), rates, each: rates[rates.length - 1], own_pct, rate_pct: ((1 + c.change_pct! / 100) / (1 + own_pct / 100) - 1) * 100, from: range === "MAX" ? c.bars[0].t : null },
+  };
+}
+
+function chartOf(symbol: string, range: string, money: (b: Bar[]) => Bar[]): ChartData {
   let bars: Bar[];
   let warm: Bar[];
-  const d = daily(symbol);
+  const d = money(daily(symbol));
   const days: Record<string, number> = { "3M": 63, "6M": 126, YTD: 240, "1Y": 252, "5Y": 1260 };
   let start = 0;
-  if (range === "1D") { warm = intraday(symbol, 3, 300); start = warm.length - Math.round(6.5 * 12); }
-  else if (range === "5D") { warm = intraday(symbol, 8, 900); start = warm.length - 5 * 26; }
-  else if (range === "1M") { warm = intraday(symbol, 60, 3600); start = warm.length - 22 * 7; }
+  if (range === "1D") { warm = money(intraday(symbol, 3, 300)); start = warm.length - Math.round(6.5 * 12); }
+  else if (range === "5D") { warm = money(intraday(symbol, 8, 900)); start = warm.length - 5 * 26; }
+  else if (range === "1M") { warm = money(intraday(symbol, 60, 3600)); start = warm.length - 22 * 7; }
   else if (range === "10Y" || range === "20Y") {
     const w: Bar[] = [];
     for (let i = 0; i < d.length; i += 5) {
@@ -190,8 +209,9 @@ function dirOf(c: number[], n: number): "Up" | "Down" | "Sideways" {
   return s > 0.3 ? "Up" : s < -0.3 ? "Down" : "Sideways";
 }
 
-function analysis(symbol: string): Analysis {
-  const d = daily(symbol);
+function analysis(symbol: string, home = false): Analysis {
+  const in_home = home && !demoStays(symbol);
+  const d = in_home ? atHome(symbol, daily(symbol)) : daily(symbol);
   const c = d.map((b) => b.c);
   const last = c[c.length - 1];
   const y = d.slice(-252);
@@ -201,7 +221,7 @@ function analysis(symbol: string): Analysis {
   const ret = (n: number) => (last / c[c.length - 1 - n] - 1) * 100;
   const tl = d.length - 120;
   return {
-    symbol, label: null, quote: quote(symbol), exchange: symbol.endsWith(".NZ") ? "NZX" : "New York", open: true, benchmark: symbol.endsWith(".NZ") ? "NZX 50" : "S&P 500",
+    symbol, label: null, in_home, quote: quote(symbol), exchange: symbol.endsWith(".NZ") ? "NZX" : "New York", open: true, benchmark: symbol.endsWith(".NZ") ? "NZX 50" : "S&P 500",
     trend: {
       short: dirOf(c, 20), medium: dirOf(c, 50), long: dirOf(c, 200),
       rows: [
@@ -315,8 +335,8 @@ async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "open_main": case "ticker_menu": case "hide_strip": return;
     // Nothing to do in the demo.
     case "add_report": case "delete_report": case "open_report_file": case "read_report": case "close_pinned": case "pinned_on_top": case "quit_app": case "refresh_now": case "redownload": case "clear_downloads": return null;
-    case "chart": return chart(a.symbol, a.range);
-    case "analysis": return analysis(a.symbol);
+    case "chart": return chart(a.symbol, a.range, a.home);
+    case "analysis": return analysis(a.symbol, a.home);
     case "scanner": return scan(a.symbols);
     case "movers": {
       const q = (a.symbols as string[]).map(quote).filter((x) => !x.stopped).map((x) => ({ x, c: (x.price! / x.prev_close! - 1) * 100 })).sort((p, q) => q.c - p.c);

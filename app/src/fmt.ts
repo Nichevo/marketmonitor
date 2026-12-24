@@ -16,6 +16,11 @@ export function price(p: number | null | undefined): string {
   return p.toLocaleString("en-NZ", { minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
+/** An exchange rate, where the second decimal is a lot. */
+export function rate(x: number | null | undefined): string {
+  return x == null || !isFinite(x) ? "—" : x.toLocaleString("en-NZ", { minimumSignificantDigits: 4, maximumSignificantDigits: 4 });
+}
+
 export function pct(x: number | null | undefined, digits = 2): string {
   if (x == null || !isFinite(x)) return "—";
   // Signed by what is shown: a change too small to see is 0.00%, not −0.00%.

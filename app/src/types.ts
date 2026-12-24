@@ -58,7 +58,14 @@ export interface ChartData {
   change_pct: number | null;
   high: number | null;
   low: number | null;
+  /** Set when the chart was turned into NZ dollars. */
+  abroad?: Abroad | null;
+  /** NZ dollars were asked for, but it stays as it is: why. */
+  as_is?: string | null;
 }
+/** The currency a chart came from: NZ dollars for one of it as of each bar, and for one of the
+ *  price's own units (a penny) now; the change in its own currency, and that currency's own. */
+export interface Abroad { currency: string; rates: (number | null)[]; each: number; own_pct: number | null; rate_pct: number | null; from: number | null }
 
 /** How a method did when tried on a share's own past. */
 export interface ForecastTest { tries: number; separate: number; miss: number | null; miss_still: number | null; inside: number | null; verdict: string | null }
@@ -116,6 +123,8 @@ export interface Analysis {
   avg_volume: number | null;
   first_bar: number | null;
   returns: [string, number | null][];
+  /** Worked out from prices in NZ dollars. */
+  in_home?: boolean;
 }
 
 export interface ScanRow {

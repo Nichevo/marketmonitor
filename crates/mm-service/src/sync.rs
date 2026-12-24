@@ -4,6 +4,7 @@
 //! saved are fetched.
 
 use crate::alerts::Alert;
+use crate::athome::{self, InHome};
 use crate::charts::{self, ChartData, Range};
 use crate::defaults::{self, benchmark_for, MACRO, MARKETS};
 use crate::scan::{self, ScanRow};
@@ -90,6 +91,13 @@ pub struct Analysis {
     pub first_bar: Option<i64>,
     /// Return over each range, in percent.
     pub returns: Vec<(String, Option<f64>)>,
+    /// The trend, the long view and the returns are from prices in NZ dollars.
+    pub in_home: bool,
+}
+
+fn vs_market(s: &Store, symbol: &str) -> &'static str {
+    let home = s.setting("vs_market").ok().flatten().is_some_and(|v| v == "home");
+    if home { benchmark_for(symbol) } else { "^GSPC" }
 }
 
 /// One bar for the latest trading date, from that date's 5-minute bars.
@@ -287,6 +295,12 @@ impl Service {
             o.insert(0, symbol.to_string());
             o.truncate(OPENED);
         }
+        self.history_need(symbol)
+    }
+
+    /// What a symbol's history needs before it can be used.
+    pub fn history_need(&self, symbol: &str) -> Need {
+        let followed = self.followed_symbols().unwrap_or_default().iter().any(|s| s == symbol);
         let s = self.store();
         let got = |iv: &str| s.fetched(symbol, iv).ok().flatten();
         let now = Utc::now().timestamp();
@@ -509,10 +523,24 @@ impl Service {
     }
 
     pub fn chart(&self, symbol: &str, range: Range, now: DateTime<Utc>) -> Result<ChartData> {
+        self.chart_in(symbol, range, now, false)
+    }
+
+    /// A chart in the share's own currency, or in NZ dollars where that can be done.
+    pub fn chart_in(&self, symbol: &str, range: Range, now: DateTime<Utc>, home: bool) -> Result<ChartData> {
         let s = self.store();
+        let since = range.is_intraday().then(|| now.timestamp() - 120 * 86400);
+        // The rates, whether the chart is in NZ dollars, and if it was to be but can't, why.
+        let (rates, home, as_is) = match if home { Some(self.in_home(&s, symbol, since)?) } else { None } {
+            Some(InHome::Rates(r)) => (Some(r), true, None),
+            Some(InHome::Already) => (None, true, Some("It trades in NZ dollars".to_string())),
+            Some(InHome::Not(why)) => (None, false, Some(why)),
+            None => (None, false, None),
+        };
         let (stored, extra) = match range {
             Range::M1 => (s.bars(symbol, "60m", Some(now.timestamp() - 120 * 86400))?, s.bars(symbol, "5m", Some(now.timestamp() - 31 * 86400))?),
             Range::D1 | Range::D5 => (s.bars(symbol, "5m", Some(now.timestamp() - 14 * 86400))?, vec![]),
+            Range::Max if rates.is_some() => (self.daily_now(&s, symbol)?, vec![]),
             Range::Max => {
                 let m = s.bars(symbol, "1mo", None)?;
                 // Too few monthly bars (see fill_daily): weekly bars from the daily ones.
@@ -520,30 +548,66 @@ impl Service {
             }
             _ => (self.daily_now(&s, symbol)?, vec![]),
         };
-        let mut c = charts::build(symbol, range, &stored, &extra, now);
+        let mut c = match &rates {
+            Some(r) => athome::build(symbol, range, &stored, &extra, now, r),
+            None => charts::build(symbol, range, &stored, &extra, now),
+        };
         // The market line (button VS MKT): daily and longer charts only.
-        let home = s.setting("vs_market").ok().flatten().is_some_and(|v| v == "home");
-        let mk = if home { benchmark_for(symbol) } else { "^GSPC" };
+        let mk = vs_market(&s, symbol);
         if !range.is_intraday() && mk != symbol {
-            let m = if range == Range::Max { s.bars(mk, "1mo", None)? } else { self.daily_now(&s, mk)? };
+            let m = match range {
+                _ if home => self.market_at_home(&s, mk)?.unwrap_or_default(),
+                Range::Max => s.bars(mk, "1mo", None)?,
+                _ => self.daily_now(&s, mk)?,
+            };
             if !m.is_empty() {
                 c.market = charts::align_closes(&c.bars, &m);
                 c.market_symbol = Some(mk.to_string());
-                c.market_name = Some(defaults::label_for(mk).unwrap_or(mk).to_string());
+                let name = defaults::label_for(mk).unwrap_or(mk);
+                c.market_name = Some(if home && mk != "^NZ50" { format!("{name} in NZ$") } else { name.to_string() });
             }
         }
+        c.as_is = as_is;
         Ok(c)
     }
 
-    pub fn analysis(&self, symbol: &str) -> Result<Analysis> {
+    /// The market a share's chart is compared with: the S&P 500, or its home one if that was
+    /// chosen in Settings.
+    pub fn chart_market(&self, symbol: &str) -> &'static str {
+        vs_market(&self.store(), symbol)
+    }
+
+    /// The trend read and long view, from prices in the share's own currency or (where that can
+    /// be done) in NZ dollars, as its chart is.
+    pub fn analysis(&self, symbol: &str, home: bool) -> Result<Analysis> {
         let now = Utc::now();
+        // What the exchange rate did since the last close, as the 1D chart has it.
+        let moment = if home { self.chart_in(symbol, Range::D1, now, true)?.abroad.and_then(|a| a.rate_pct) } else { None };
         let s = self.store();
-        let daily = self.daily_now(&s, symbol)?;
+        let own = self.daily_now(&s, symbol)?;
+        let rates = match if home { self.in_home(&s, symbol, None)? } else { InHome::Already } {
+            InHome::Rates(r) => Some(r),
+            _ => None,
+        };
         let bench_sym = benchmark_for(symbol);
-        let bench = if bench_sym != symbol { self.daily_now(&s, bench_sym)? } else { vec![] };
+        let bench = match () {
+            _ if bench_sym == symbol => vec![],
+            _ if rates.is_some() => self.market_at_home(&s, bench_sym)?.unwrap_or_default(),
+            _ => self.daily_now(&s, bench_sym)?,
+        };
+        let daily = rates.as_ref().map(|r| r.days(&own));
+        let rate_day = moment.map(|m| 1.0 + m / 100.0).or_else(|| daily.as_ref().and_then(|d| {
+            let (h, o) = (d.get(d.len().checked_sub(2)?..)?, own.get(own.len().checked_sub(2)?..)?);
+            Some((h[1].c / h[0].c) / (o[1].c / o[0].c)).filter(|x| x.is_finite())
+        }));
+        let monthly = match &daily {
+            Some(d) => mm_core::athome::months(d),
+            None => s.bars(symbol, "1mo", None)?,
+        };
+        let daily = daily.unwrap_or(own);
         let bench_name = defaults::label_for(bench_sym).unwrap_or(bench_sym);
         let trend = trend::read(&daily, (!bench.is_empty()).then_some((bench_name, bench.as_slice())));
-        let long = longview::stats(&s.bars(symbol, "1mo", None)?);
+        let long = longview::stats(&monthly);
         let ex = exchange_of(symbol);
         let ret = |from: i64| -> Option<f64> {
             let i = daily.partition_point(|b| b.t < from);
@@ -555,7 +619,7 @@ impl Service {
         let quote = s.quote(symbol)?;
         let quote_time = quote.as_ref().and_then(|q| q.market_time);
         let returns = vec![
-            ("1D".to_string(), quote.as_ref().and_then(|q| q.change_pct())),
+            ("1D".to_string(), quote.as_ref().and_then(|q| q.change_pct()).map(|c| rate_day.map_or(c, |r| ((1.0 + c / 100.0) * r - 1.0) * 100.0))),
             ("5D".into(), ret(t - 7 * 86400)),
             ("1M".into(), ret(t - 31 * 86400)),
             ("3M".into(), ret(t - 92 * 86400)),
@@ -581,6 +645,7 @@ impl Service {
             avg_volume: s.average_volume(symbol, 50)?,
             first_bar: daily.first().map(|b| b.t),
             returns,
+            in_home: rates.is_some(),
         })
     }
 

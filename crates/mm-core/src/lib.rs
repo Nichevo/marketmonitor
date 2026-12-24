@@ -6,6 +6,7 @@ pub mod newyear;
 pub mod after;
 pub mod ahead;
 pub mod announce;
+pub mod athome;
 pub mod backups;
 pub mod banks;
 pub mod bars;

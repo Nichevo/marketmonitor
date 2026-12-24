@@ -80,6 +80,10 @@ button, input, select { font: inherit; color: inherit; }
 .pane > header button, .tool { border: 1px solid var(--line); background: #fff; padding: 0 5px; height: 18px; line-height: 16px; cursor: pointer; font-size: 11px; }
 .pane > header button:hover, .tool:hover { border-color: var(--navy); }
 .tool.on { background: var(--navy); color: #fff; border-color: var(--navy); }
+.tool.nzd.idle { background: #fff; color: var(--muted); border-style: dashed; }
+.nzd-tag { color: var(--muted); font-size: 11px; }
+.nzd-now { color: var(--text); }
+.nzd-split { margin-left: 4px; padding-left: 6px; border-left: 1px solid var(--line); }
 .body { flex: 1; overflow: auto; min-height: 0; }
 .grow { flex: 1; }
 
@@ -686,7 +690,7 @@ table.wl tr.sel td:first-child { background: var(--sel); }
 .vs-table tr[data-s] { cursor: pointer; }
 .vs-table tr[data-s]:hover td, .vs-table tr.sel td { background: var(--sel); }
 .col.mid > .pane { flex: 1 1 0; }
-#p-g2 > header .g2-sym { width: 90px; font: inherit; font-weight: 700; height: 18px; border: 1px solid var(--line); padding: 0 4px; }
+#p-g2 > header .g2-sym { width: 74px; font: inherit; font-weight: 700; height: 18px; border: 1px solid var(--line); padding: 0 4px; }
 #p-g2 > header button.on, #p-studio > header button.on { background: var(--navy); color: #fff; }
 .mx-mixes th { white-space: normal; vertical-align: bottom; }
 .rk-body .pane > .body { overflow: auto; }

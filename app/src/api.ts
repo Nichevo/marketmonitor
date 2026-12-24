@@ -34,7 +34,8 @@ export const api = {
   openMain: (symbol?: string) => call<void>("open_main", { symbol: symbol ?? null }),
   tickerMenu: () => call<void>("ticker_menu"),
   hideStrip: () => call<void>("hide_strip"),
-  chart: (symbol: string, range: string) => call<ChartData>("chart", { symbol, range }),
+  /** `home`: in NZ dollars, where that can be done. */
+  chart: (symbol: string, range: string, home = false) => call<ChartData>("chart", { symbol, range, home }),
   chartForecast: (symbol: string, range: string, ahead: string, analysts: boolean, options: boolean) => call<ChartForecast>("chart_forecast", { symbol, range, ahead, analysts, options }),
   weeklyForecast: (symbol: string, range: string, week: number | null) => call<ChartForecast>("weekly_forecast", { symbol, range, week }),
   forecastScores: (scope: string, aheadOnly: boolean, days: number | null) => call<ForecastScores>("forecast_scores", { scope, aheadOnly, days }),
@@ -102,7 +103,7 @@ export const api = {
   newsFeed: (symbol: string, days: number) => call<NewsFeed>("news_feed", { symbol, days }),
   openStory: (url: string) => call<void>("open_story", { url }),
   openWeb: (url: string) => call<void>("open_web", { url }),
-  analysis: (symbol: string) => call<Analysis>("analysis", { symbol }),
+  analysis: (symbol: string, home = false) => call<Analysis>("analysis", { symbol, home }),
   scanner: (symbols: string[]) => call<ScanRow[]>("scanner", { symbols }),
   movers: (symbols: string[], n: number) => call<Movers>("movers", { symbols, n }),
   sparklines: (symbols: string[]) => call<Record<string, [number, number][]>>("sparklines", { symbols }),

@@ -154,7 +154,18 @@ export interface CalEvent {
   symbol: string | null;
   source: string;
   confirmed: boolean;
+  /** What the figure before was first published as, when it has been changed since. */
+  revised?: string | null;
+  /** What a figure is for: "Nov", "Q3". */
+  period?: string | null;
 }
+
+export interface PastRelease {
+  date: string; at: number | null; period: string | null; actual: string | null; forecast: string | null; previous: string | null;
+  /** What the figure was changed to by the next release. */
+  later: string | null;
+}
+export interface ReleaseHistory { country: string; title: string; past: PastRelease[]; long: EconHistory | null }
 
 export interface CalDay { date: string; in_month: boolean; events: CalEvent[] }
 export interface CalMonth { year: number; month: number; weeks: CalDay[][]; names: Record<string, string>; problems: string[] }

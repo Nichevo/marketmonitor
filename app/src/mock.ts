@@ -344,6 +344,7 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "economy_banks": return demoBanks(a.country);
     case "economy_compare": return demoCompare();
     case "econ_history": return demoHistory(a.key);
+    case "release_history": return demoReleases(a.country, a.title);
     case "chart_events": return chartEvents(a.symbol);
     case "news": return { stories: demoNews(a.symbol, a.days), note: null };
     case "news_feed": return demoFeed(a.symbol, a.days);
@@ -375,7 +376,7 @@ function fire(event: string, payload: unknown) {
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const RELEASES: [string, string, number][] = [
   ["NZ", "Demo business survey", 2], ["AU", "Demo retail sales m/m", 2], ["US", "Demo jobs report", 3], ["EU", "Demo inflation flash y/y", 3],
-  ["JP", "Demo industrial output", 1], ["GB", "Demo GDP q/q", 3], ["CN", "Demo factory index", 2], ["NZ", "Demo card spending", 1], ["US", "Demo CPI m/m", 3],
+  ["JP", "Demo industrial output", 1], ["DE", "Demo business climate", 3], ["KR", "Demo exports y/y", 3], ["CA", "Demo building permits m/m", 1], ["GB", "Demo GDP q/q", 3], ["CN", "Demo factory index", 2], ["NZ", "Demo card spending", 1], ["US", "Demo CPI m/m", 3],
 ];
 
 function demoEvent(date: string, country: string, title: string, kind: CalEvent["kind"], impact: number, extra: Partial<CalEvent> = {}): CalEvent {
@@ -395,7 +396,7 @@ function demoEvents(from: Date, to: Date): CalEvent[] {
       const [c, t, imp] = RELEASES[(n * 3 + k) % RELEASES.length];
       const past = day < today;
       const f = (r() * 2 - 0.5).toFixed(1) + "%";
-      out.push(demoEvent(day, c, t, "data", imp, { at: Math.floor(d.getTime() / 1000) - 3 * 3600 + k * 5400, forecast: f, previous: (r() * 2 - 0.5).toFixed(1) + "%", actual: past ? (r() * 2 - 0.5).toFixed(1) + "%" : null }));
+      out.push(demoEvent(day, c, t, "data", imp, { at: Math.floor(d.getTime() / 1000) - 3 * 3600 + k * 5400, forecast: f, period: ["Oct", "Nov", "Dec"][n % 3], revised: k === 1 ? (r() * 2 - 0.5).toFixed(1) + "%" : null, previous: (r() * 2 - 0.5).toFixed(1) + "%", actual: past ? (r() * 2 - 0.5).toFixed(1) + "%" : null }));
     }
     if (d.getUTCDate() === 10) out.push(demoEvent(day, "NZ", "Demo central bank rate decision", "rates", 3, { forecast: "3.00%", previous: "3.25%" }));
     if (d.getUTCDate() === 17) out.push(demoEvent(day, "US", "Demo central bank rate decision", "rates", 3));
@@ -404,6 +405,24 @@ function demoEvents(from: Date, to: Date): CalEvent[] {
     if (d.getUTCDate() === 13) out.push(demoEvent(day, "NZ", "Ex-dividend", "dividend", 2, { symbol: "DEMO4.NZ", actual: "0.12 NZD" }));
   }
   return out;
+}
+
+/** Two years of one made-up release, a result a month. */
+function demoReleases(country: string, title: string) {
+  const r = rng(hash(country + title));
+  const now = new Date();
+  const text = (v: number) => v.toFixed(1) + "%";
+  let was = 1.2;
+  const list = [];
+  for (let k = 23; k >= -1; k--) {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - k, k < 0 ? 12 : 3 + Math.floor(r() * 5)));
+    if (k >= 0 && d > now) continue;
+    const v = Math.round((was * 0.6 + 0.5 + (r() - 0.5) * 1.2) * 10) / 10;
+    const later = k > 0 && r() < 0.3 ? Math.round((v + (r() - 0.5)) * 10) / 10 : v;
+    list.push({ date: iso(d), at: Math.floor(d.getTime() / 1000), period: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 1, 1)).toLocaleDateString("en-NZ", { timeZone: "UTC", month: "short" }), actual: k < 0 ? null : text(v), forecast: text(Math.round((v + (r() - 0.5) * 0.6) * 10) / 10), previous: text(was), later: later === v ? null : text(later) });
+    was = later;
+  }
+  return { country, title, past: list, long: /gdp|inflation|cpi/i.test(title) && ECO.some((x) => x[0] === `${country.toLowerCase()}_cpi`) ? demoHistory(`${country.toLowerCase()}_cpi`) : null };
 }
 
 function calendarMonth(year: number, month: number) {

@@ -477,7 +477,7 @@ mod tests {
             let id = st.create_watchlist("Example").unwrap();
             st.add_items(id, &["ZZZQ".to_string()]).unwrap();
             let date = nz_date(now) + Duration::days(1);
-            st.put_events(&[Event { date, at: None, country: "US".into(), title: "Results (expected)".into(), kind: Kind::Results, impact: 3, actual: None, forecast: Some("EPS 1.00".into()), previous: None, symbol: Some("ZZZQ".into()), source: "yahoo".into(), confirmed: false }]).unwrap();
+            st.put_events(&[Event { date, at: None, country: "US".into(), title: "Results (expected)".into(), kind: Kind::Results, impact: 3, actual: None, forecast: Some("EPS 1.00".into()), previous: None, symbol: Some("ZZZQ".into()), source: "yahoo".into(), confirmed: false, revised: None, period: None }]).unwrap();
             let trade = |kind: &str, value| InsiderTrade { at: now - DAY, who: "A. Example".into(), role: "Director".into(), kind: kind.into(), shares: Some(10.0), value: Some(value) };
             let people = People { trades: vec![trade("buy", 250_000.0), trade("buy", 5_000.0), trade("sell", 900_000.0)], ..Default::default() };
             st.put_blob("people:ZZZQ", now, &serde_json::to_string(&people).unwrap()).unwrap();

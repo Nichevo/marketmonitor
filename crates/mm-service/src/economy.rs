@@ -9,6 +9,7 @@ use chrono::{Duration, NaiveDate, Utc};
 use mm_core::calendar::{nz_date, Event, Kind};
 use mm_core::hours::day_length;
 use mm_core::econ::{self, Make, Point, Summary};
+pub use mm_core::econ::number;
 use mm_sources::{fred, imf, worldmodel};
 use serde::Serialize;
 
@@ -293,15 +294,6 @@ pub struct EconHistory {
     pub summary: Option<Summary>,
     /// The inflation target to draw, for inflation figures.
     pub target: Option<(f64, f64)>,
-}
-
-/// "0.8%", "-650M", "1.2K", "<0.1" as numbers (suffixes kept to the same scale on both sides).
-pub fn number(s: &str) -> Option<f64> {
-    let t: String = s.trim().chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
-    if t.is_empty() || t == "-" || t == "." {
-        return None;
-    }
-    t.parse().ok()
 }
 
 fn to_points(raw: Vec<(String, f64)>) -> Vec<Point> {
@@ -690,14 +682,6 @@ mod tests {
     #[test]
     fn overrides() {
         assert_eq!(series_overrides("nz_cpi=zzzq1; bad=X; us_10y = ../x"), vec![("nz_cpi".to_string(), "ZZZQ1".to_string())]);
-    }
-
-    #[test]
-    fn numbers() {
-        assert_eq!(number("0.8%"), Some(0.8));
-        assert_eq!(number("-650M"), Some(-650.0));
-        assert_eq!(number(""), None);
-        assert_eq!(number("-"), None);
     }
 
     #[test]

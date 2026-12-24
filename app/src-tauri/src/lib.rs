@@ -116,6 +116,7 @@ pub fn run() {
             commands::deep_stop,
             commands::deep_list,
             commands::econ_history,
+            commands::release_history,
             commands::chart_events,
             commands::news,
             commands::news_feed,

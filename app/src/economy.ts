@@ -11,6 +11,7 @@ import {
 import { api } from "./api";
 import { esc, miniChart, pct } from "./fmt";
 import { dayLabel, nzTime } from "./calendar";
+import { openRelease } from "./release";
 import { renderWorld } from "./world";
 import type { BanksPage, CentralBank, CompareRow, EconBrief, EconHistory, EconItem, EconRelease, EconSummary, EconTile, EconomyPage } from "./types";
 
@@ -93,7 +94,7 @@ function move(v: number | null): string {
 function releasesHtml(p: EconomyPage): string {
   if (!p.releases.length) return `<div class="empty">No recent releases saved yet. The calendar (F10) collects them as they come out.</div>`;
   return `<table class="t eco-rel"><thead><tr><th>DATE</th><th>RELEASE</th><th class="num">ACTUAL</th><th class="num">FCST</th><th class="num">PREV</th><th class="num" title="Actual minus forecast">SURPRISE</th><th class="num" title="${esc(p.fx_label)} against the US dollar that day">${esc(p.fx_label)}</th><th class="num">${esc(p.index_label)}</th></tr></thead><tbody>
-    ${p.releases.map((r) => `<tr class="${r.kind === "rates" ? "eco-cb" : ""}"><td>${esc(dayLabel(r.date))}</td><td>${r.impact >= 3 ? "<b>" : ""}${esc(r.title)}${r.impact >= 3 ? "</b>" : ""}</td>
+    ${p.releases.map((r) => `<tr class="click ${r.kind === "rates" ? "eco-cb" : ""}" data-rt="${esc(r.title)}" title="Click for past results"><td>${esc(dayLabel(r.date))}</td><td>${r.impact >= 3 ? "<b>" : ""}${esc(r.title)}${r.impact >= 3 ? "</b>" : ""}</td>
       <td class="num">${esc(r.actual ?? "")}</td><td class="num muted">${esc(r.forecast ?? "")}</td><td class="num muted">${esc(r.previous ?? "")}</td>
       <td class="num">${r.surprise == null ? "" : `<span class="${Math.abs(r.surprise) < 1e-9 ? "muted" : "eco-surp"}">${r.surprise > 0 ? "+" : ""}${esc(String(r.surprise))}</span>`}</td>
       <td class="num">${move(r.fx_move)}</td><td class="num">${move(r.index_move)}</td></tr>`).join("")}
@@ -404,6 +405,7 @@ export async function renderEconomy(el: HTMLElement, openSymbol: (symbol: string
     if (st.view === "banks") chartBank();
     el.querySelector("#eco-note")!.textContent = page.note ?? `${page.name} · figures from Worldmodel, or FRED where it is newer`;
     el.querySelector(".eco-relbody")!.innerHTML = releasesHtml(page);
+    el.querySelectorAll<HTMLElement>(".eco-relbody tr[data-rt]").forEach((r) => (r.onclick = () => openRelease(want, r.dataset.rt!)));
     el.querySelector(".eco-nextbody")!.innerHTML = upcomingHtml(page.upcoming);
     refresh();
     const [b] = await Promise.all([api.economyBrief(want), loadBanks()]);

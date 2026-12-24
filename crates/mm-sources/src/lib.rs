@@ -12,6 +12,7 @@ pub mod newsdesk;
 pub mod ollama;
 pub mod people;
 pub mod profile;
+pub mod releases;
 pub mod sec;
 pub mod sec_reports;
 pub mod worldmodel;

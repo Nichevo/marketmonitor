@@ -22,6 +22,7 @@ pub mod market;
 pub mod models;
 pub mod moves;
 pub mod options;
+pub mod releases;
 pub mod report;
 pub mod screen;
 pub mod symbols;

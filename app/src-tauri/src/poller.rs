@@ -32,6 +32,8 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     tauri::async_runtime::spawn(async move { deep_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { forecast_loop(a, s).await });
+    let (a, s) = (app.clone(), st.clone());
+    tauri::async_runtime::spawn(async move { release_loop(a, s).await });
     tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
 }
 
@@ -178,6 +180,19 @@ async fn calendar_loop(app: AppHandle, st: Arc<AppState>) {
             let _ = app.emit("calendar", n);
         }
         tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+    }
+}
+
+/// Results of economic releases: on its own, so that they come within minutes even while the
+/// company dates are being fetched.
+async fn release_loop(app: AppHandle, st: Arc<AppState>) {
+    tokio::time::sleep(Duration::from_secs(12)).await;
+    loop {
+        let n = st.svc.sync_releases().await;
+        if n > 0 {
+            let _ = app.emit("calendar", n);
+        }
+        tokio::time::sleep(Duration::from_secs(st.svc.release_wait())).await;
     }
 }
 

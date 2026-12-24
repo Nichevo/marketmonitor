@@ -555,6 +555,12 @@ pub async fn economy(st: St<'_>, country: String) -> Res<EconomyPage> {
 }
 
 /// One indicator's whole history.
+/// Past results of one release on the calendar.
+#[tauri::command]
+pub async fn release_history(st: St<'_>, country: String, title: String) -> Res<mm_service::calendar::ReleaseHistory> {
+    Ok(st.svc.release_history(&country, &title))
+}
+
 #[tauri::command]
 pub async fn econ_history(st: St<'_>, key: String) -> Res<EconHistory> {
     st.svc.econ_history(&key).ok_or_else(|| "no such indicator".to_string())

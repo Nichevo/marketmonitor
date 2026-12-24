@@ -487,6 +487,11 @@ impl Store {
         self.read_events("SELECT json FROM events WHERE symbol = ?1 ORDER BY date", params![symbol])
     }
 
+    /// Every saved event of one country's economy.
+    pub fn events_of(&self, country: &str) -> Result<Vec<Event>> {
+        self.read_events("SELECT json FROM events WHERE symbol = '' AND json_extract(json, '$.country') = ?1 ORDER BY date", params![country])
+    }
+
     /// When a feed (or one company's dates) was last fetched.
     pub fn fetched_at(&self, key: &str) -> Result<Option<i64>> {
         Ok(self.con.query_row("SELECT at FROM fetches WHERE key = ?1", [key], |r| r.get(0)).optional()?)

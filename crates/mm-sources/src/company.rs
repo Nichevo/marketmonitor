@@ -176,7 +176,11 @@ impl Session {
     pub async fn connect(client: reqwest::Client) -> Result<Self> {
         // This answers 404 but sets the cookie.
         let _ = client.get("https://fc.yahoo.com").send().await;
-        let r = client.get(format!("{}/v1/test/getcrumb", HOSTS[0])).send().await?;
+        // One of the two often turns callers away for a while when the other does not.
+        let mut r = client.get(format!("{}/v1/test/getcrumb", HOSTS[0])).send().await?;
+        if !r.status().is_success() {
+            r = client.get(format!("{}/v1/test/getcrumb", HOSTS[1])).send().await?;
+        }
         if !r.status().is_success() {
             return Err(SourceError::Status { source_name: "Yahoo crumb", status: r.status().as_u16() });
         }
@@ -191,13 +195,18 @@ impl Session {
         self.crumb.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
     }
 
+    /// Sends a question (JSON) with this session's cookie.
+    pub(crate) async fn post(&self, url: &str, body: String) -> Result<reqwest::Response> {
+        Ok(self.client.post(url).header("content-type", "application/json").body(body).send().await?)
+    }
+
     /// Past and coming results and company events, newest first.
     pub async fn earnings(&self, symbol: &str, size: usize) -> Result<Vec<Event>> {
         if !is_valid_symbol(symbol) {
             return Err(SourceError::BadSymbol(symbol.into()));
         }
         let url = format!("{}/v1/finance/visualization?crumb={}&lang=en-US&region=US", HOSTS[0], self.enc());
-        let r = self.client.post(url).header("content-type", "application/json").body(earnings_query(symbol, size)).send().await?;
+        let r = self.post(&url, earnings_query(symbol, size)).await?;
         if !r.status().is_success() {
             return Err(SourceError::Status { source_name: "Yahoo results", status: r.status().as_u16() });
         }

@@ -5,6 +5,7 @@ use crate::sync::Service;
 use crate::defaults;
 use anyhow::Result;
 use chrono::{Datelike, Duration, NaiveDate, Utc};
+use mm_core::releases::{self, Past};
 use mm_core::calendar::{self, country_of_symbol, nz_date, Day, Event, Kind};
 use mm_sources::company::{self, Session};
 use mm_sources::econ;
@@ -63,6 +64,45 @@ pub struct NewsFeed {
     pub base: String,
 }
 
+/// The history of one release: what the app has saved of it, and the long series behind the
+/// Economy page where that measures the same thing.
+#[derive(Debug, Clone, Serialize)]
+pub struct ReleaseHistory {
+    pub country: String,
+    pub title: String,
+    pub past: Vec<Past>,
+    pub long: Option<crate::economy::EconHistory>,
+}
+
+/// The Economy page's figure for a release, when it is the same measure: (country, title).
+fn long_key(country: &str, title: &str, rates: bool) -> Option<String> {
+    let row = if rates {
+        "policy"
+    } else {
+        // The first and the last count of a figure are the same figure.
+        let t = title.to_lowercase().replace("flash estimate", "");
+        let t = t.split_whitespace().filter(|w| !matches!(*w, "final" | "prelim" | "flash" | "advance" | "revised")).collect::<Vec<_>>().join(" ");
+        match t.as_str() {
+            "cpi y/y" => "cpi",
+            // Japan's leaves out fresh food only.
+            "core cpi y/y" => "core",
+            "unemployment rate" => "unemp",
+            "gdp q/q" if country == "US" => return Some("us_gdp".into()),
+            "gdp q/q" => "gdp",
+            "non-farm employment change" => "jobs",
+            "uom consumer sentiment" => "mood",
+            _ => return None,
+        }
+    };
+    // Canada's calendar has monthly growth only, and the euro area's bank rate on the page is
+    // the deposit rate, not the refinancing rate.
+    if country == "EU" && rates {
+        return None;
+    }
+    let key = crate::econ_figures::row_key(country, row);
+    crate::economy::indicator(&key).map(|_| key)
+}
+
 fn first_of(year: i32, month: u32) -> Option<NaiveDate> {
     NaiveDate::from_ymd_opt(year, month, 1)
 }
@@ -101,18 +141,6 @@ impl Service {
                 Err(e) => self.note_problem("ForexFactory", e),
             }
         }
-        // The feed has no actual figures: take each from the next release's "previous".
-        {
-            let from = nz_date(now) - Duration::days(200);
-            let to = nz_date(now) + Duration::days(21);
-            let mut st = self.store();
-            if let Ok(saved) = st.events_between(&from.to_string(), &to.to_string()) {
-                let filled = calendar::actuals_from_previous(&saved);
-                if !filled.is_empty() {
-                    let _ = st.put_events(&filled);
-                }
-            }
-        }
         // interest.co.nz: this week and last every 6 hours, older weeks once.
         let today = nz_date(now);
         for back in 0..=IC_BACK_WEEKS {
@@ -137,6 +165,7 @@ impl Service {
             }
             tokio::time::sleep(std::time::Duration::from_millis(300)).await;
         }
+        self.fill_results();
         // Public holidays: this year and next, once a month.
         for year in [today.year(), today.year() + 1] {
             for c in econ::HOLIDAY_COUNTRIES {
@@ -156,6 +185,92 @@ impl Service {
             }
         }
         n
+    }
+
+    /// Results a feed left out or that came while the app was closed: each is the "previous" of
+    /// the next release.
+    fn fill_results(&self) {
+        let today = nz_date(Utc::now().timestamp());
+        let mut st = self.store();
+        let saved = st.events_between(&(today - Duration::days(200)).to_string(), &(today + Duration::days(45)).to_string()).unwrap_or_default();
+        // Not at once: until a result is in, the next release still lists the one before it.
+        let filled: Vec<Event> = calendar::actuals_from_previous(&saved).into_iter().filter(|e| e.date <= today - Duration::days(3)).collect();
+        if !filled.is_empty() {
+            let _ = st.put_events(&filled);
+        }
+    }
+
+    /// Yahoo's economic calendar with the results: all of it twice a day, and the days around now
+    /// every few minutes while a release that matters is out and its result is not here yet.
+    pub async fn sync_releases(&self) -> usize {
+        const ALL: &str = "releases:all";
+        const NOW: &str = "releases:now";
+        let now = Utc::now().timestamp();
+        let today = Utc::now().date_naive();
+        let around = self.store().events_between(&(today - Duration::days(2)).to_string(), &(today + Duration::days(2)).to_string()).unwrap_or_default();
+        let (key, from, to) = if self.due_fetch(ALL, 12 * HOUR, now) {
+            // Far enough back for what came out while the app was closed. Yahoo's own list goes
+            // back about six weeks.
+            let away = self.store().fetched_at(ALL).ok().flatten().map_or(45, |t| (now - t) / DAY + 3);
+            (ALL, today - Duration::days(away.clamp(7, 45)), today + Duration::days(45))
+        } else if releases::overdue(&around, now).is_some_and(|every| self.due_fetch(NOW, every - 10, now)) {
+            (NOW, today - Duration::days(1), today + Duration::days(2))
+        } else {
+            return 0;
+        };
+        let Some(session) = self.yahoo_session().await else { return 0 };
+        let raw = match session.releases(from, to).await {
+            Ok(raw) => raw,
+            Err(e) => {
+                // A stale crumb: get a new one next time.
+                *self.session.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                self.note_problem("Yahoo economic calendar", e);
+                return 0;
+            }
+        };
+        self.clear_problem("Yahoo economic calendar");
+        let fresh = releases::events(&raw);
+        let mut st = self.store();
+        let _ = st.mark_fetch(key, now);
+        // An empty list is a hiccup, never a reason to take dates off the calendar.
+        if fresh.is_empty() {
+            return 0;
+        }
+        // New Zealand's days run up to 13 hours ahead of the days asked for.
+        let (a, b) = (from.to_string(), (to + Duration::days(1)).to_string());
+        let mut saved = st.events_between(&a, &b).unwrap_or_default();
+        saved.retain(|e| e.source == releases::SOURCE);
+        let had = saved.iter().filter(|e| e.actual.is_some()).count();
+        let secs = |d: NaiveDate| d.and_hms_opt(0, 0, 0).map_or(0, |t| t.and_utc().timestamp());
+        let all = releases::keep(saved, fresh, secs(from), secs(to));
+        let news = all.iter().filter(|e| e.actual.is_some()).count().saturating_sub(had);
+        let _ = st.replace_events(releases::SOURCE, "", &a, &b, &all);
+        drop(st);
+        self.fill_results();
+        if key == ALL { all.len() } else { news }
+    }
+
+    /// Seconds until [`Self::sync_releases`] should run again.
+    pub fn release_wait(&self) -> u64 {
+        let now = Utc::now();
+        let (from, to) = (nz_date(now.timestamp()) - Duration::days(2), nz_date(now.timestamp()) + Duration::days(2));
+        let around = self.store().events_between(&from.to_string(), &to.to_string()).unwrap_or_default();
+        releases::next_look(&around, now.timestamp(), 1800) as u64
+    }
+
+    /// Every result saved of one release, with its forecasts and later changes.
+    pub fn release_history(&self, country: &str, title: &str) -> ReleaseHistory {
+        let mut all = self.store().events_of(country).unwrap_or_default();
+        // ForexFactory files Germany, France, Italy and Spain under the euro area.
+        if matches!(country, "DE" | "FR" | "IT" | "ES") {
+            all.extend(self.store().events_of("EU").unwrap_or_default());
+        }
+        let mine: Vec<Event> = calendar::merge(all).into_iter().filter(|e| e.country == country && calendar::same_title(&e.title, title) && e.kind != Kind::Holiday).collect();
+        let rates = mine.iter().any(|e| e.kind == Kind::Rates);
+        let long = long_key(country, title, rates).and_then(|k| self.econ_history(&k)).filter(|h| h.points.len() > 1);
+        let today = nz_date(Utc::now().timestamp());
+        let past = releases::history(mine).into_iter().filter(|p| p.date <= today || p.previous.is_some() || p.forecast.is_some()).collect();
+        ReleaseHistory { country: country.into(), title: title.into(), past, long }
     }
 
     pub(crate) async fn yahoo_session(&self) -> Option<Arc<Session>> {
@@ -237,10 +352,11 @@ impl Service {
         n
     }
 
+    /// Every economy's releases, rate decisions and holidays between two days, each once.
     pub(crate) fn economy_between(&self, from: NaiveDate, to: NaiveDate) -> Vec<Event> {
         let mut all = calendar::built_in(from, to);
         all.extend(self.store().events_between(&from.to_string(), &to.to_string()).unwrap_or_default().into_iter().filter(|e| e.symbol.is_none()));
-        all
+        calendar::merge(all)
     }
 
     /// One month's page: every economy's releases, central banks and holidays, plus results
@@ -431,6 +547,60 @@ mod tests {
         assert!(all.iter().any(|e| e.symbol.as_deref() == Some("ZZZQ")));
         assert!(!all.iter().any(|e| e.symbol.as_deref() == Some("NOTW")));
         assert_eq!(m.names.get("ZZZQ").map(String::as_str), Some("ZZZQ"));
+    }
+
+    #[test]
+    fn release_history_joins_feeds_and_long_series() {
+        let svc = Service::with_store(Store::open_in_memory().unwrap(), PathBuf::from("/tmp"));
+        let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        let ev = |date: &str, title: &str, source: &str, actual: Option<&str>, forecast: Option<&str>, previous: Option<&str>| {
+            let mut e = Event::new(d(date), "US", title, Kind::Data, 2, source);
+            (e.actual, e.forecast, e.previous) = (actual.map(Into::into), forecast.map(Into::into), previous.map(Into::into));
+            e
+        };
+        let y = releases::SOURCE;
+        svc.store()
+            .put_events(&[
+                ev("2026-10-05", "Unemployment Rate", y, Some("4.1%"), None, Some("4.0%")),
+                ev("2026-10-05", "Unemployment Rate", "forexfactory", None, Some("4.2%"), Some("4.0%")),
+                ev("2026-11-05", "Unemployment Rate", y, Some("4.3%"), None, Some("4.2%")),
+                ev("2026-11-05", "CPI m/m", y, Some("0.3%"), None, None),
+            ])
+            .unwrap();
+        svc.store().save_series("UNRATE", &[("2026-08-01".into(), 4.0), ("2026-09-01".into(), 4.1)]).unwrap();
+        let h = svc.release_history("US", "Unemployment Rate");
+        let got: Vec<_> = h.past.iter().map(|p| (p.actual.as_deref(), p.forecast.as_deref(), p.later.as_deref())).collect();
+        assert_eq!(got, [(Some("4.1%"), Some("4.2%"), Some("4.2%")), (Some("4.3%"), None, None)]);
+        assert_eq!(h.long.unwrap().key, "us_unemp");
+        // Monthly inflation has no long series: the Economy page shows the yearly figure.
+        assert!(svc.release_history("US", "CPI m/m").long.is_none());
+    }
+
+    #[test]
+    fn long_series_measure_the_same_thing() {
+        let k = |c, t| long_key(c, t, false);
+        assert_eq!(k("US", "CPI y/y").as_deref(), Some("us_cpi"));
+        assert_eq!(k("EU", "CPI Flash Estimate y/y").as_deref(), Some("eu_cpi"));
+        assert_eq!(k("US", "Prelim GDP q/q").as_deref(), Some("us_gdp"));
+        assert_eq!(k("GB", "Final GDP q/q").as_deref(), Some("gb_gdp"));
+        assert_eq!(k("US", "Revised UoM Consumer Sentiment").as_deref(), Some("us_mood"));
+        assert_eq!(k("GB", "GDP m/m"), None);
+        assert_eq!(k("DE", "Unemployment Rate"), None);
+        assert_eq!(long_key("NZ", "Official Cash Rate", true).as_deref(), Some("nz_policy"));
+    }
+
+    /// The whole of it on real data: `cargo test -p mm-service -- --ignored live_calendar --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_calendar() {
+        let svc = Service::with_store(Store::open_in_memory().unwrap(), PathBuf::from("/tmp"));
+        println!("{} from Yahoo, {} others", svc.sync_releases().await, svc.sync_economy().await);
+        println!("next look in {} s; again now: {}", svc.release_wait(), svc.sync_releases().await);
+        let today = nz_date(Utc::now().timestamp());
+        for e in svc.economy_between(today - Duration::days(10), today + Duration::days(21)).iter().filter(|e| e.kind != Kind::Holiday) {
+            println!("{} {} {} [{}] {} | {} | {} (was {}) <{}>", e.date, e.country, e.title, e.impact, e.actual.as_deref().unwrap_or("-"), e.forecast.as_deref().unwrap_or("-"), e.previous.as_deref().unwrap_or("-"), e.revised.as_deref().unwrap_or(""), e.source);
+        }
+        println!("{:?}", svc.problems.lock().unwrap());
     }
 
     #[test]

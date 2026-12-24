@@ -25,7 +25,9 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Economic calendar** (F10): a month at a glance like a bank's monthly economic calendar.
   Central bank decisions, data releases (forecast, previous and actual), public holidays, and
   results and dividend dates of watchlist companies, for NZ, Australia, the US, Europe, the UK,
-  Japan and China. Dates and times are New Zealand time.
+  Japan and China, and twenty more economies under MORE. Results come within a few minutes, with
+  what the figure before was changed to; click a release for its past results against the
+  forecasts. Dates and times are New Zealand time.
 - **News** (pane under the chart, full page F11): stories from Newsdesk about your watchlist
   companies, Newsdesk's markets and finance topic, and the share on screen. Click a headline to
   open it in Newsdesk.
@@ -163,7 +165,10 @@ set in Settings. Years a source stops giving are kept.
 - Yahoo Finance chart and search endpoints (unofficial, free, may be delayed or change).
   Quotes every 30 s for markets that are open, every 15 min for closed ones.
 - Stooq daily CSV as a fallback for US share history.
-- Calendar: ForexFactory's weekly calendar (every major economy, this week and next, every
+- Calendar: Yahoo's economic calendar (27 economies: results, the figure before and its revision,
+  five weeks ahead; twice a day, and every few minutes while a result is due. It keeps only the
+  latest result of each release, so the app saves them all), ForexFactory's weekly calendar
+  (forecasts for this week and next, every
   3 hours), interest.co.nz (NZ releases with actual figures, back six months), Nager.Date (public
   holidays), central bank meeting dates built in (RBNZ, RBA, Fed, ECB, BoE, BoJ, BoC, through 2027).
 - Company dates: Yahoo (results with expected and reported earnings per share, ex-dividend

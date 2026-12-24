@@ -32,7 +32,7 @@ pub struct Event {
     pub date: NaiveDate,
     /// The exact time as Unix seconds, when known.
     pub at: Option<i64>,
-    /// Two-letter area: NZ, AU, US, EU, GB, JP, CN, CA, CH; or the company's symbol's area.
+    /// Two-letter area: NZ, AU, US, EU (the euro area), GB, DE...; or the company's symbol's area.
     pub country: String,
     pub title: String,
     pub kind: Kind,
@@ -43,15 +43,22 @@ pub struct Event {
     pub previous: Option<String>,
     /// Company events: the Yahoo symbol.
     pub symbol: Option<String>,
-    /// Where it came from: "built-in", "forexfactory", "interest.co.nz", "nager", "yahoo".
+    /// Where it came from: "built-in", "forexfactory", "yahoo calendar", "interest.co.nz",
+    /// "nager", "yahoo" (companies).
     pub source: String,
     /// False for estimated dates.
     pub confirmed: bool,
+    /// What the figure before was first published as, when it has been changed since.
+    #[serde(default)]
+    pub revised: Option<String>,
+    /// What a figure is for: "Nov", "Q3".
+    #[serde(default)]
+    pub period: Option<String>,
 }
 
 impl Event {
     pub fn new(date: NaiveDate, country: &str, title: &str, kind: Kind, impact: u8, source: &str) -> Self {
-        Event { date, at: None, country: country.into(), title: title.into(), kind, impact, actual: None, forecast: None, previous: None, symbol: None, source: source.into(), confirmed: true }
+        Event { date, at: None, country: country.into(), title: title.into(), kind, impact, actual: None, forecast: None, previous: None, symbol: None, source: source.into(), confirmed: true, revised: None, period: None }
     }
 
     /// A key that stays the same when a feed reports the same event again.
@@ -192,6 +199,35 @@ fn big_words(title: &str) -> bool {
         .any(|w| t.contains(w))
 }
 
+/// How much a feed's own rating should count for: the big ones are high whatever it says.
+fn importance(e: &Event) -> u8 {
+    let t = e.title.to_lowercase();
+    // Side figures with a big one's name in theirs.
+    let side = ["weekly", "price index", "boj core", "expectations", "tender", "speaks"].iter().any(|w| t.contains(w));
+    // Yahoo's releases come with their importance chosen by hand.
+    if e.kind == Kind::Data && e.source != crate::releases::SOURCE && big_words(&e.title) && !side {
+        e.impact.max(3)
+    } else {
+        e.impact
+    }
+}
+
+/// What a title measures over: "m/m", "y/y", "3m/y"...
+fn measure(title: &str) -> Option<&str> {
+    title.split_whitespace().rev().find(|w| w.contains('/') && w.len() <= 5 && w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '/'))
+}
+
+/// Do two feeds give (nearly) the same figure before this one? If not, they measure different
+/// things (inflation over a quarter and over a year) and are two lines. Unknown counts as yes.
+fn agree(a: &Event, b: &Event) -> bool {
+    let n = |s: &Option<String>| s.as_deref().and_then(crate::econ::amount);
+    match (n(&a.previous), n(&b.previous)) {
+        // Room for a revision.
+        (Some(x), Some(y)) => (x - y).abs() <= (0.15 * x.abs().max(y.abs())).max(0.25),
+        _ => true,
+    }
+}
+
 /// Same event reported twice (a feed and the built-in list, or two feeds)?
 fn same(a: &Event, b: &Event) -> bool {
     if a.country != b.country || a.symbol != b.symbol || a.kind != b.kind {
@@ -213,10 +249,82 @@ fn same(a: &Event, b: &Event) -> bool {
     if a.kind == Kind::Holiday {
         return a.date == b.date;
     }
+    // One feed never sends the same release twice under two names, and Yahoo's releases carry
+    // ForexFactory's titles.
+    let feed = |e: &Event| matches!(e.source.as_str(), "forexfactory" | crate::releases::SOURCE);
+    if a.source == b.source || (feed(a) && feed(b)) {
+        return false;
+    }
+    // The built-in line for a month's inflation or jobs figures stands for all of the feed's.
+    for (one, other) in [(a, b), (b, a)] {
+        if one.source == "built-in" {
+            let (one, other) = (one.title.to_lowercase(), other.title.to_lowercase());
+            if (one.contains("cpi") && other.contains("cpi")) || (one.contains("payrolls") && (other.contains("non-farm employment change") && !other.contains("adp"))) {
+                return true;
+            }
+        }
+    }
+    if let (Some(m), Some(n)) = (measure(&a.title), measure(&b.title)) {
+        if m != n {
+            return false;
+        }
+    }
     let words = |s: &str| s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() >= 3).map(str::to_string).collect::<std::collections::HashSet<_>>();
     let (wa, wb) = (words(&a.title), words(&b.title));
     let common = wa.intersection(&wb).count();
-    a.date == b.date && common >= 2.min(wa.len()).min(wb.len()).max(1) && (big_words(&a.title) == big_words(&b.title))
+    // One figure under two names: the same result and the same one before it, to three digits.
+    let twin = |x: &Option<String>, y: &Option<String>| match (x, y) {
+        (Some(x), Some(y)) => x.chars().filter(char::is_ascii_digit).count() >= 3 && crate::econ::amount(x) == crate::econ::amount(y),
+        _ => false,
+    };
+    if a.date == b.date && common >= 1 && a.actual != a.previous && twin(&a.actual, &b.actual) && twin(&a.previous, &b.previous) {
+        return true;
+    }
+    a.date == b.date && common >= 2.min(wa.len()).min(wb.len()).max(1) && (big_words(&a.title) == big_words(&b.title)) && agree(a, b)
+}
+
+/// Gives a feed's release the title the others use, so that its past and its double are found.
+/// Done when reading, so that what was saved before is covered too.
+fn tidy(e: &mut Event) {
+    if e.symbol.is_some() {
+        return;
+    }
+    if e.title.contains("&#") {
+        e.title = e.title.replace("&#039;", "'").replace("&#39;", "'");
+    }
+    // ForexFactory files the euro area's countries together, with the country in the title.
+    if e.source == "forexfactory" && e.country == "EU" && e.kind != Kind::Holiday {
+        for (word, code) in [("German ", "DE"), ("French ", "FR"), ("Italian ", "IT"), ("Spanish ", "ES")] {
+            if let Some(rest) = e.title.strip_prefix(word) {
+                (e.country, e.title) = (code.to_string(), rest.to_string());
+                return;
+            }
+        }
+    }
+    let bare = e.actual.is_none() && e.previous.is_none();
+    let title = match (e.source.as_str(), e.country.as_str(), e.title.as_str()) {
+        ("forexfactory", "NZ", "GDT Price Index") => "GDT dairy auction",
+        ("interest.co.nz", "NZ", t) => match t {
+            // Its inflation, food and card figures are changes over a year.
+            "Consumer price index" => "CPI y/y",
+            "Food prices index" => "Food prices y/y",
+            "Electronic card transaction" => "Electronic card spending y/y",
+            "Unemployment rate" => "Unemployment Rate",
+            "Trade balance" => "Trade Balance",
+            "ANZ Business Outlook" => "ANZ Business Confidence",
+            _ if e.kind == Kind::Rates => "Official Cash Rate",
+            // It gives no figures for GDP, only the day.
+            _ if bare && t.starts_with("GDP for Q") => "GDP q/q",
+            _ => return,
+        },
+        _ => return,
+    };
+    e.title = title.to_string();
+}
+
+/// The same release by name: "Unemployment rate" and "Unemployment Rate".
+pub fn same_title(a: &str, b: &str) -> bool {
+    norm(a) == norm(b)
 }
 
 /// Merges events from several sources: a feed's entry (with a time and figures) replaces the
@@ -230,24 +338,30 @@ pub fn merge(mut all: Vec<Event>) -> Vec<Event> {
         _ if !e.confirmed => 3,
         _ => 0,
     };
-    all.sort_by_key(|e| (rank(e), std::cmp::Reverse(e.actual.is_some() as u8 + e.at.is_some() as u8)));
+    // Yahoo's figures first: its results are not worked out from the next release, and it says
+    // what was changed since.
+    all.sort_by_key(|e| (rank(e), std::cmp::Reverse(e.actual.is_some() as u8 + e.at.is_some() as u8), e.source != crate::releases::SOURCE));
     let mut out: Vec<Event> = Vec::new();
+    // Where each day's events are in `out`: the same event is at most a day apart.
+    let mut days: std::collections::HashMap<NaiveDate, Vec<usize>> = std::collections::HashMap::new();
     for mut e in all {
-        if big_words(&e.title) && e.kind == Kind::Data {
-            e.impact = e.impact.max(3);
-        }
-        if let Some(have) = out.iter_mut().find(|o| same(o, &e)) {
+        tidy(&mut e);
+        let near = [-1, 0, 1].iter().filter_map(|n| days.get(&(e.date + Duration::days(*n)))).flatten().copied();
+        if let Some(i) = near.filter(|i| same(&out[*i], &e)).min() {
+            let have = &mut out[i];
             have.impact = have.impact.max(e.impact);
             if have.at.is_none() {
                 have.at = e.at;
             }
-            for (mine, theirs) in [(&mut have.actual, &e.actual), (&mut have.forecast, &e.forecast), (&mut have.previous, &e.previous)] {
+            for (mine, theirs) in [(&mut have.actual, &e.actual), (&mut have.forecast, &e.forecast), (&mut have.previous, &e.previous), (&mut have.revised, &e.revised), (&mut have.period, &e.period)] {
                 if mine.is_none() {
                     mine.clone_from(theirs);
                 }
             }
             continue;
         }
+        e.impact = importance(&e);
+        days.entry(e.date).or_default().push(out.len());
         out.push(e);
     }
     out.sort_by(|a, b| (a.date, a.at.unwrap_or(i64::MAX), std::cmp::Reverse(a.impact), &a.title).cmp(&(b.date, b.at.unwrap_or(i64::MAX), std::cmp::Reverse(b.impact), &b.title)));
@@ -336,22 +450,26 @@ pub fn month_grid(year: i32, month: u32, events: &[Event]) -> Vec<Vec<Day>> {
 /// Fills in actual figures the feed left out: the next release of the same figure lists this
 /// one's result as its "previous". Returns the events that gained an actual.
 pub fn actuals_from_previous(events: &[Event]) -> Vec<Event> {
-    let mut by: std::collections::HashMap<(&str, &str), Vec<&Event>> = std::collections::HashMap::new();
-    for e in events.iter().filter(|e| e.symbol.is_none() && e.kind == Kind::Data) {
-        by.entry((e.country.as_str(), e.title.as_str())).or_default().push(e);
+    let yahoo = |e: &Event| e.source == crate::releases::SOURCE;
+    let mut by: std::collections::HashMap<(String, String, String), Vec<&Event>> = std::collections::HashMap::new();
+    for e in events.iter().filter(|e| e.symbol.is_none() && matches!(e.kind, Kind::Data | Kind::Rates)) {
+        let mut named = e.clone();
+        tidy(&mut named);
+        // Yahoo's releases carry ForexFactory's titles: one fills in the other.
+        let family = if yahoo(e) || e.source == "forexfactory" { "overseas" } else { e.source.as_str() };
+        by.entry((family.to_string(), named.country, norm(&named.title))).or_default().push(e);
     }
     let mut out = vec![];
     for list in by.values_mut() {
-        list.sort_by_key(|e| (e.date, e.at));
-        for w in list.windows(2) {
-            let (a, b) = (w[0], w[1]);
-            let gap = (b.date - a.date).num_days();
-            if a.actual.is_none() && b.date > a.date && gap <= 100 {
-                if let Some(prev) = b.previous.as_ref().filter(|p| !p.trim().is_empty()) {
-                    let mut x = a.clone();
-                    x.actual = Some(prev.clone());
-                    out.push(x);
-                }
+        list.sort_by_key(|e| (e.date, !yahoo(e)));
+        for (i, a) in list.iter().enumerate().filter(|(_, e)| e.actual.is_none()) {
+            let Some(next) = list[i..].iter().find(|b| b.date > a.date).map(|b| b.date).filter(|d| (*d - a.date).num_days() <= 100) else { continue };
+            // As it was first published, when that is known.
+            let prev = list[i..].iter().filter(|b| b.date == next).find_map(|b| b.revised.as_ref().or(b.previous.as_ref()).filter(|p| !p.trim().is_empty()));
+            if let Some(prev) = prev {
+                let mut x = (*a).clone();
+                x.actual = Some(prev.clone());
+                out.push(x);
             }
         }
     }
@@ -361,6 +479,74 @@ pub fn actuals_from_previous(events: &[Event]) -> Vec<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn figures(date: &str, country: &str, title: &str, source: &str, actual: Option<&str>, forecast: Option<&str>, previous: Option<&str>) -> Event {
+        let mut e = Event::new(NaiveDate::parse_from_str(date, "%Y-%m-%d").unwrap(), country, title, Kind::Data, 2, source);
+        e.at = Some(1_926_250_200);
+        (e.actual, e.forecast, e.previous) = (actual.map(Into::into), forecast.map(Into::into), previous.map(Into::into));
+        e
+    }
+
+    #[test]
+    fn a_result_and_a_forecast_become_one_line() {
+        let yahoo = crate::releases::SOURCE;
+        let mut y = figures("2031-01-16", "US", "Final GDP q/q", yahoo, Some("2.1%"), None, Some("1.9%"));
+        y.revised = Some("1.8%".into());
+        let all = merge(vec![
+            figures("2031-01-16", "US", "Final GDP q/q", "forexfactory", None, Some("2.0%"), Some("1.9%")),
+            figures("2031-01-16", "US", "Final GDP Price Index q/q", "forexfactory", None, Some("2.4%"), Some("2.4%")),
+            y,
+        ]);
+        assert_eq!(all.len(), 2);
+        let g = all.iter().find(|e| e.title == "Final GDP q/q").unwrap();
+        assert_eq!((g.actual.as_deref(), g.forecast.as_deref(), g.previous.as_deref(), g.revised.as_deref()), (Some("2.1%"), Some("2.0%"), Some("1.9%"), Some("1.8%")));
+        assert_eq!(g.impact, 2, "Yahoo's importance is chosen by hand");
+        // On its own the feed's rating is raised for the big ones, not for their side figures.
+        let alone = merge(vec![
+            figures("2031-01-16", "JP", "Prelim GDP q/q", "forexfactory", None, None, None),
+            figures("2031-01-16", "US", "Final GDP Price Index q/q", "forexfactory", None, None, None),
+        ]);
+        assert_eq!(alone.iter().map(|e| (e.country.as_str(), e.impact)).collect::<Vec<_>>(), [("JP", 3), ("US", 2)]);
+    }
+
+    #[test]
+    fn germany_has_its_own_lines() {
+        let all = merge(vec![
+            figures("2031-01-16", "EU", "German Import Prices m/m", "forexfactory", None, Some("0.4%"), Some("0.2%")),
+            figures("2031-01-16", "DE", "Import Prices m/m", crate::releases::SOURCE, Some("0.3%"), None, Some("0.2%")),
+        ]);
+        assert_eq!(all.len(), 1);
+        assert_eq!((all[0].country.as_str(), all[0].actual.as_deref(), all[0].forecast.as_deref()), ("DE", Some("0.3%"), Some("0.4%")));
+    }
+
+    #[test]
+    fn one_figure_under_two_names() {
+        let y = crate::releases::SOURCE;
+        let pair = |actual: &str, previous: &str| merge(vec![figures("2031-01-16", "NZ", "Example job survey", "interest.co.nz", Some(actual), None, Some(previous)), figures("2031-01-16", "NZ", "Example Consumer Sentiment", y, Some("71.4"), None, Some("69.5"))]).len();
+        assert_eq!(pair("71.4", "69.5"), 1);
+        assert_eq!(pair("71.4", "68.0"), 2);
+    }
+
+    #[test]
+    fn different_measures_stay_apart() {
+        let yahoo = crate::releases::SOURCE;
+        let all = merge(vec![
+            // Over a year from one source, over a quarter from the other.
+            figures("2031-01-16", "NZ", "Consumer price index", "interest.co.nz", Some("+2.6%"), None, Some("+2.4%")),
+            figures("2031-01-16", "NZ", "CPI q/q", yahoo, Some("0.7%"), None, Some("0.5%")),
+            // How many against how much more.
+            figures("2031-01-16", "NZ", "Building consents", "interest.co.nz", Some("3,000"), None, Some("2,900")),
+            figures("2031-01-16", "NZ", "Building Consents m/m", yahoo, Some("3.4%"), None, Some("1.1%")),
+            // The same thing written differently.
+            figures("2031-01-16", "NZ", "Trade balance", "interest.co.nz", Some("-$500 mln"), None, Some("-$400 mln")),
+            figures("2031-01-16", "NZ", "Trade Balance", yahoo, Some("-500M"), None, Some("-400M")),
+            figures("2031-01-16", "NZ", "ANZ Business Outlook", "interest.co.nz", Some("+20.5"), None, Some("+18.0")),
+            figures("2031-01-16", "NZ", "ANZ Business Confidence", yahoo, Some("20.5"), None, Some("18")),
+        ]);
+        let mut got: Vec<_> = all.iter().map(|e| (e.title.as_str(), e.actual.as_deref().unwrap())).collect();
+        got.sort();
+        assert_eq!(got, [("ANZ Business Confidence", "20.5"), ("Building Consents m/m", "3.4%"), ("Building consents", "3,000"), ("CPI q/q", "0.7%"), ("CPI y/y", "+2.6%"), ("Trade Balance", "-500M")]);
+    }
 
     #[test]
     fn actuals_carry_back() {
@@ -376,6 +562,10 @@ mod tests {
         let got = actuals_from_previous(&[b.clone(), a.clone(), c, done]);
         assert_eq!(got.len(), 1);
         assert_eq!(got[0].date, d(2031, 1, 10));
+        // Yahoo's next one tells it too, as first published.
+        let mut y = Event::new(d(2031, 2, 12), "US", "CPI m/m", Kind::Data, 3, crate::releases::SOURCE);
+        (y.previous, y.revised) = (Some("0.5%".into()), Some("0.3%".into()));
+        assert_eq!(actuals_from_previous(&[b.clone(), y, a.clone()])[0].actual.as_deref(), Some("0.3%"));
         assert_eq!(got[0].actual.as_deref(), Some("0.4%"));
     }
 

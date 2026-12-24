@@ -99,7 +99,7 @@ fn strip_tags(s: &str) -> String {
             _ => out.push(c),
         }
     }
-    let out = out.replace("&nbsp;", " ").replace("&amp;", "&").replace("&#39;", "'").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">");
+    let out = out.replace("&nbsp;", " ").replace("&amp;", "&").replace("&#39;", "'").replace("&#039;", "'").replace("&rsquo;", "\u{2019}").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">");
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -263,7 +263,7 @@ mod tests {
 
     const IC: &str = r#"<html><table id="economic-calendar-table"><thead><tr><th>Date</th></tr></thead><tbody>
       <tr><td> Tue<br>Jan 6 </td><td> 10:45<br>AM&nbsp; </td><td><img src="/modules/custom/economic_calendar/images/NZ.png"/></td>
-        <td><a href="https://example.com/a">Building consents</a></td><td class="center"> -2.1% </td><td class="center">  </td><td class="center"> +1.5% </td><td></td></tr>
+        <td><a href="https://example.com/a">Example&#039;s building consents</a></td><td class="center"> -2.1% </td><td class="center">  </td><td class="center"> +1.5% </td><td></td></tr>
       <tr><td> </td><td> 2:00<br>PM&nbsp; </td><td><img src="/modules/custom/economic_calendar/images/NZ.png"/></td>
         <td><a href="https://example.com/b">RBNZ OCR announcement</a></td><td class="center"> 3.00% </td><td class="center"> 3.00% </td><td class="center"> 3.25% </td><td></td></tr>
       <tr><td> Wed<br>Dec 31 </td><td> 8:30<br>AM&nbsp; </td><td><img src="/modules/custom/economic_calendar/images/AU.png"/></td>
@@ -274,7 +274,7 @@ mod tests {
     fn reads_interest_week() {
         let ev = parse_ic(IC, d("2031-01-02"));
         assert_eq!(ev.len(), 3);
-        assert_eq!((ev[0].date, ev[0].title.as_str()), (d("2031-01-06"), "Building consents"));
+        assert_eq!((ev[0].date, ev[0].title.as_str()), (d("2031-01-06"), "Example's building consents"));
         assert_eq!(ev[0].actual.as_deref(), Some("-2.1%"));
         assert_eq!(ev[0].forecast, None);
         // The second row has no date cell: same day as the row above. 14:00 NZDT = 01:00 UTC.

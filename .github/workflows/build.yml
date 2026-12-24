@@ -33,6 +33,14 @@ jobs:
         run: |
           npm ci
           npm run build
+      - name: Every page opens
+        run: node scripts/check-pages.mjs
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: page-check
+          path: page-check
+          if-no-files-found: ignore
       - name: Rust tests
         run: cargo test --workspace
       - name: Clippy
@@ -64,11 +72,15 @@ jobs:
         run: |
           reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments" /v marketmonitor.exe /t REG_SZ /d "--remote-debugging-port=9333 --remote-allow-origins=*" /f
           python scripts/windows-dock-test.py target/release/marketmonitor.exe
+      - name: Every page opens in the real program
+        run: node scripts/check-pages.mjs --app target/release/marketmonitor.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: ticker-test-screens
-          path: ticker-*.png
+          path: |
+            ticker-*.png
+            page-check/*.png
           if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:

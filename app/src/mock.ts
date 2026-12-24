@@ -298,6 +298,8 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "quotes": return allSymbols().map(quote);
     case "tape": return demoTape();
     case "open_main": case "ticker_menu": case "hide_strip": return;
+    // Nothing to do in the demo.
+    case "add_report": case "delete_report": case "open_report_file": case "read_report": case "close_pinned": case "pinned_on_top": case "quit_app": case "refresh_now": case "redownload": case "clear_downloads": return null;
     case "chart": return chart(a.symbol, a.range);
     case "analysis": return analysis(a.symbol);
     case "scanner": return scan(a.symbols);
@@ -389,7 +391,7 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "open_story": return;
     case "toggle_pinned":
     case "open_pinned": window.open("#pinned", "pinned", "width=380,height=900"); return;
-    default: return null;
+    default: throw new Error(`the demo has no ${cmd}`);
   }
 }
 

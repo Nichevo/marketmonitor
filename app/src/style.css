@@ -411,7 +411,7 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .eco-keys tr.cmp td:first-child, .eco-cmp td.cmp { box-shadow: inset 3px 0 0 #b45309; }
 .eco-old { color: var(--amber); }
 .eco-exp { color: var(--navy); font-size: 11px; }
-.eco-body.cmpview { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+.eco-body.cmpview { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, auto) minmax(230px, 1fr); }
 .eco-body.cmpview .eco-tiles { border-right: 0; border-bottom: 1px solid var(--line); max-height: 60vh; }
 .eco-body.cmpview .eco-right { grid-template-rows: auto minmax(160px, 1fr); }
 .eco-body.cmpview .eco-bottom { display: none; }

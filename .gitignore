@@ -8,3 +8,4 @@ app/src-tauri/target
 *.db-shm
 .env
 .DS_Store
+page-check

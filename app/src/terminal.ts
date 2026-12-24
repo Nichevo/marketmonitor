@@ -15,6 +15,7 @@ import { renderHeatPage } from "./heat";
 import { renderValuePage } from "./valuemap";
 import { renderRacePage } from "./race";
 import { renderMine } from "./mine";
+import { P } from "./minekit";
 import { renderDays } from "./days";
 import { DP, deepSymbol, renderDeep } from "./deep";
 import { askFinder, renderFindPage, renderHealthPage, renderRotationPage } from "./health";
@@ -92,7 +93,7 @@ function alertToast(a: Alert) {
   const t = document.createElement("div");
   t.className = "alert-note";
   t.innerHTML = `<button title="Close">✕</button><b>${esc(a.title)}</b><div>${esc(a.body)}</div>`;
-  t.onclick = (e) => { t.remove(); if (!(e.target as HTMLElement).closest("button")) a.symbol ? openSymbol(a.symbol) : show("alerts"); };
+  t.onclick = (e) => { t.remove(); if (!(e.target as HTMLElement).closest("button")) a.symbol ? openSymbol(a.symbol) : show(a.kind === "release" ? "cal" : "alerts"); };
   box.append(t);
   while (box.children.length > 6) box.firstElementChild!.remove();
   setTimeout(() => t.remove(), 15_000);
@@ -379,7 +380,7 @@ function showBackups() {
 
 function openScreens() {
   closeMenu();
-  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN" };
+  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: P.view === "bought" ? "RETURNS" : "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN" };
   const company = (s: string) => !MARKET.test(resolveSymbol(s, fixedSymbols()));
   const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.view === "deep" && DP.symbol ? DP.symbol : S.symbol;
   // The Economy and list pages keep which view they are on in localStorage.
@@ -438,7 +439,7 @@ function show(v: View) {
   else if (v === "find") renderFindPage(el, { openSymbol, setStatus, show }).catch((e) => setStatus(String(e)));
   else if (v === "why" || v === "peers" || v === "people" || v === "move" || v === "days" || v === "alerts") {
     const draw = { why: renderWhy, peers: renderPeers, people: renderPeople, move: renderMove, days: renderDays, alerts: renderAlerts }[v];
-    draw(el, { openSymbol, setStatus, show, openCompany, fixed: fixedSymbols() }).catch((e) => setStatus(String(e)));
+    draw(el, { openSymbol, setStatus, show, openCompany, openCalendar: () => show("cal"), fixed: fixedSymbols() }).catch((e) => setStatus(String(e)));
   }
   else if (v === "eco") { renderEconomy(el, openSymbol, ecoCountry || undefined, ecoView).catch((e) => setStatus(String(e))); ecoCountry = ""; ecoView = undefined; }
   else if (v === "upkeep") renderUpkeep(el, { setStatus, version: S.info?.version ?? "", openBackups: showBackups }).catch((e) => setStatus(String(e)));
@@ -1307,6 +1308,7 @@ function renderHelp(el: HTMLElement) {
     ["ALERT NVDA > 200 / ALERTS", "Be told when a price is reached; ALERTS sets everything else to be told about, how and when"],
     ["ALERT NVDA 8% / MUTE NVDA / UNMUTE NVDA", "Give a share its own daily move to be told about, or silence it"],
     ["MINE", "Your own shares: worth, gains, what drove them, against the market, and how much sits in one place"],
+    ["RETURNS", "What your shares earned since you bought them, dividends and sales counted, against the same money in the S&P 500 and NZX 50"],
     ["AFTER", "What happened next: what shares did after each kind of event, against their market"],
     ["VS", "Every share in the list against the S&P 500 (or its home market) over 1W to 5Y: bars, lines and a table"],
     ["CORR", "How the shares in a list move together, and how that has changed (DCC-GARCH correlations)"],
@@ -1342,7 +1344,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>News.</b> From Newsdesk on this PC. The NEWS pane under the chart lists stories about your watchlist companies, Newsdesk's markets and finance stories, and the share on screen; F11 shows all three side by side. Click a headline to open the story in Newsdesk, a ticker to chart it. ★ marks market-moving stories; the number is how many outlets covered it.</p>
     <p><b>Ticker.</b> Your watchlist companies with share market indexes mixed in. An index with a green dot is trading now and comes round every few companies; one with a grey dot is shut and shows its last close. US index futures stand in while New York is shut. In the news ticker each company's story carries its latest price and the day's move; click the company for its chart, or the headline for the story. When you minimise MarketMonitor the ticker stays along the top of the screen: click a price to come back to its chart, MM to come back where you were, or ✕ to hide it until the next time you minimise. It can also stay up all the time, with MarketMonitor open. It steps aside for full-screen video. Right-click the ticker to change any of this, here or at the top of the screen (on a price in this window, pick Ticker settings), or use Settings (TICKER). If you use the separate Window Dock app, turn on Let Window Dock place it: the ticker is then an ordinary window that stays open and that Window Dock moves, sizes and hides.</p>
     <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top. Drag the line between its boxes to size them; SIZES on the panel picks which box shrinks first when space is short.</p>
-    <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, once a day for each share (or again at 6%, 9%… if you choose), and when a price level you set is reached: right-click a share. These two also put a red dot on MarketMonitor's button in Window Dock until you next open this window. The ALERT page (ALERTS) sets how each kind tells you: a Windows pop-up, a note in the app without a pop-up, just a line on the list, or not at all. It also picks the watchlists that count, quiet hours, and what each kind needs to go off. <code>ALERT NVDA 8%</code> gives a share its own step and <code>MUTE NVDA</code> silences it (price levels set for it still go off); both are on the right-click menu or the ALERT page. Alerts that come while paused or in quiet hours are summed up in one afterwards. Pause from the ALERT page or the tray.</p>
+    <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, once a day for each share (or again at 6%, 9%… if you choose), and when a price level you set is reached: right-click a share. These two also put a red dot on MarketMonitor's button in Window Dock until you next open this window. The ALERT page (ALERTS) sets how each kind tells you: a Windows pop-up, a note in the app without a pop-up, just a line on the list, or not at all. It also picks the watchlists that count, quiet hours, and what each kind needs to go off. Economic results count as a surprise when they miss the forecast by at least the usual amount for that figure. A market is stressed when the regime box gives that a 60% chance or more, and stays so until it falls below 30%. A price outside its forecast range has moved further this week than the forecast saved before Monday allowed for by now. <code>ALERT NVDA 8%</code> gives a share its own step and <code>MUTE NVDA</code> silences it (price levels set for it still go off); both are on the right-click menu or the ALERT page. Alerts that come while paused or in quiet hours are summed up in one afterwards. Pause from the ALERT page or the tray.</p>
   </div></section></div>`;
 }
 
@@ -1445,7 +1447,8 @@ async function run(raw: string) {
       case "PEERS": case "PEER": case "RIVALS": return openDig(arg, "peers");
       case "INS": case "INSIDERS": case "INSIDER": case "ANALYSTS": return openDig(arg, "people");
       case "MOVE": case "OPT": case "OPTIONS": return openDig(arg, "move");
-      case "MINE": case "HOLDINGS": case "PORTFOLIO": return show("mine");
+      case "MINE": case "HOLDINGS": case "PORTFOLIO": P.view = "period"; return show("mine");
+      case "RETURNS": case "TRADES": P.view = "bought"; return show("mine");
       case "ALERT": case "ALERTS": {
         if (!arg) return show("alerts");
         if (/\d/.test(rest.slice(1).join(""))) { const said = await api.addAlert(arg); show("alerts"); return setStatus(said); }

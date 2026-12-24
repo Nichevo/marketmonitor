@@ -460,6 +460,20 @@ export interface SharesView {
 }
 export interface SharesEvents { past: (Reason & { symbol: string })[]; next: (Reason & { symbol: string })[] }
 
+/** A buy, or a sale when `units` is below zero (bought.ts). `cash` null: that day's closing price. */
+export interface Trade { date: string; ticker: string; name: string; units: number; cash: number | null; currency: string }
+export interface ReadTrades { trades: Trade[]; others: [string, number][]; unread: number }
+/** `rate`: a year's when `yearly`, else what it came to in all. Days are day numbers. */
+export interface Earned { before: number; bought: number; sold: number; dividends: number; worth: number; gain: number; rate: number | null; yearly: boolean; first: number | null }
+export interface ReturnLine extends Earned { symbol: string; name: string; units: number; held: number | null; sp500: number | null; nzx50: number | null; guessed: number; short: boolean }
+export interface YearLine extends Earned { year: number; sp500: number | null; nzx50: number | null }
+export interface ReturnsView {
+  trades: Trade[]; lines: ReturnLine[]; one: string | null; all: Earned; sp500: Earned | null; nzx50: Earned | null;
+  course: { day: number; worth: number; net: number; gain: number }[]; sp500_course: number[]; nzx50_course: number[];
+  years: YearLine[]; dividends: { date: string; symbol: string; amount: number }[]; untraded: { symbol: string; name: string; units: number; cost: number | null }[];
+  prices_at: number | null; note: string | null;
+}
+
 /** One share looked into (dig.ts). */
 export interface Reason { date: string; kind: string; text: string }
 export interface DayMove { day: number; change: number; market: number | null; own: number; times: number; reasons: Reason[] }
@@ -487,6 +501,7 @@ export interface AlertRule { id: number; symbol: string; over: boolean; level: n
 /** The choices on the ALERT page. `lists` null = all watchlists; `own` = a share's own step, 0 when muted. */
 export interface AlertPrefs {
   how: Record<string, string>; announced: string; step_pct: number; direction: string; again: boolean; results_days: number; insider_min: number; ratings: string; sector_gap: number; sector_markets: string;
+  release: string; release_where: string; congress: string; congress_min: number; stress: string; range_odds: number;
   lists: number[] | null; held: boolean; own: Record<string, number>; quiet: boolean; quiet_from: string; quiet_to: string; quiet_weekend: boolean; levels_through: boolean; most: number; sound: boolean;
 }
 export interface AlertsView {

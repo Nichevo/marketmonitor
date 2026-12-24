@@ -8,7 +8,7 @@ import { PERIODS, PERIOD_WORDS, bar, bare, keep, money, p1, pts, share, t1 } fro
 import type { AlertPrefs, AlertsView, Fixed, MoveView, PeersView, PeopleView, PeerRow, Reason, WhyView } from "./types";
 
 export type DigPage = "why" | "peers" | "people" | "move" | "days" | "alerts";
-export type DigHooks = { openSymbol: (s: string) => void; setStatus: (m: string) => void; show: (page: DigPage) => void; openCompany: (s: string) => void; fixed: Fixed[] };
+export type DigHooks = { openSymbol: (s: string) => void; setStatus: (m: string) => void; show: (page: DigPage) => void; openCompany: (s: string) => void; openCalendar: () => void; fixed: Fixed[] };
 
 /** The share and period the pages are on, kept between visits. */
 export const D = { symbol: localStorage.getItem("mm.dig.symbol") ?? "", period: localStorage.getItem("mm.dig.period") ?? "1D" };
@@ -283,7 +283,8 @@ export async function renderMove(el: HTMLElement, hooks: DigHooks) {
 
 // ── Alerts ───────────────────────────────────────────────────────────────
 
-const KINDS: Record<string, string> = { move: "MOVE", level: "PRICE", announced: "ANNOUNCED", results: "RESULTS", insider: "INSIDER", rating: "RATING", people: "PEOPLE", sector: "SECTOR" };
+const KINDS: Record<string, string> = { move: "MOVE", level: "PRICE", announced: "ANNOUNCED", results: "RESULTS", insider: "INSIDER", rating: "RATING", people: "PEOPLE", sector: "SECTOR", release: "RELEASE", congress: "CONGRESS", stress: "MARKET", range: "RANGE" };
+const WHERE: [string, string][] = [["NZ", "New Zealand"], ["NZ,AU", "NZ and Australia"], ["NZ,AU,US", "NZ, Australia and the US"], ["NZ,AU,US,EU,GB,CN,JP", "the big economies too"], ["ALL", "every country"]];
 const HOWS: [string, string][] = [["popup", "Windows pop-up"], ["app", "In the app, no pop-up"], ["list", "Just add to the list"], ["off", "Off"]];
 let typed = "";
 /** Words to start the next alert with (ALERT NVDA). */
@@ -302,7 +303,7 @@ export async function renderAlerts(el: HTMLElement, hooks: DigHooks) {
       ${pane("WH", "WHEN AND HOW", "", "", "mk-fit")}
       ${pane("OW", "SHARES WITH THEIR OWN SETTING", "right-click any share to add one", "", "mk-fit")}
       ${pane("LG", "ALERTS SO FAR", `<button class="tool dg-clear">CLEAR</button>`, "")}</div></div>
-    <div class="cg-foot muted">Price levels and moves are checked each time prices refresh (Settings, F9), so a level crossed and uncrossed between two refreshes can be missed; only a price from the current trading day counts. Those two also put a red dot on Window Dock until this window is next opened, unless they are off or only added to the list. Announcements are read every ten minutes while companies report, the rest is checked every half hour. MarketMonitor has to be running; closing the window keeps it in the tray. Windows' own Do not disturb can also hide pop-ups.</div></div>`;
+    <div class="cg-foot muted">Price levels and moves are checked each time prices refresh (Settings, F9), so a level crossed and uncrossed between two refreshes can be missed; only a price from the current trading day counts. Those two also put a red dot on Window Dock until this window is next opened, unless they are off or only added to the list. Announcements are read every ten minutes while companies report, and economic results soon after they are due; the rest is checked every half hour. MarketMonitor has to be running; closing the window keeps it in the tray. Windows' own Do not disturb can also hide pop-ups.</div></div>`;
   typed = "";
   const [tl, lv, wh, ow, lg] = [...el.querySelectorAll<HTMLElement>(".pane > .body")];
   const input = el.querySelector<HTMLInputElement>(".dg-new")!, pause = el.querySelector<HTMLElement>(".dg-pause")!;
@@ -324,6 +325,7 @@ export async function renderAlerts(el: HTMLElement, hooks: DigHooks) {
       if (k.startsWith("how:")) p.how[k.slice(4)] = i.value;
       else if (k === "all") p.lists = (i as HTMLInputElement).checked ? null : v.lists.map(([id]) => id);
       else if (k.startsWith("list:")) { const id = Number(k.slice(5)); p.lists = (p.lists ?? []).filter((x) => x !== id).concat((i as HTMLInputElement).checked ? [id] : []); }
+      else if (k === "range_odds") p.range_odds = Number(i.value);
       else Object.assign(p, { [k]: i instanceof HTMLInputElement && i.type === "checkbox" ? i.checked : i instanceof HTMLInputElement && i.type === "number" ? Number(i.value) : i.value });
     });
   }));
@@ -347,8 +349,12 @@ export async function renderAlerts(el: HTMLElement, hooks: DigHooks) {
       ${kind("insider", "Insiders buying", `${num("insider_min", p.insider_min, 50000, 1e12)} or more <span class="muted">in the share's currency</span>`)}
       ${kind("rating", "Analysts changing a rating", pick("ratings", p.ratings, [["both", "raised or cut"], ["up", "raised only"], ["down", "cut only"]]))}
       ${kind("sector", "A sector breaking away", `by ${num("sector_gap", p.sector_gap, 0.5, 100)} points from its market in a day, in <input type="text" data-p="sector_markets" value="${esc(p.sector_markets)}" title="Names or symbols, with commas">`)}
+      ${kind("range", "Outside its forecast range", `${pick("range_odds", String(p.range_odds), [["80", "as 1 week in 5 is"], ["95", "as 1 week in 20 is"], ["99", "as 1 week in 100 is"]])} <span class="muted">once a week</span>`)}
+      ${kind("congress", "Congress trading a share", `${pick("congress", p.congress, [["both", "buying or selling"], ["buy", "buying only"], ["sell", "selling only"]])} US$ ${num("congress_min", p.congress_min, 5000, 1e12)} or more`)}
+      ${kind("stress", "A market turning stressed", `${pick("stress", p.stress, [["in", "when it turns"], ["both", "and when it settles down"]])} <span class="muted">the markets in the regime box</span>`)}
+      ${kind("release", "Economic results", `${pick("release", p.release, [["surprise", "surprises and rate decisions"], ["all", "every big release"]])} in ${pick("release_where", p.release_where, WHERE.some(([x]) => x === p.release_where) ? WHERE : [...WHERE, [p.release_where, p.release_where]])}`)}
       </tbody></table><div class="settings dg-set dg-lists"><b>For shares on</b> ${tick("all", !p.lists, "all watchlists")}${p.lists ? v.lists.map(([id, n]) => tick(`list:${id}`, p.lists!.includes(id), esc(n))).join("") : ""}${tick("held", p.held, "and My shares", "Shares pasted into the My shares page. Results, insiders and ratings are only read for shares that are also on a watchlist.")}
-      ${p.lists && !names && !p.held ? `<span class="err">No shares chosen: only price levels, sectors and shares with their own step will tell you anything.</span>` : ""}</div>`;
+      ${p.lists && !names && !p.held ? `<span class="err">No shares chosen: only price levels, sectors, markets, economic results and shares with their own step will tell you anything.</span>` : ""}</div>`;
     wire(tl);
 
     wh.innerHTML = `<div class="settings dg-set">
@@ -367,6 +373,8 @@ export async function renderAlerts(el: HTMLElement, hooks: DigHooks) {
     lv.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => act(() => api.changeAlert(Number(b.dataset.x ?? b.dataset.again), b.dataset.again != null))));
     lg.innerHTML = v.log.length ? `<table class="t"><tbody>${v.log.map((l) => `<tr class="click" data-s="${esc(l.symbol)}"><td class="muted">${ago(l.at)}</td><td><span class="hl-tag hl-mid">${KINDS[l.kind] ?? esc(l.kind)}</span></td><td class="dg-wrap"><b>${esc(l.title)}</b> <span class="muted">${esc(l.body)}</span></td></tr>`).join("")}</tbody></table>` : `<div class="empty">No alerts yet.</div>`;
     opens(lg, hooks);
+    // An economic result belongs to no share: its page is the calendar.
+    lg.querySelectorAll<HTMLElement>('tr[data-s=""]').forEach((r) => (r.onclick = () => hooks.openCalendar()));
   };
   await draw();
   input.focus();

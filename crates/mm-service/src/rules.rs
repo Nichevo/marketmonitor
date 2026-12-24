@@ -1,6 +1,6 @@
 //! Alerts beyond the day's move: price levels you set, results due tomorrow, insider buying and
-//! rating changes, and a sector pulling away from its market. Every alert is also kept in a
-//! list, so one missed on screen can be read later (page ALERT).
+//! rating changes, and a sector pulling away from its market (more in around.rs). Every alert is
+//! also kept in a list, so one missed on screen can be read later (page ALERT).
 
 use crate::alerts::{day_words, deliver, fresh, moves, together, trading_day, Alert, Delivery, DockAlert, Prefs, Told};
 use crate::calendar::has_company_dates;
@@ -19,6 +19,8 @@ const DAY: i64 = 86_400;
 const LOG_MOST: usize = 200;
 /// Sectors with fewer companies than this swing with one of them.
 const MIN_SECTOR: usize = 3;
+/// Among the keys told: Congress reports have been looked through before.
+const CONGRESS_STARTED: &str = "congress|started";
 
 /// A price level to be told about.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -135,12 +137,27 @@ fn apart(market: f64, sectors: &[mm_core::market::SectorSum], gap: f64) -> Vec<(
     sectors.iter().filter(|s| s.count >= MIN_SECTOR && s.sector != OTHER).filter_map(|s| Some((s.sector.clone(), s.change?))).filter(|(_, c)| (c - market).abs() >= gap).collect()
 }
 
+/// Alerts told once each, by a key.
+struct Once {
+    seen: BTreeMap<String, i64>,
+    now: i64,
+    out: Vec<Alert>,
+}
+
+impl Once {
+    fn once(&mut self, key: String, a: Alert) {
+        if self.seen.insert(key, self.now).is_none() {
+            self.out.push(a);
+        }
+    }
+}
+
 impl Service {
-    fn saved_json<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> T {
+    pub(crate) fn saved_json<T: serde::de::DeserializeOwned + Default>(&self, key: &str) -> T {
         self.store().blob(key).ok().flatten().and_then(|(_, j)| serde_json::from_str(&j).ok()).unwrap_or_default()
     }
 
-    fn save_json<T: Serialize>(&self, key: &str, v: &T) {
+    pub(crate) fn save_json<T: Serialize>(&self, key: &str, v: &T) {
         if let Ok(j) = serde_json::to_string(v) {
             let _ = self.store().put_blob(key, Utc::now().timestamp(), &j);
         }
@@ -356,14 +373,8 @@ impl Service {
     /// The alerts that don't hang on one price: checked every half hour. Each is given once.
     pub async fn slow_alerts(&self) -> Vec<Alert> {
         let now = Utc::now().timestamp();
-        let mut seen: BTreeMap<String, i64> = self.saved_json("alert:seen");
-        seen.retain(|_, at| now - *at < 30 * DAY);
-        let mut out = Vec::new();
-        let mut once = |key: String, a: Alert| {
-            if seen.insert(key, now).is_none() {
-                out.push(a);
-            }
-        };
+        let mut told = Once { seen: self.saved_json("alert:seen"), now, out: vec![] };
+        told.seen.retain(|_, at| now - *at < 30 * DAY);
         let p = self.alert_prefs();
         let scope = self.alert_scope(&p);
         let name = |s: &str| self.store().quote(s).ok().flatten().and_then(|q| q.name).unwrap_or_else(|| s.to_string());
@@ -378,12 +389,33 @@ impl Service {
                     _ => e.date.format("on %a %-d %b").to_string(),
                 };
                 let body = format!("{s}{}{}", e.forecast.as_ref().map(|f| format!(", expected {f}")).unwrap_or_default(), if e.confirmed { "" } else { ". The date is an estimate" });
-                once(format!("results|{s}|{}", e.date), Alert { kind: "results".into(), symbol: s.clone(), title: format!("{} reports {when}", name(s)), body, ..Default::default() });
+                told.once(format!("results|{s}|{}", e.date), Alert { kind: "results".into(), symbol: s.clone(), title: format!("{} reports {when}", name(s)), body, ..Default::default() });
             }
         }
         if p.on("insider") || p.on("rating") {
             for (s, r) in self.people_news(now - 5 * DAY, &scope, &p) {
-                once(format!("people|{s}|{}", r.text), Alert { kind: r.kind.into(), title: format!("{}: {}", name(&s), if r.kind == "insider" { "insider buying" } else { "rating change" }), body: r.text, symbol: s, ..Default::default() });
+                told.once(format!("people|{s}|{}", r.text), Alert { kind: r.kind.into(), title: format!("{}: {}", name(&s), if r.kind == "insider" { "insider buying" } else { "rating change" }), body: r.text, symbol: s, ..Default::default() });
+            }
+        }
+        if p.on("congress") {
+            // Reports from before this was first looked at are no news, nor is the backlog that
+            // a new install reads through.
+            let first = !told.seen.contains_key(CONGRESS_STARTED) || self.congress_waiting() > 0;
+            for (key, a) in self.followed_congress(&p, &scope) {
+                if first {
+                    told.seen.insert(key, now);
+                } else {
+                    told.once(key, a);
+                }
+            }
+            told.seen.insert(CONGRESS_STARTED.into(), now);
+        }
+        if p.on("stress") {
+            told.out.extend(self.stressed_markets(&p));
+        }
+        if p.on("range") {
+            for (key, a) in self.left_ranges(&p, &scope) {
+                told.once(key, a);
             }
         }
         let gap = p.sector_gap / 100.0;
@@ -398,16 +430,16 @@ impl Service {
                 let Some(m) = change_of(&s.index, 0).or(b.total.change) else { continue };
                 for (sector, c) in apart(m, &b.sectors, gap) {
                     let side = if c > m { "ahead of" } else { "behind" };
-                    once(
+                    told.once(
                         format!("sector|{}|{sector}|{side}|{}", def.symbol, trading_day(def.symbol, now)),
                         Alert { kind: "sector".into(), symbol: def.symbol.into(), title: format!("{sector} is pulling {} the {}", if c > m { "ahead of" } else { "behind" }, def.label), body: format!("{sector} {:+.1}% today, the {} {:+.1}%", c * 100.0, def.label, m * 100.0), ..Default::default() },
                     );
                 }
             }
         }
-        self.log_alerts(&out);
-        self.save_json("alert:seen", &seen);
-        out
+        self.log_alerts(&told.out);
+        self.save_json("alert:seen", &told.seen);
+        told.out
     }
 }
 

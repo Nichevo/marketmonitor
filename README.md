@@ -69,6 +69,10 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **My shares** (`MINE`): paste a holdings table from a spreadsheet to see what your own shares are
   worth, what drove the gain (markets, sectors, the companies, the exchange rate), how they did
   against the S&P 500 and NZX 50, and what is over your limits. Holdings stay in the local database.
+- **My returns** (`RETURNS`, or SINCE BOUGHT on the My shares page): what your shares have earned since
+  you bought them, a year, with dividends and sales counted, next to the same money put into the
+  S&P 500 and the NZX 50 on the same days. Read the trades from a broker's CSV file, paste a table with
+  a date, a ticker and units, or type them. Without an amount, that day's closing price is used.
 - **Ten years in detail** (`DEEP NVDA`, `DEEP ALL`): 15 years or so of accounts, what changed each
   year, sales by division, product and region, and the last ten annual reports, downloaded and read
   one by one by the local model. Each company is shown
@@ -82,7 +86,9 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Expected move** (`MOVE NVDA`): how far option prices say a US share could go by each expiry and on
   its next results, beside what past results did.
 - **Alerts** (`ALERT NVDA > 200`, `ALERTS`): price levels, results due, insider buying and rating
-  changes, and a sector pulling away from its market, with a list of past alerts. Each kind can pop
+  changes, a sector pulling away from its market, an economic result that surprises, a member of
+  Congress trading a share you follow, a market turning stressed, and a price outside its weekly
+  forecast's range, with a list of past alerts. Each kind can pop
   up in Windows, show in the app only, just go on the list, or be off, with its own limits, for the
   watchlists you pick. Quiet hours, pausing, a share's own step (`ALERT NVDA 8%`) and `MUTE NVDA`.
 - **Ticker** (`TICKER`): watchlist companies with share market indexes mixed in, mostly the ones

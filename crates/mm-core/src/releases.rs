@@ -505,6 +505,19 @@ pub fn next_look(events: &[Event], now: i64, idle: i64) -> i64 {
     [next, overdue(events, now)].into_iter().flatten().min().unwrap_or(idle).clamp(30, idle.max(30))
 }
 
+/// By how much a result missed what was expected, when that is worth saying: at least the usual
+/// miss of its past ones (`past`: what came and what was expected), or without enough of those,
+/// a twentieth of what was expected.
+pub fn surprise(actual: &str, forecast: &str, past: &[(String, String)]) -> Option<f64> {
+    let miss = |a: &str, f: &str| Some(crate::econ::amount(a)? - crate::econ::amount(f)?);
+    let by = miss(actual, forecast).filter(|m| m.abs() > 1e-9)?;
+    let mut usual: Vec<f64> = past.iter().filter_map(|(a, f)| Some(miss(a, f)?.abs())).collect();
+    usual.sort_by(f64::total_cmp);
+    let least = if usual.len() >= 5 { usual[usual.len() / 2] } else { crate::econ::amount(forecast)?.abs() * 0.05 };
+    // Written with one decimal, a tenth is the smallest there is.
+    (by.abs() >= least - 1e-9).then_some(by)
+}
+
 /// One release in the history of a figure.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct Past {
@@ -544,6 +557,19 @@ mod tests {
     fn r(country: &str, name: &str, at: i64, period: &str, actual: Option<&str>, previous: Option<&str>, first: Option<&str>) -> Release {
         let s = |x: Option<&str>| x.map(str::to_string);
         Release { country: country.into(), name: name.into(), at, period: Some(period.to_string()).filter(|p| !p.is_empty()), actual: s(actual), previous: s(previous), first: s(first) }
+    }
+
+    #[test]
+    fn a_surprise_is_more_than_the_usual_miss() {
+        let past = |m: &[&str]| -> Vec<(String, String)> { m.iter().map(|a| (a.to_string(), "150K".to_string())).collect() };
+        assert_eq!(surprise("0.4%", "0.3%", &[]).map(|x| (x * 10.0).round()), Some(1.0));
+        assert_eq!(surprise("0.3%", "0.3%", &[]), None);
+        assert_eq!(surprise("152K", "150K", &[]), None);
+        let p = past(&["160K", "120K", "170K", "145K", "190K"]);
+        // Past ones missed by 20K in the middle.
+        assert_eq!(surprise("140K", "150K", &p), None);
+        assert_eq!(surprise("129K", "150K", &p), Some(-21_000.0));
+        assert_eq!(surprise("soon", "150K", &p), None);
     }
 
     #[test]

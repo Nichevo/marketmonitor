@@ -1,5 +1,5 @@
 //! Backups: a small copy of what can't be downloaded again. Watchlists, pinned charts, settings,
-//! holdings, alerts, the window's layout, saved forecasts, results of past releases, NZX
+//! holdings and trades, alerts, the window's layout, saved forecasts, results of past releases, NZX
 //! announcements, news kept for "what happened next", and what was read from company reports. Prices are left out: they are
 //! nearly all of the 3 GB, and they download again.
 
@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
 /// Typed in by hand or chosen: a restore puts these back as they were.
-const YOURS: &str = "(key IN ('holdings', 'ui') OR key LIKE 'alert:%')";
+const YOURS: &str = "(key IN ('holdings', 'holdings:trades', 'ui') OR key LIKE 'alert:%')";
 /// Read from reports: a restore keeps whichever is newer.
 const READ: &str = "(key LIKE 'deep%' OR key LIKE 'newreports%' OR key LIKE 'olderyears:%')";
 
@@ -274,6 +274,7 @@ mod tests {
         s.add_items(id, &["ZZZQ".into(), "ZZZR".into()]).unwrap();
         s.set_setting("tape_size", "large").unwrap();
         s.put_blob("holdings", 5, r#"[{"a":1},{"a":2}]"#).unwrap();
+        s.put_blob("holdings:trades", 5, "[1]").unwrap();
         s.put_blob("alert:rules", 5, "[1]").unwrap();
         s.put_blob("deep:ZZZQ", 5, r#"{"v":"old"}"#).unwrap();
         s.put_blob("mk:^GSPC", 5, "{}").unwrap();
@@ -304,7 +305,7 @@ mod tests {
         let w = new.watchlists().unwrap();
         assert_eq!((w.len(), w[0].name.as_str(), w[0].items.len()), (1, "Example", 2));
         assert_eq!(new.setting("tape_size").unwrap().as_deref(), Some("large"));
-        assert!(new.blob("holdings").unwrap().is_some() && new.blob("deep:ZZZQ").unwrap().is_some());
+        assert!(new.blob("holdings").unwrap().is_some() && new.blob("holdings:trades").unwrap().is_some() && new.blob("deep:ZZZQ").unwrap().is_some());
         assert!(new.blob("mk:^GSPC").unwrap().is_none());
         assert_eq!(new.weekly("ZZZQ").unwrap().len(), 1);
         assert_eq!(new.announcements(None, "", 0).unwrap().iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["nzx:1"]);

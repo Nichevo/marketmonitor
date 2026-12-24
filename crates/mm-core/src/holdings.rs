@@ -44,7 +44,7 @@ pub struct Pasted {
 
 /// Cells of a copied table. Spreadsheets put tabs between cells, and quotes around a cell that
 /// holds a tab, a quote or a line break.
-fn cells(text: &str) -> Vec<Vec<String>> {
+pub(crate) fn cells(text: &str) -> Vec<Vec<String>> {
     let sep = if text.contains('\t') { '\t' } else { ',' };
     let (mut rows, mut row, mut cell, mut quoted) = (vec![], vec![], String::new(), false);
     let mut it = text.chars().peekable();
@@ -72,7 +72,7 @@ fn cells(text: &str) -> Vec<Vec<String>> {
 }
 
 /// "$1,234.50", "(12.5)" or "NZ$ 40" as a number.
-fn number(s: &str) -> Option<f64> {
+pub(crate) fn number(s: &str) -> Option<f64> {
     let digits: String = s.chars().filter(|c| c.is_ascii_digit() || *c == '.').collect();
     let n: f64 = digits.parse().ok()?;
     let less = s.contains('-') || s.contains('\u{2212}') || (s.trim().starts_with('(') && s.trim().ends_with(')'));
@@ -81,7 +81,7 @@ fn number(s: &str) -> Option<f64> {
 
 /// A ticker in brackets, as in "Example Co (EXC) - 10 shares": where the bracket starts and what
 /// is in it. "(EXC, ASX)" and "(EXC ADR)" count; "(hedged half)" and "(2022, 2023)" don't.
-fn bracket(name: &str) -> Option<(usize, &str)> {
+pub(crate) fn bracket(name: &str) -> Option<(usize, &str)> {
     name.match_indices('(').find_map(|(i, _)| {
         let inside = name[i + 1..].split(')').next()?;
         let code = inside.split([',', ' ']).next()?;
@@ -92,7 +92,7 @@ fn bracket(name: &str) -> Option<(usize, &str)> {
 
 /// The symbol for a ticker as written, using its exchange when given, else the currency it
 /// trades in, else what kind of share the table says it is.
-fn symbol(written: &str, currency: &str, class: &str) -> String {
+pub(crate) fn symbol(written: &str, currency: &str, class: &str) -> String {
     let mut parts = written.split([',', ' ']).map(str::trim).filter(|p| !p.is_empty());
     let code = parts.next().unwrap_or("");
     if let Some(s) = parts.next().and_then(|ex| yahoo_symbol(&format!("{ex}:{code}"), None)).filter(|s| !s.contains(':')) {
@@ -288,6 +288,16 @@ pub struct Mix {
 pub const NO_SECTOR: &str = "Funds, cash and other";
 pub const HOME: &str = "NZD";
 
+/// A currency's code and how many of Yahoo's units make one: London quotes in pence.
+pub fn unit(currency: &str) -> (&str, f64) {
+    match currency {
+        "GBp" | "GBX" => ("GBP", 100.0),
+        "ZAc" => ("ZAR", 100.0),
+        "ILA" => ("ILS", 100.0),
+        c => (c, 1.0),
+    }
+}
+
 /// How much sits in each company, sector, currency and platform, largest first, and whether it
 /// is over its limit (`company` for one company, `group` for the others; as fractions). Your own
 /// currency, mixtures and "other" are never over: they aren't one place.
@@ -326,7 +336,8 @@ pub struct Leg {
     pub fx: Option<Closes>,
 }
 
-fn on(c: &[(i64, f64)], day: i64) -> Option<f64> {
+/// The close that stood on a day.
+pub fn on(c: &[(i64, f64)], day: i64) -> Option<f64> {
     let i = c.partition_point(|x| x.0 <= day);
     (i > 0).then(|| c[i - 1].1)
 }

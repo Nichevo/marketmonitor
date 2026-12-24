@@ -339,6 +339,24 @@ pub async fn my_shares_events(st: St<'_>, period: String) -> Res<mm_service::hol
     Ok(st.svc.my_shares_events(&period).await)
 }
 
+/// Reads buys and sells from a broker's file without saving them, for a look first.
+#[tauri::command]
+pub async fn read_trades(st: St<'_>, text: String) -> Res<mm_core::trades::ReadTrades> {
+    st.svc.read_trades(&text).map_err(e)
+}
+
+/// Saves buys and sells on this PC: added to those before, or in their place. Says how many were new.
+#[tauri::command]
+pub async fn save_trades(st: St<'_>, trades: Vec<mm_core::trades::Trade>, add: bool) -> Res<usize> {
+    st.svc.save_trades(trades, add).map_err(e)
+}
+
+/// What your shares, or one of them, earned since you bought them.
+#[tauri::command]
+pub async fn my_returns(st: St<'_>, symbol: Option<String>) -> Res<mm_service::returns::ReturnsView> {
+    st.svc.my_returns(symbol.as_deref()).await.map_err(e)
+}
+
 /// Price levels set, and the alerts given so far.
 #[tauri::command]
 pub async fn alerts_view(st: St<'_>) -> Res<mm_service::rules::AlertsView> {

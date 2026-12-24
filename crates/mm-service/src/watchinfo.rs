@@ -114,7 +114,7 @@ pub fn info_row(symbol: &str, f: &Facts, price: Option<f64>) -> WatchInfo {
         market_cap: f.market_cap.map(|m| m * scale),
         market_cap_usd: None,
         // Shares in London trade in pence, but Yahoo gives the company's value in pounds.
-        currency: f.currency.as_deref().map(|c| crate::holdings::unit(c).0.to_string()),
+        currency: f.currency.as_deref().map(|c| mm_core::holdings::unit(c).0.to_string()),
         pe: f.pe.map(|x| x * scale),
         forward_pe: f.forward_pe.map(|x| x * scale),
         dividend_yield: f.dividend_yield.map(|x| x / scale),
@@ -219,7 +219,7 @@ impl Service {
         let mut out: Vec<String> = watched
             .iter()
             .filter_map(|s| self.saved_facts(s)?.currency)
-            .map(|c| crate::holdings::unit(&c).0.to_string())
+            .map(|c| mm_core::holdings::unit(&c).0.to_string())
             .filter(|c| c.len() == 3 && c.chars().all(|x| x.is_ascii_uppercase()) && self.usd_per(c).is_none())
             .map(|c| format!("{c}USD=X"))
             .collect();

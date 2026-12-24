@@ -283,7 +283,7 @@ export async function renderMove(el: HTMLElement, hooks: DigHooks) {
 
 // ── Alerts ───────────────────────────────────────────────────────────────
 
-const KINDS: Record<string, string> = { move: "MOVE", level: "PRICE", announced: "ANNOUNCED", results: "RESULTS", insider: "INSIDER", rating: "RATING", people: "PEOPLE", sector: "SECTOR", release: "RELEASE", congress: "CONGRESS", stress: "MARKET", range: "RANGE" };
+const KINDS: Record<string, string> = { move: "MOVE", level: "PRICE", stopped: "STOPPED", announced: "ANNOUNCED", results: "RESULTS", insider: "INSIDER", rating: "RATING", people: "PEOPLE", sector: "SECTOR", release: "RELEASE", congress: "CONGRESS", stress: "MARKET", range: "RANGE" };
 const WHERE: [string, string][] = [["NZ", "New Zealand"], ["NZ,AU", "NZ and Australia"], ["NZ,AU,US", "NZ, Australia and the US"], ["NZ,AU,US,EU,GB,CN,JP", "the big economies too"], ["ALL", "every country"]];
 const HOWS: [string, string][] = [["popup", "Windows pop-up"], ["app", "In the app, no pop-up"], ["list", "Just add to the list"], ["off", "Off"]];
 let typed = "";
@@ -349,6 +349,7 @@ export async function renderAlerts(el: HTMLElement, hooks: DigHooks) {
       ${kind("insider", "Insiders buying", `${num("insider_min", p.insider_min, 50000, 1e12)} or more <span class="muted">in the share's currency</span>`)}
       ${kind("rating", "Analysts changing a rating", pick("ratings", p.ratings, [["both", "raised or cut"], ["up", "raised only"], ["down", "cut only"]]))}
       ${kind("sector", "A sector breaking away", `by ${num("sector_gap", p.sector_gap, 0.5, 100)} points from its market in a day, in <input type="text" data-p="sector_markets" value="${esc(p.sector_markets)}" title="Names or symbols, with commas">`)}
+      ${kind("stopped", "A share that stops trading", `<span class="muted">delisted, renamed, or no trades for two weeks</span>`)}
       ${kind("range", "Outside its forecast range", `${pick("range_odds", String(p.range_odds), [["80", "as 1 week in 5 is"], ["95", "as 1 week in 20 is"], ["99", "as 1 week in 100 is"]])} <span class="muted">once a week</span>`)}
       ${kind("congress", "Congress trading a share", `${pick("congress", p.congress, [["both", "buying or selling"], ["buy", "buying only"], ["sell", "selling only"]])} US$ ${num("congress_min", p.congress_min, 5000, 1e12)} or more`)}
       ${kind("stress", "A market turning stressed", `${pick("stress", p.stress, [["in", "when it turns"], ["both", "and when it settles down"]])} <span class="muted">the markets in the regime box</span>`)}

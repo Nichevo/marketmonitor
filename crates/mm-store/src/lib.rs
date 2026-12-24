@@ -5,6 +5,7 @@ pub mod backup;
 
 use anyhow::Result;
 use mm_core::announce::Announcement;
+use mm_core::stopped::Stopped;
 use mm_core::calendar::Event;
 use mm_core::Bar;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -83,10 +84,19 @@ pub struct Quote {
     pub market_time: Option<i64>,
     pub updated_at: i64,
     pub error: Option<String>,
+    /// When Yahoo first said that it has no such share, with no other answer since.
+    #[serde(default)]
+    pub no_since: Option<i64>,
+    #[serde(default)]
+    pub stopped: Option<Stopped>,
 }
 
 impl Quote {
+    /// The day's move; none for a share that no longer trades.
     pub fn change_pct(&self) -> Option<f64> {
+        if self.stopped.is_some() {
+            return None;
+        }
         let (p, c) = (self.price?, self.prev_close?);
         (c != 0.0).then(|| (p / c - 1.0) * 100.0)
     }

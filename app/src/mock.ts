@@ -179,7 +179,7 @@ function quote(symbol: string): Quote {
   return {
     symbol, name: names[symbol] ?? `Demo company ${symbol.replace(/\D/g, "")}`, currency: symbol.endsWith(".NZ") ? "NZD" : symbol.endsWith(".AX") ? "AUD" : "USD",
     exchange: symbol.endsWith(".NZ") ? "NZX" : "Demo", price: last.c, prev_close: prev.c, day_high: last.h, day_low: last.l, volume: last.v,
-    market_time: NOW, updated_at: NOW,
+    market_time: symbol === "DEMO7" ? NOW - 21 * 86400 : NOW, updated_at: NOW, stopped: symbol === "DEMO7" ? "gone" : null,
   };
 }
 
@@ -319,7 +319,7 @@ async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "analysis": return analysis(a.symbol);
     case "scanner": return scan(a.symbols);
     case "movers": {
-      const q = (a.symbols as string[]).map(quote).map((x) => ({ x, c: (x.price! / x.prev_close! - 1) * 100 })).sort((p, q) => q.c - p.c);
+      const q = (a.symbols as string[]).map(quote).filter((x) => !x.stopped).map((x) => ({ x, c: (x.price! / x.prev_close! - 1) * 100 })).sort((p, q) => q.c - p.c);
       return { up: q.filter((p) => p.c > 0).slice(0, a.n).map((p) => p.x), down: q.filter((p) => p.c < 0).reverse().slice(0, a.n).map((p) => p.x), rising: q.filter((p) => p.c > 0).length, falling: q.filter((p) => p.c < 0).length };
     }
     case "sparklines": return Object.fromEntries((a.symbols as string[]).map((s) => [s, chart(s, "1D").bars.map((b) => [b.t, b.c])]));
@@ -1396,6 +1396,7 @@ const demoAlerts: { rules: { id: number; symbol: string; over: boolean; level: n
     { at: NOW - 70000, kind: "stress", symbol: "^NZ50", title: "NZX 50 has turned stressed", body: "68% likely, from how it has been moving. In such spells it swings by about 24% a year, against 7% in calm ones" },
     { at: NOW - 82000, kind: "range", symbol: "DEMO5.AX", title: "Demo company 5 is below its forecast range", body: "DEMO5.AX is at 41.20, -8.4% this week. The forecast made before Monday had it between 42.10 and 48.30 by now, 19 weeks in 20" },
     { at: NOW - 90000, kind: "level", symbol: "^NZ50", title: "NZX 50 reached 12800", body: "Now 12804.11 NZD" },
+    { at: NOW - 110000, kind: "stopped", symbol: "DEMO7", title: "Demo company 7 is no longer listed", body: "Yahoo no longer has DEMO7: it was taken over, renamed or taken off the exchange. Last price 57.20 USD, from 3 Dec 2026" },
     { at: NOW - 130000, kind: "insider", symbol: "DEMO7", title: "Demo company 7: insider buying", body: "C. Demo (director) bought 420k worth" },
   ],
 };

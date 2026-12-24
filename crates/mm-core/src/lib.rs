@@ -28,6 +28,7 @@ pub mod releases;
 pub mod report;
 pub mod screen;
 pub mod symbols;
+pub mod stopped;
 pub mod tape;
 pub mod trades;
 pub mod trend;

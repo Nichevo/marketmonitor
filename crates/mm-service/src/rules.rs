@@ -410,6 +410,14 @@ impl Service {
             }
             told.seen.insert(CONGRESS_STARTED.into(), now);
         }
+        if p.on("stopped") {
+            for (key, a) in self.stopped_shares(&scope) {
+                // Told once for as long as it lasts, not again each month.
+                if told.seen.insert(key, now).is_none() {
+                    told.out.push(a);
+                }
+            }
+        }
         if p.on("stress") {
             told.out.extend(self.stressed_markets(&p));
         }

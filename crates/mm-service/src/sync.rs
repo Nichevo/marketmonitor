@@ -13,6 +13,7 @@ use futures::stream::{self, StreamExt};
 use mm_core::bars::SAME_DAY;
 use mm_core::hours::{exchange_of, is_open};
 use mm_core::longview::{self, LongStats};
+use mm_core::stopped::{self, Stopped};
 use mm_core::tape::trading;
 use mm_core::trend::{self, TrendRead};
 use mm_core::Bar;
@@ -20,7 +21,7 @@ use mm_sources::yahoo::{self, Interval, Span};
 use mm_sources::{stooq, SourceError};
 use mm_store::{Quote, Store};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -43,6 +44,8 @@ pub enum Need {
 
 /// How many requests run at once. Yahoo starts refusing above a handful.
 const PARALLEL: usize = 4;
+/// Seconds between questions about a share that Yahoo no longer has.
+const NOT_LISTED_EVERY: i64 = 6 * 3600;
 
 pub struct Service {
     store: Mutex<Store>,
@@ -50,7 +53,8 @@ pub struct Service {
     pub home: PathBuf,
     /// Alerts held back by a pause or quiet hours.
     pub(crate) waiting: Mutex<Vec<Alert>>,
-    refreshed: Mutex<HashMap<String, i64>>,
+    /// When each price was last asked for, and whether there is such a share to ask about.
+    refreshed: Mutex<HashMap<String, (i64, bool)>>,
     /// Yahoo cookie + crumb for company dates, made when first needed.
     pub(crate) session: Mutex<Option<std::sync::Arc<mm_sources::company::Session>>>,
     /// Calendar feeds that failed on their last try.
@@ -186,6 +190,8 @@ fn quote_from(meta: &yahoo::Meta, now: i64) -> Quote {
         market_time: meta.market_time,
         updated_at: now,
         error: None,
+        no_since: None,
+        stopped: stopped::check(meta.market_time, None, now),
     }
 }
 
@@ -265,6 +271,12 @@ impl Service {
         Ok(out)
     }
 
+    /// The ones Yahoo still has: the rest have no new details, dates or accounts to look for.
+    pub(crate) fn still_listed(&self, symbols: Vec<String>) -> Vec<String> {
+        let gone: HashSet<String> = self.store().quotes().unwrap_or_default().into_iter().filter(|q| q.stopped.is_some_and(Stopped::not_listed)).map(|q| q.symbol).collect();
+        symbols.into_iter().filter(|s| !gone.contains(s)).collect()
+    }
+
     /// Notes that a share's chart was opened and says what its history needs. Followed shares
     /// are topped up in the background anyway, so they only need what was never downloaded.
     pub fn open_symbol(&self, symbol: &str) -> Need {
@@ -288,14 +300,14 @@ impl Service {
     }
 
     /// Symbols due a fresh quote: every `open_secs` while their market trades, every
-    /// `closed_secs` while it is shut.
+    /// `closed_secs` while it is shut. One that Yahoo no longer has is only tried now and then.
     pub fn due(&self, symbols: &[String], now: DateTime<Utc>, open_secs: i64, closed_secs: i64) -> Vec<String> {
         let r = self.refreshed.lock().unwrap_or_else(|e| e.into_inner());
         symbols
             .iter()
             .filter(|s| {
                 let every = if is_open(&exchange_of(s), now) { open_secs } else { closed_secs };
-                r.get(*s).is_none_or(|t| now.timestamp() - t >= every)
+                r.get(*s).is_none_or(|(t, listed)| now.timestamp() - t >= if *listed { every } else { NOT_LISTED_EVERY.max(every) })
             })
             .cloned()
             .collect()
@@ -325,7 +337,6 @@ impl Service {
         let mut out = Vec::new();
         let mut st = self.store();
         for (sym, r) in results {
-            self.refreshed.lock().unwrap_or_else(|e| e.into_inner()).insert(sym.clone(), now);
             let q = match r {
                 Ok(c) => {
                     let _ = st.put_bars(&sym, "5m", &c.bars);
@@ -335,11 +346,16 @@ impl Service {
                 }
                 Err(e) => {
                     let mut q = st.quote(&sym).ok().flatten().unwrap_or(Quote { symbol: sym.clone(), ..Default::default() });
+                    if e.is_final() {
+                        q.no_since = q.no_since.or(Some(now));
+                    }
+                    q.stopped = stopped::check(q.market_time, q.no_since, now);
                     q.error = Some(e.to_string());
                     q.updated_at = now;
                     q
                 }
             };
+            self.refreshed.lock().unwrap_or_else(|e| e.into_inner()).insert(sym.clone(), (now, !q.stopped.is_some_and(Stopped::not_listed)));
             let _ = st.put_quote(&q);
             out.push(q);
         }
@@ -373,6 +389,11 @@ impl Service {
 
     async fn fetch_intervals(&self, symbol: &str, daily_only: bool) -> Result<bool> {
         let now = Utc::now().timestamp();
+        // Yahoo no longer has it: what is saved is all there will be. Tried again daily.
+        let gone = self.store().quote(symbol)?.is_some_and(|q| q.stopped == Some(Stopped::Gone));
+        if gone && self.store().fetched(symbol, "1d")?.is_some_and(|(at, _)| now - at < 86400) {
+            return Ok(false);
+        }
         // (interval, first download, refresh after seconds, overlap when topping up, how far
         // back Yahoo keeps it)
         let plan: [(Interval, &str, i64, i64, i64); 4] = [
@@ -639,10 +660,29 @@ mod tests {
         let svc = Service::with_store(Store::open_in_memory().unwrap(), PathBuf::from("/tmp"));
         // Saturday: shares are closed, crypto trades.
         let sat = DateTime::parse_from_rfc3339("2026-12-19T15:00:00Z").unwrap().with_timezone(&Utc);
-        svc.refreshed.lock().unwrap().insert("NVDA".into(), sat.timestamp() - 60);
-        svc.refreshed.lock().unwrap().insert("BTC-USD".into(), sat.timestamp() - 60);
+        svc.refreshed.lock().unwrap().insert("NVDA".into(), (sat.timestamp() - 60, true));
+        svc.refreshed.lock().unwrap().insert("BTC-USD".into(), (sat.timestamp() - 60, true));
         let due = svc.due(&["NVDA".into(), "BTC-USD".into(), "AMD".into()], sat, 30, 900);
         assert_eq!(due, ["BTC-USD", "AMD"]);
+        // Not on Yahoo: a few times a day will do.
+        svc.refreshed.lock().unwrap().insert("ZZZQ".into(), (sat.timestamp() - 3600, false));
+        svc.refreshed.lock().unwrap().insert("ZZZR".into(), (sat.timestamp() - 7 * 3600, false));
+        assert_eq!(svc.due(&["ZZZQ".into(), "ZZZR".into()], sat, 30, 900), ["ZZZR"]);
+    }
+
+    /// Against the real Yahoo: `cargo test -p mm-service live_stopped -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_stopped() {
+        let svc = Service::with_store(Store::open_in_memory().unwrap(), std::env::temp_dir());
+        // Taken over in 2022; as it would be had it been followed at the time.
+        svc.store().put_quote(&Quote { symbol: "TWTR".into(), name: Some("Twitter".into()), price: Some(53.7), prev_close: Some(53.0), market_time: Some(1_666_900_000), no_since: Some(1_667_000_000), ..Default::default() }).unwrap();
+        for q in svc.refresh(&["TWTR".into(), "ZZZQQ".into(), "FPH.NZ".into(), "^NZ50".into()]).await {
+            println!("{} {:?} {:?} {:?} {:?}", q.symbol, q.price, q.stopped, q.change_pct(), q.error);
+        }
+        let all: Vec<String> = ["TWTR", "ZZZQQ", "FPH.NZ"].map(String::from).into();
+        assert_eq!(svc.still_listed(all.clone()), ["FPH.NZ"]);
+        println!("{:?}", svc.stopped_shares(&all.into_iter().collect()));
     }
 
     #[test]

@@ -91,6 +91,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   forecast's range, with a list of past alerts. Each kind can pop
   up in Windows, show in the app only, just go on the list, or be off, with its own limits, for the
   watchlists you pick. Quiet hours, pausing, a share's own step (`ALERT NVDA 8%`) and `MUTE NVDA`.
+- **Stopped shares**: one that was taken over, renamed or taken off its exchange is marked STOPPED, and
+  one without a trade for two weeks NO TRADES. An alert says so once, and Yahoo is then only asked now and then.
 - **Ticker** (`TICKER`): watchlist companies with share market indexes mixed in, mostly the ones
   trading now, and a news ticker with each company's price beside its story. When the window is
   minimised (or always, if you choose) it can stay along the top of the screen, with other windows starting below it. Right-click

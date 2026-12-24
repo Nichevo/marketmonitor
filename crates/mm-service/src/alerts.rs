@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 /// The kinds of alert, each with its own way of telling.
-pub const KINDS: [&str; 11] = ["move", "level", "announced", "results", "insider", "rating", "sector", "release", "congress", "stress", "range"];
+pub const KINDS: [&str; 12] = ["move", "level", "stopped", "announced", "results", "insider", "rating", "sector", "release", "congress", "stress", "range"];
 /// Kinds that come often enough to be a nuisance as pop-ups: in the window until chosen otherwise.
 const CALMER: [&str; 2] = ["congress", "range"];
 /// A Windows pop-up (and in the window), in the window only, on the list only, or not at all.

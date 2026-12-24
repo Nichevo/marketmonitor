@@ -2,7 +2,10 @@
 
 export interface Bar { t: number; o: number; h: number; l: number; c: number; v: number }
 
+/** No longer trades: a wrong ticker, one Yahoo no longer has, or weeks without a trade. */
+export type Stopped = "unknown" | "gone" | "quiet";
 export interface Quote {
+  stopped?: Stopped | null;
   symbol: string;
   name?: string | null;
   currency?: string | null;

@@ -26,7 +26,7 @@ import { closeScreens, toggleScreens } from "./menu";
 import { justRestored, keepLayout, renderBackups } from "./backups";
 import { renderUpdates, watchUpdates } from "./updates";
 import { renderNewsPane, renderNewsView } from "./news";
-import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
+import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, stoppedMark, tone } from "./fmt";
 import type { Alert, Analysis, Announced, AppInfo, CalEvent, Fixed, Found, Light, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
 import { drawLight, renderUpkeep } from "./upkeep";
@@ -279,7 +279,7 @@ function onQuotes() {
   // Only what is followed: a delisted share opened from the Congress list isn't a problem to fix.
   const followed = new Set([...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])].map((m) => m.symbol).concat(allWatched()));
   const live = all.filter((q) => followed.has(q.symbol));
-  const failing = live.filter((q) => q.error);
+  const failing = live.filter((q) => q.error && !q.stopped);
   const upd = $(".status .upd");
   upd.textContent = failing.length ? `⚠ ${failing.length}/${live.length} prices failing (${failing[0].error}) · checked ${ago(newest)}` : `prices ${ago(newest)}`;
   upd.className = failing.length ? "upd err" : "upd";
@@ -627,11 +627,18 @@ function quoteRow(sym: string, name: string, opts: { spark?: boolean; itemId?: n
   const err = q?.error && q.price == null ? ` title="${esc(q.error)}"` : "";
   return `<tr class="click ${sel}" data-s="${esc(sym)}"${opts.itemId ? ` data-i="${opts.itemId}"` : ""}${err}>
     <td class="sym">${esc(sym.replace(/^\^/, ""))}</td><td class="name">${esc(name)}</td>${sp}
-    <td class="num">${price(q?.price)}</td><td class="num ${tone(c)}">${pct(c)}</td></tr>`;
+    <td class="num">${price(q?.price)}</td><td class="num ${tone(c)}">${stoppedMark(q) || pct(c)}</td></tr>`;
 }
 
 function bindRows(root: HTMLElement) {
   root.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => (r.onclick = () => openSymbol(r.dataset.s!)));
+}
+
+async function search(words: string) {
+  try {
+    const f = await api.search(words);
+    setStatus(f.length ? `Found: ${f.map((x) => `${x.symbol} (${x.name})`).join(" · ")}` : `Nothing found for ${words}`);
+  } catch (e) { setStatus(String(e)); }
 }
 
 // ── Right-click menu ──────────────────────────────────────────────────────
@@ -667,6 +674,8 @@ async function contextMenu(e: MouseEvent) {
     if (!/[\^=]|-USD$|\.NYB$/.test(sym)) items.push([`Company details`, () => openCompany(sym)], [`Ten years in detail`, () => openDeep(sym)], [`Why did it move?`, () => openDig(sym, "why")], [`Closest rivals`, () => openDig(sym, "peers")], [`Insiders and analysts`, () => openDig(sym, "people")], [`Expected move`, () => openDig(sym, "move")]);
     if (/^\^|^(ES|NQ)=F$|^000300\.SS$/.test(sym) && sym !== "^VIX") items.push([`Companies in this market`, () => openMarket(sym)]);
     items.push([`Year by day`, () => openDig(sym, "days")]);
+    const q = S.quotes.get(sym);
+    if (q?.stopped && q.name) items.push([`Look for its new ticker`, () => search(q.name!)]);
     const pinned = S.pins.find((p) => p.symbol === sym);
     items.push(pinned
       ? [`Unpin from side panel`, async () => { await api.removePin(pinned.id); S.pins = await api.pins(); setStatus(`Unpinned ${sym}`); }]
@@ -1052,13 +1061,13 @@ function renderQuoteHead(rangeChange?: number | null) {
   if (rangeChange !== undefined) el.dataset.rc = rangeChange == null ? "" : String(rangeChange);
   const a = S.analysis?.symbol === S.symbol ? S.analysis : null;
   el.innerHTML = `<span class="s">${esc(S.symbol)}</span><span class="n">${esc(label(S.symbol))}</span>
-    <span class="p">${price(q?.price)}</span><span class="${tone(c)}">${q?.prev_close && q?.price != null ? (c! >= 0 ? "▲ " : "▼ ") + price(Math.abs(q.price - q.prev_close)) : ""} ${pct(c)}</span>
+    <span class="p">${price(q?.price)}</span>${stoppedMark(q) || `<span class="${tone(c)}">${q?.prev_close && q?.price != null ? (c! >= 0 ? "▲ " : "▼ ") + price(Math.abs(q.price - q.prev_close)) : ""} ${pct(c)}</span>`}
     <span class="muted">${esc(q?.currency ?? "")}</span>
     <span class="muted">${S.range} <span class="${tone(rc)}">${pct(rc)}</span></span>
     <span class="muted">day ${price(q?.day_low)}–${price(q?.day_high)}</span>
     <span class="muted">vol ${big(q?.volume)}${a?.avg_volume ? ` (avg ${big(a.avg_volume)})` : ""}</span>
     ${a ? `<span><span class="dot ${a.open ? "open" : ""}"></span> ${esc(a.exchange)} ${a.open ? "open" : "closed"}</span>` : ""}
-    ${q?.error ? `<span class="err" title="${esc(q.error)}">⚠ last fetch failed</span>` : ""}`;
+    ${q?.error && !q.stopped ? `<span class="err" title="${esc(q.error)}">⚠ last fetch failed</span>` : ""}`;
 }
 
 function renderRead() {
@@ -1176,10 +1185,10 @@ function drawScan() {
   const th = (id: string, t: string, num = false) => `<th class="${num ? "num" : ""}" data-k="${id}" style="cursor:pointer">${t}${S.scanSort === id ? " ▾" : ""}</th>`;
   p.innerHTML = `<table class="t"><thead><tr>${th("symbol", "SYMBOL")}<th>NAME</th>${th("chg", "TODAY", true)}${th("agree", "ALIGNED")}${th("short", "SHORT")}${th("medium", "MEDIUM")}${th("long", "LONG")}${th("rsi", "RSI", true)}${th("high", "VS 52W HIGH", true)}${th("low", "VS 52W LOW", true)}<th>LATEST SIGNAL</th></tr></thead><tbody>
   ${rows.map((r) => {
-    const c = change(S.quotes.get(r.symbol));
+    const q = S.quotes.get(r.symbol), c = change(q);
     const rs = r.rsi == null ? "—" : r.rsi.toFixed(0);
     const rsTone = r.rsi == null ? "" : r.rsi > 70 ? "down" : r.rsi < 30 ? "up" : "";
-    return `<tr class="click" data-s="${esc(r.symbol)}"><td class="sym">${esc(r.symbol)}</td><td class="name">${esc(label(r.symbol))}</td><td class="num ${tone(c)}">${pct(c)}</td>
+    return `<tr class="click" data-s="${esc(r.symbol)}"><td class="sym">${esc(r.symbol)}</td><td class="name">${esc(label(r.symbol))}</td><td class="num ${tone(c)}">${stoppedMark(q) || pct(c)}</td>
       <td>${r.agree > 0 ? `<span class="chip up">ALL UP</span>` : r.agree < 0 ? `<span class="chip down">ALL DOWN</span>` : `<span class="chip flat">MIXED</span>`}</td>
       <td>${d(r.short)}</td><td>${d(r.medium)}</td><td>${d(r.long)}</td><td class="num ${rsTone}">${rs}</td>
       <td class="num ${tone(r.from_high_pct)}">${pct(r.from_high_pct, 1)}</td><td class="num">${pct(r.from_low_pct, 1)}</td>
@@ -1366,7 +1375,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>News.</b> From Newsdesk on this PC. The NEWS pane under the chart lists stories about your watchlist companies, Newsdesk's markets and finance stories, and the share on screen; F11 shows all three side by side. Click a headline to open the story in Newsdesk, a ticker to chart it. ★ marks market-moving stories; the number is how many outlets covered it.</p>
     <p><b>Ticker.</b> Your watchlist companies with share market indexes mixed in. An index with a green dot is trading now and comes round every few companies; one with a grey dot is shut and shows its last close. US index futures stand in while New York is shut. In the news ticker each company's story carries its latest price and the day's move; click the company for its chart, or the headline for the story. When you minimise MarketMonitor the ticker stays along the top of the screen: click a price to come back to its chart, MM to come back where you were, or ✕ to hide it until the next time you minimise. It can also stay up all the time, with MarketMonitor open. It steps aside for full-screen video. Right-click the ticker to change any of this, here or at the top of the screen (on a price in this window, pick Ticker settings), or use Settings (TICKER). If you use the separate Window Dock app, turn on Let Window Dock place it: the ticker is then an ordinary window that stays open and that Window Dock moves, sizes and hides.</p>
     <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top. Drag the line between its boxes to size them; SIZES on the panel picks which box shrinks first when space is short.</p>
-    <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, once a day for each share (or again at 6%, 9%… if you choose), and when a price level you set is reached: right-click a share. These two also put a red dot on MarketMonitor's button in Window Dock until you next open this window. The ALERT page (ALERTS) sets how each kind tells you: a Windows pop-up, a note in the app without a pop-up, just a line on the list, or not at all. It also picks the watchlists that count, quiet hours, and what each kind needs to go off. Economic results count as a surprise when they miss the forecast by at least the usual amount for that figure. A market is stressed when the regime box gives that a 60% chance or more, and stays so until it falls below 30%. A price outside its forecast range has moved further this week than the forecast saved before Monday allowed for by now. <code>ALERT NVDA 8%</code> gives a share its own step and <code>MUTE NVDA</code> silences it (price levels set for it still go off); both are on the right-click menu or the ALERT page. Alerts that come while paused or in quiet hours are summed up in one afterwards. Pause from the ALERT page or the tray.</p>
+    <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, once a day for each share (or again at 6%, 9%… if you choose), and when a price level you set is reached: right-click a share. These two also put a red dot on MarketMonitor's button in Window Dock until you next open this window. One that stops trading is told once: it is marked STOPPED when Yahoo no longer has it, NO TRADES after two weeks without one, and right-clicking it looks for its new ticker. The ALERT page (ALERTS) sets how each kind tells you: a Windows pop-up, a note in the app without a pop-up, just a line on the list, or not at all. It also picks the watchlists that count, quiet hours, and what each kind needs to go off. Economic results count as a surprise when they miss the forecast by at least the usual amount for that figure. A market is stressed when the regime box gives that a 60% chance or more, and stays so until it falls below 30%. A price outside its forecast range has moved further this week than the forecast saved before Monday allowed for by now. <code>ALERT NVDA 8%</code> gives a share its own step and <code>MUTE NVDA</code> silences it (price levels set for it still go off); both are on the right-click menu or the ALERT page. Alerts that come while paused or in quiet hours are summed up in one afterwards. Pause from the ALERT page or the tray.</p>
   </div></section></div>`;
 }
 
@@ -1560,10 +1569,7 @@ async function run(raw: string) {
         if (p) { await api.removePin(p.id); S.pins = await api.pins(); }
         return setStatus(p ? `Unpinned ${p.symbol}` : "Not pinned");
       }
-      case "SEARCH": case "?": {
-        const f = await api.search(arg);
-        return setStatus(f.length ? `Found: ${f.map((x) => `${x.symbol} (${x.name})`).join(" · ")}` : `Nothing found for ${arg}`);
-      }
+      case "SEARCH": case "?": return await search(arg);
     }
     if (OVERLAY_WORDS[word] && studio) {
       const k = OVERLAY_WORDS[word];

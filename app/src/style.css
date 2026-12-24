@@ -98,6 +98,7 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .chip.up { background: var(--up-bg); }
 .chip.down { background: var(--down-bg); }
 .chip.flat { background: var(--line2); }
+.chip.stopped { background: var(--amber-bg); color: var(--amber); }
 .err { color: var(--down); font-size: 11px; }
 .empty { padding: 12px; color: var(--muted); line-height: 1.6; }
 .empty code { background: var(--line2); padding: 0 4px; color: var(--text); }

@@ -5,7 +5,7 @@ use crate::Service;
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use mm_core::tape::{order, trading, Index, Indexes, TapeItem};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// Shown with their last close even when shut.
 const MAIN: &[&str] = &["^NZ50", "^AXJO", "^GSPC", "^IXIC"];
@@ -15,7 +15,9 @@ const US_FUTURES: &[&str] = &["ES=F", "NQ=F"];
 impl Service {
     pub fn tape(&self, now: DateTime<Utc>) -> Result<Vec<TapeItem>> {
         let s = self.store();
-        let last: HashMap<String, Option<i64>> = s.quotes()?.into_iter().map(|q| (q.symbol, q.market_time)).collect();
+        let quotes = s.quotes()?;
+        let stopped: HashSet<String> = quotes.iter().filter(|q| q.stopped.is_some()).map(|q| q.symbol.clone()).collect();
+        let last: HashMap<String, Option<i64>> = quotes.into_iter().map(|q| (q.symbol, q.market_time)).collect();
         let on = |symbol: &str| trading(symbol, last.get(symbol).copied().flatten(), now);
         let us_open = on("^GSPC");
         // The VIX measures nerves rather than a market's level, so it goes with the rates.
@@ -25,10 +27,10 @@ impl Service {
             .map(|m| Index { symbol: m.symbol.into(), open: on(m.symbol) && !(us_open && US_FUTURES.contains(&m.symbol)), main: MAIN.contains(&m.symbol) })
             .collect();
         let other: Vec<String> = if s.setting("tape_other")?.as_deref() == Some("0") { vec![] } else { MACRO.iter().map(|m| m.symbol).chain(["^VIX"]).map(String::from).collect() };
-        // Watchlist order, each share once.
+        // Watchlist order, each share once, without those that no longer trade.
         let mut watched: Vec<String> = vec![];
         for i in s.watchlists()?.into_iter().flat_map(|w| w.items) {
-            if !i.symbol.is_empty() && !watched.contains(&i.symbol) {
+            if !i.symbol.is_empty() && !stopped.contains(&i.symbol) && !watched.contains(&i.symbol) {
                 watched.push(i.symbol);
             }
         }

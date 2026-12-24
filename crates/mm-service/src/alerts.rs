@@ -2,11 +2,11 @@
 //! quiet hours, and which alerts pop up, show in the window, or wait.
 //!
 //! A move alert goes off when a share's day move first passes the threshold, and again each time
-//! it passes another whole step (3%, 6%, 9%...). Each step goes off once a trading day, rises and
-//! falls counted apart.
+//! it passes another whole step (3%, 6%, 9%...) if that is chosen. Each step goes off once a
+//! trading day, rises and falls counted apart. Only a price from the current trading day counts.
 
 use chrono::{Datelike, NaiveDateTime, NaiveTime, Timelike, Weekday};
-use mm_core::hours::exchange_of;
+use mm_core::hours::{day_at, exchange_of};
 use mm_store::Quote;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
@@ -22,6 +22,17 @@ pub struct Alert {
     pub symbol: String,
     pub title: String,
     pub body: String,
+    /// The same for Window Dock, for the alerts it is told about.
+    #[serde(skip)]
+    pub dock: Option<DockAlert>,
+}
+
+/// An alert as Window Dock's file has it. The `id` tells one alert from another.
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct DockAlert {
+    pub id: String,
+    pub title: String,
+    pub detail: String,
 }
 
 /// Everything chosen on the ALERT page.
@@ -66,7 +77,7 @@ impl Default for Prefs {
             how: BTreeMap::new(),
             step_pct: 3.0,
             direction: "both".into(),
-            again: true,
+            again: false,
             results_days: 1,
             insider_min: 100_000.0,
             ratings: "both".into(),
@@ -127,6 +138,11 @@ impl Prefs {
         self.how(kind) != "off"
     }
 
+    /// Whether it is shown at all, rather than only listed.
+    pub fn shown(&self, kind: &str) -> bool {
+        ["popup", "app"].contains(&self.how(kind))
+    }
+
     pub fn muted(&self, symbol: &str) -> bool {
         self.own.get(symbol) == Some(&0.0)
     }
@@ -156,10 +172,21 @@ pub fn trading_day(symbol: &str, t: i64) -> i32 {
     chrono::DateTime::from_timestamp(t, 0).map_or(0, |d| d.with_timezone(&exchange_of(symbol).tz).num_days_from_ce())
 }
 
+/// Whether a price is good enough to alert on: it came through, and it is from the trading day
+/// that is on now. An old price left by a failed download, a weekend or a holiday isn't.
+pub fn fresh(q: &Quote, now: i64) -> bool {
+    q.error.is_none() && q.price.is_some() && q.market_time.is_some_and(|t| day_at(&q.symbol, t) == day_at(&q.symbol, now))
+}
+
+/// The date of the trading day a price is from, at the share's own exchange ("2026-12-24").
+pub(crate) fn day_words(symbol: &str, t: i64) -> String {
+    chrono::DateTime::from_timestamp(day_at(symbol, t) * 86_400, 0).map_or_else(String::new, |d| d.format("%Y-%m-%d").to_string())
+}
+
 /// The move alerts fresh quotes set off; `told` remembers what has been said.
-pub fn moves(told: &mut HashMap<String, Told>, quotes: &[Quote], p: &Prefs) -> Vec<Alert> {
+pub fn moves(told: &mut HashMap<String, Told>, quotes: &[Quote], p: &Prefs, now: i64) -> Vec<Alert> {
     let mut out = Vec::new();
-    for q in quotes {
+    for q in quotes.iter().filter(|q| fresh(q, now)) {
         let (Some(c), Some(t)) = (q.change_pct(), q.market_time) else { continue };
         let step = p.own.get(&q.symbol).copied().unwrap_or(p.step_pct);
         let rise = c > 0.0;
@@ -175,17 +202,26 @@ pub fn moves(told: &mut HashMap<String, Told>, quotes: &[Quote], p: &Prefs) -> V
         if e.day != day {
             *e = Told { day, ..Default::default() };
         }
+        let first = e.up == 0.0 && e.down == 0.0;
         let top = if rise { &mut e.up } else { &mut e.down };
-        if reached <= *top + 1e-9 || (!p.again && *top > 0.0) {
+        if reached <= *top + 1e-9 || (!p.again && !first) {
             continue;
         }
         *top = reached;
+        let side = if rise { "up" } else { "down" };
+        // Window Dock hears of a share once a day, however many steps are told here.
+        let dock = first.then(|| DockAlert {
+            id: format!("{} {} day-move", day_words(&q.symbol, t), q.symbol),
+            title: format!("{} {side} {:.1}% today", q.symbol, c.abs()),
+            detail: format!("Now {}, was {} at the last close.", price_text(q.price.unwrap_or_default()), price_text(q.prev_close.unwrap_or_default())),
+        });
         let price = q.price.map(|p| format!(" at {}", price_text(p))).unwrap_or_default();
         out.push(Alert {
             kind: "move".into(),
             symbol: q.symbol.clone(),
-            title: format!("{} {} {:.1}%", q.name.as_ref().unwrap_or(&q.symbol), if rise { "up" } else { "down" }, c.abs()),
+            title: format!("{} {} {:.1}%", q.name.as_ref().unwrap_or(&q.symbol), side, c.abs()),
             body: format!("{}{price} {}", q.symbol, q.currency.clone().unwrap_or_default()).trim().to_string(),
+            dock,
         });
     }
     out
@@ -206,7 +242,7 @@ pub fn together(alerts: &[Alert], title: String) -> Alert {
     if alerts.len() > 3 {
         body += &format!("; and {} more on the ALERT page", alerts.len() - 3);
     }
-    Alert { kind: "many".into(), symbol: String::new(), title, body }
+    Alert { kind: "many".into(), title, body, ..Default::default() }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -227,15 +263,14 @@ fn grouped(a: Vec<Alert>, most: usize) -> Vec<Alert> {
 pub fn deliver(alerts: Vec<Alert>, p: &Prefs, quiet: bool, paused: bool) -> Delivery {
     let mut d = Delivery::default();
     for a in alerts {
-        let how = p.how(&a.kind);
-        if !["popup", "app"].contains(&how) {
+        if !p.shown(&a.kind) {
             continue;
         }
         if paused || (quiet && !(p.levels_through && a.kind == "level")) {
             d.wait.push(a);
             continue;
         }
-        if how == "popup" {
+        if p.how(&a.kind) == "popup" {
             d.popup.push(a.clone());
         }
         d.app.push(a);
@@ -271,21 +306,50 @@ mod tests {
 
     #[test]
     fn moves_go_off_once_a_step_a_day() {
-        let (mut m, mut p) = (HashMap::new(), Prefs::default());
-        assert!(moves(&mut m, &[q(2.0, 1000)], &p).is_empty());
-        assert_eq!(moves(&mut m, &[q(3.5, 1100)], &p).len(), 1);
-        assert!(moves(&mut m, &[q(4.0, 1200)], &p).is_empty());
-        assert_eq!(moves(&mut m, &[q(6.1, 1300)], &p)[0].title, "ZZZQ.NZ up 6.1%");
+        let (mut m, mut p) = (HashMap::new(), Prefs { again: true, ..Default::default() });
+        assert!(moves(&mut m, &[q(2.0, 1000)], &p, 1000).is_empty());
+        assert_eq!(moves(&mut m, &[q(3.5, 1100)], &p, 1100).len(), 1);
+        assert!(moves(&mut m, &[q(4.0, 1200)], &p, 1200).is_empty());
+        assert_eq!(moves(&mut m, &[q(6.1, 1300)], &p, 1300)[0].title, "ZZZQ.NZ up 6.1%");
         // A fall is told apart from a rise, and swinging back says nothing new.
-        assert_eq!(moves(&mut m, &[q(-3.2, 1400)], &p)[0].title, "ZZZQ.NZ down 3.2%");
-        assert!(moves(&mut m, &[q(3.5, 1500)], &p).is_empty());
+        assert_eq!(moves(&mut m, &[q(-3.2, 1400)], &p, 1400)[0].title, "ZZZQ.NZ down 3.2%");
+        assert!(moves(&mut m, &[q(3.5, 1500)], &p, 1500).is_empty());
         // A wider step doesn't repeat what a narrower one said.
         p.step_pct = 5.0;
-        assert!(moves(&mut m, &[q(6.5, 1600)], &p).is_empty());
+        assert!(moves(&mut m, &[q(6.5, 1600)], &p, 1600).is_empty());
         // A new day starts again; 0 turns them off.
-        assert_eq!(moves(&mut m, &[q(5.2, 1000 + DAY)], &p).len(), 1);
+        assert_eq!(moves(&mut m, &[q(5.2, 1000 + DAY)], &p, 1000 + DAY).len(), 1);
         p.step_pct = 0.0;
-        assert!(moves(&mut m, &[q(-9.0, 1000 + 3 * DAY)], &p).is_empty());
+        assert!(moves(&mut m, &[q(-9.0, 1000 + 3 * DAY)], &p, 1000 + 3 * DAY).is_empty());
+    }
+
+    #[test]
+    fn once_a_day_for_each_share_unless_asked() {
+        let (mut m, p) = (HashMap::new(), Prefs::default());
+        let a = moves(&mut m, &[q(5.2, 1000)], &p, 1000);
+        let d = a[0].dock.clone().unwrap();
+        assert_eq!((d.id.as_str(), d.title.as_str()), ("1970-01-01 ZZZQ.NZ day-move", "ZZZQ.NZ up 5.2% today"));
+        assert_eq!(d.detail, "Now 105.20, was 100.00 at the last close.");
+        for c in [9.9, -4.0] {
+            assert!(moves(&mut m, &[q(c, 1100)], &p, 1100).is_empty());
+        }
+        // With further steps on, they are told here but not to Window Dock.
+        let p = Prefs { again: true, ..p };
+        let a = moves(&mut m, &[q(9.9, 1200)], &p, 1200);
+        assert_eq!((a.len(), a[0].dock.is_none()), (1, true));
+        assert!(moves(&mut m, &[q(-4.0, 1300)], &p, 1300)[0].dock.is_none());
+    }
+
+    #[test]
+    fn old_or_missing_prices_say_nothing() {
+        let p = Prefs::default();
+        let none = |x: Quote, now| moves(&mut HashMap::new(), &[x], &p, now).is_empty();
+        assert!(!none(q(9.0, 1000), 2000));
+        assert!(none(q(9.0, 1000), 1000 + DAY));
+        assert!(none(Quote { error: Some("no answer".into()), ..q(9.0, 1000) }, 1000));
+        assert!(none(Quote { market_time: None, ..q(9.0, 1000) }, 1000));
+        assert!(none(Quote { price: None, ..q(9.0, 1000) }, 1000));
+        assert!(none(Quote { prev_close: None, ..q(9.0, 1000) }, 1000));
     }
 
     #[test]
@@ -293,23 +357,23 @@ mod tests {
         // 11 am and 2 pm in Auckland on 2 January 2031, either side of midnight UTC.
         let t = 1_925_071_200;
         let (mut m, p) = (HashMap::new(), Prefs::default());
-        assert_eq!(moves(&mut m, &[q(3.5, t)], &p).len(), 1);
+        assert_eq!(moves(&mut m, &[q(3.5, t)], &p, t).len(), 1);
         assert_ne!(t / DAY, (t + 3 * 3600) / DAY);
-        assert!(moves(&mut m, &[q(3.6, t + 3 * 3600)], &p).is_empty());
+        assert!(moves(&mut m, &[q(3.6, t + 3 * 3600)], &p, t + 3 * 3600).is_empty());
     }
 
     #[test]
     fn direction_once_a_day_and_a_shares_own_step() {
         let mut p = Prefs { direction: "down".into(), again: false, ..Default::default() };
         let mut m = HashMap::new();
-        assert!(moves(&mut m, &[q(9.0, 1000)], &p).is_empty());
-        assert_eq!(moves(&mut m, &[q(-3.0, 1000)], &p).len(), 1);
-        assert!(moves(&mut m, &[q(-9.0, 1000)], &p).is_empty());
+        assert!(moves(&mut m, &[q(9.0, 1000)], &p, 1000).is_empty());
+        assert_eq!(moves(&mut m, &[q(-3.0, 1000)], &p, 1000).len(), 1);
+        assert!(moves(&mut m, &[q(-9.0, 1000)], &p, 1000).is_empty());
         p.own.insert("ZZZQ.NZ".into(), 10.0);
-        assert!(moves(&mut HashMap::new(), &[q(-9.0, 1000)], &p).is_empty());
+        assert!(moves(&mut HashMap::new(), &[q(-9.0, 1000)], &p, 1000).is_empty());
         p.own.insert("ZZZQ.NZ".into(), 0.0);
         assert!(p.muted("ZZZQ.NZ"));
-        assert!(moves(&mut HashMap::new(), &[q(-50.0, 1000)], &p).is_empty());
+        assert!(moves(&mut HashMap::new(), &[q(-50.0, 1000)], &p, 1000).is_empty());
     }
 
     #[test]

@@ -4,7 +4,7 @@
 
 use crate::AppState;
 use chrono::Utc;
-use mm_service::alerts::Delivery;
+use mm_service::alerts::{Alert, Delivery};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -65,6 +65,14 @@ pub fn tell(app: &AppHandle, d: &Delivery, sound: bool) {
     for a in &d.app {
         let _ = app.emit("alert", a);
     }
+}
+
+/// Tells about new price alerts, and puts them in Window Dock's file at once: a dot makes no
+/// noise, so pausing and quiet hours don't hold it back.
+fn raise(app: &AppHandle, st: &AppState, alerts: Vec<Alert>) {
+    let p = st.svc.alert_prefs();
+    st.dock.add(alerts.iter().filter(|a| p.shown(&a.kind)).filter_map(|a| a.dock.clone()).collect());
+    tell(app, &st.svc.deliver(alerts), p.sound);
 }
 
 /// The markets' members and period prices, and private companies: twice a day each, so their
@@ -183,7 +191,7 @@ async fn quotes_loop(app: AppHandle, st: Arc<AppState>) {
             if !due.is_empty() {
                 let quotes = svc.refresh(&due).await;
                 let _ = app.emit("quotes", &quotes);
-                tell(&app, &svc.deliver(svc.price_alerts(&quotes)), svc.alert_prefs().sound);
+                raise(&app, &st, svc.price_alerts(&quotes));
             }
         }
         tell(&app, &svc.waited(), svc.alert_prefs().sound);

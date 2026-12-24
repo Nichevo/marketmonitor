@@ -16,6 +16,7 @@
 pub mod after;
 pub mod ahead;
 pub mod alerts;
+pub mod dock;
 pub mod calendar;
 pub mod charts;
 pub mod company;

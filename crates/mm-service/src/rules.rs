@@ -2,7 +2,7 @@
 //! rating changes, and a sector pulling away from its market. Every alert is also kept in a
 //! list, so one missed on screen can be read later (page ALERT).
 
-use crate::alerts::{deliver, moves, together, trading_day, Alert, Delivery, Prefs, Told};
+use crate::alerts::{day_words, deliver, fresh, moves, together, trading_day, Alert, Delivery, DockAlert, Prefs, Told};
 use crate::calendar::has_company_dates;
 use crate::defaults::resolve;
 use crate::markets::{analyse, change_of, def_for, OTHER};
@@ -107,15 +107,23 @@ pub fn parse_rule(text: &str) -> Option<(String, Option<bool>, f64, String)> {
 fn crossed(rules: &mut [Rule], quotes: &[Quote], now: i64) -> Vec<Alert> {
     let mut out = Vec::new();
     for r in rules.iter_mut().filter(|r| r.fired.is_none()) {
-        let Some((q, p)) = quotes.iter().find(|q| q.symbol == r.symbol).and_then(|q| Some((q, q.price?))) else { continue };
+        let Some((q, p)) = quotes.iter().find(|q| q.symbol == r.symbol && fresh(q, now)).and_then(|q| Some((q, q.price?))) else { continue };
         if (r.over && p >= r.level) || (!r.over && p <= r.level) {
             r.fired = Some(now);
             let name = q.name.clone().unwrap_or_else(|| r.symbol.clone());
+            let did = if r.over { "reached" } else { "fell to" };
+            let note = if r.note.is_empty() { String::new() } else { format!(". {}", r.note) };
             out.push(Alert {
                 kind: "level".into(),
                 symbol: r.symbol.clone(),
-                title: format!("{name} {} {}", if r.over { "reached" } else { "fell to" }, r.level),
-                body: format!("Now {} {}{}", crate::alerts::price_text(p), q.currency.clone().unwrap_or_default(), if r.note.is_empty() { String::new() } else { format!(". {}", r.note) }),
+                title: format!("{name} {did} {}", r.level),
+                body: format!("Now {} {}{}", crate::alerts::price_text(p), q.currency.clone().unwrap_or_default(), note),
+                // With the time, so one set again the same day is a new alert.
+                dock: Some(DockAlert {
+                    id: format!("{} {} {} {} {now}", day_words(&r.symbol, now), r.symbol, if r.over { "above" } else { "below" }, r.level),
+                    title: format!("{} {did} {}", r.symbol, r.level),
+                    detail: format!("Now {}{note}", crate::alerts::price_text(p)),
+                }),
             });
         }
     }
@@ -148,14 +156,19 @@ impl Service {
         if symbol.contains(' ') {
             return Err(anyhow!("{symbol} isn't a name I know. Use its ticker, such as NVDA or FPH.NZ"));
         }
-        let price = self.store().quote(&symbol).ok().flatten().and_then(|q| q.price);
+        let quote = self.store().quote(&symbol).ok().flatten();
+        let price = quote.as_ref().and_then(|q| q.price);
         let over = over.or_else(|| price.map(|p| level >= p)).ok_or_else(|| anyhow!("Say which side: ALERT {symbol} > {level} or < {level}"))?;
         let mut rules: Vec<Rule> = self.saved_json("alert:rules");
         let id = rules.iter().map(|r| r.id).max().unwrap_or(0) + 1;
         rules.push(Rule { id, symbol: symbol.clone(), over, level, note, made: Utc::now().timestamp(), fired: None });
         self.save_json("alert:rules", &rules);
         let there = price.is_some_and(|p| if over { p >= level } else { p <= level });
-        Ok(format!("You'll be told when {symbol} is at or {} {level}{}", if over { "above" } else { "below" }, if there { ". It already is, so expect it now" } else { "" }))
+        Ok(format!("You'll be told when {symbol} is at or {} {level}{}", if over { "above" } else { "below" }, match (there, quote.is_some_and(|q| fresh(&q, Utc::now().timestamp()))) {
+            (true, true) => ". It already is, so expect it now",
+            (true, false) => ". It was at its last price, so expect it once it trades again",
+            _ => "",
+        }))
     }
 
     /// Removes a level alert, or (`again`) sets one that went off once more.
@@ -323,7 +336,7 @@ impl Service {
             let mine: Vec<Quote> = quotes.iter().filter(|q| scope.contains(&q.symbol) || p.own.contains_key(&q.symbol)).cloned().collect();
             // Kept in the database, so restarting the app doesn't tell them all again.
             let mut told: HashMap<String, Told> = self.saved_json("alert:moves");
-            out = moves(&mut told, &mine, &p);
+            out = moves(&mut told, &mine, &p, Utc::now().timestamp());
             if !out.is_empty() {
                 self.save_json("alert:moves", &told);
             }
@@ -365,12 +378,12 @@ impl Service {
                     _ => e.date.format("on %a %-d %b").to_string(),
                 };
                 let body = format!("{s}{}{}", e.forecast.as_ref().map(|f| format!(", expected {f}")).unwrap_or_default(), if e.confirmed { "" } else { ". The date is an estimate" });
-                once(format!("results|{s}|{}", e.date), Alert { kind: "results".into(), symbol: s.clone(), title: format!("{} reports {when}", name(s)), body });
+                once(format!("results|{s}|{}", e.date), Alert { kind: "results".into(), symbol: s.clone(), title: format!("{} reports {when}", name(s)), body, ..Default::default() });
             }
         }
         if p.on("insider") || p.on("rating") {
             for (s, r) in self.people_news(now - 5 * DAY, &scope, &p) {
-                once(format!("people|{s}|{}", r.text), Alert { kind: r.kind.into(), title: format!("{}: {}", name(&s), if r.kind == "insider" { "insider buying" } else { "rating change" }), body: r.text, symbol: s });
+                once(format!("people|{s}|{}", r.text), Alert { kind: r.kind.into(), title: format!("{}: {}", name(&s), if r.kind == "insider" { "insider buying" } else { "rating change" }), body: r.text, symbol: s, ..Default::default() });
             }
         }
         let gap = p.sector_gap / 100.0;
@@ -387,7 +400,7 @@ impl Service {
                     let side = if c > m { "ahead of" } else { "behind" };
                     once(
                         format!("sector|{}|{sector}|{side}|{}", def.symbol, trading_day(def.symbol, now)),
-                        Alert { kind: "sector".into(), symbol: def.symbol.into(), title: format!("{sector} is pulling {} the {}", if c > m { "ahead of" } else { "behind" }, def.label), body: format!("{sector} {:+.1}% today, the {} {:+.1}%", c * 100.0, def.label, m * 100.0) },
+                        Alert { kind: "sector".into(), symbol: def.symbol.into(), title: format!("{sector} is pulling {} the {}", if c > m { "ahead of" } else { "behind" }, def.label), body: format!("{sector} {:+.1}% today, the {} {:+.1}%", c * 100.0, def.label, m * 100.0), ..Default::default() },
                     );
                 }
             }
@@ -411,7 +424,7 @@ mod tests {
     }
 
     fn quote(p: f64) -> Quote {
-        Quote { symbol: "ZZZQ".into(), name: Some("Example".into()), price: Some(p), prev_close: Some(p), ..Default::default() }
+        Quote { symbol: "ZZZQ".into(), name: Some("Example".into()), price: Some(p), prev_close: Some(p), market_time: Some(Utc::now().timestamp()), ..Default::default() }
     }
 
     #[test]
@@ -434,9 +447,15 @@ mod tests {
         s.add_alert("ZZZQ > 10 look again").unwrap();
         assert_eq!(s.alert_symbols(), ["ZZZQ"]);
         assert!(s.price_alerts(&[quote(9.9)]).is_empty());
+        // Past the level, but on an old price or after a failed download.
+        let old = Quote { market_time: Some(Utc::now().timestamp() - 5 * DAY), ..quote(12.0) };
+        assert!(s.price_alerts(&[old, Quote { error: Some("no answer".into()), ..quote(12.0) }]).is_empty());
         let a = s.price_alerts(&[quote(10.0)]);
         assert_eq!(a[0].title, "Example reached 10");
         assert!(a[0].body.contains("look again"));
+        let d = a[0].dock.clone().unwrap();
+        assert_eq!((d.title.as_str(), d.detail.as_str()), ("ZZZQ reached 10", "Now 10.00. look again"));
+        assert!(d.id.contains(" ZZZQ above 10 "));
         assert!(s.price_alerts(&[quote(11.0)]).is_empty());
         let v = s.alerts_view();
         assert_eq!((v.log.len(), v.log[0].kind.as_str()), (1, "level"));

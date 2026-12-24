@@ -7,6 +7,7 @@ mod strip;
 mod ticker_menu;
 mod windows;
 
+use mm_service::dock::{self, Feed};
 use mm_service::Service;
 use std::sync::atomic::AtomicU64;
 use std::sync::Arc;
@@ -22,6 +23,8 @@ pub struct AppState {
     pub strip: tokio::sync::Notify,
     /// The strip was closed with its ✕; it comes back the next time the window is minimised.
     pub strip_dismissed: std::sync::atomic::AtomicBool,
+    /// The alerts not seen yet, for Window Dock's red dot.
+    pub dock: Feed,
 }
 
 pub fn run() {
@@ -34,6 +37,7 @@ pub fn run() {
         quitting: std::sync::atomic::AtomicBool::new(false),
         strip: tokio::sync::Notify::new(),
         strip_dismissed: std::sync::atomic::AtomicBool::new(false),
+        dock: Feed::new(dock::default_path(), std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()),
     });
 
     tauri::Builder::default()
@@ -152,6 +156,8 @@ pub fn run() {
             }
             tauri::async_runtime::spawn(strip::run(app.handle().clone(), state.clone()));
             poller::start(app.handle().clone(), state.clone());
+            // Only here: a second copy has handed over and gone by now, so it never touches the file.
+            std::thread::spawn(move || state.dock.run());
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -168,6 +174,10 @@ pub fn run() {
             // Minimising and restoring both arrive as a change of size.
             if window.label() == "main" && matches!(event, WindowEvent::Resized(_) | WindowEvent::Focused(_)) {
                 window.app_handle().state::<Arc<AppState>>().strip.notify_one();
+            }
+            // Brought to the front: its alerts have been seen.
+            if window.label() == "main" && matches!(event, WindowEvent::Focused(true)) {
+                window.app_handle().state::<Arc<AppState>>().dock.seen();
             }
             if let WindowEvent::CloseRequested { api, .. } = event {
                 let app = window.app_handle();
@@ -199,9 +209,10 @@ pub fn run() {
         })
         .build(tauri::generate_context!())
         .expect("error while starting MarketMonitor")
-        .run(|_, event| {
+        .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 strip::release();
+                app.state::<Arc<AppState>>().dock.close();
             }
         });
 }

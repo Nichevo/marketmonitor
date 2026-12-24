@@ -2,7 +2,7 @@
 
 use crate::{windows, AppState};
 use mm_core::calendar::Event;
-use mm_service::alerts::{Alert, Delivery, Prefs};
+use mm_service::alerts::{Alert, Delivery, DockAlert, Prefs};
 use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
 use mm_service::company::CompanyPage;
@@ -362,10 +362,12 @@ pub async fn own_alert(st: St<'_>, symbol: String, step: Option<f64>) -> Res<Str
     st.svc.set_own_step(&symbol, step).map_err(e)
 }
 
-/// Shows an example alert right away, whatever is chosen, to see what one looks like.
+/// Shows an example alert right away, here and on Window Dock, whatever is chosen.
 #[tauri::command]
 pub async fn test_alert(app: AppHandle, st: St<'_>) -> Res<()> {
-    let a = Alert { kind: "test".into(), symbol: String::new(), title: "Test alert".into(), body: "This is what an alert looks like".into() };
+    let a = Alert { kind: "test".into(), title: "Test alert".into(), body: "This is what an alert looks like".into(), ..Default::default() };
+    let now = chrono::Local::now();
+    st.dock.add(vec![DockAlert { id: format!("{} test {}", now.format("%Y-%m-%d"), now.timestamp_millis()), title: a.title.clone(), detail: a.body.clone() }]);
     crate::poller::tell(&app, &Delivery { popup: vec![a.clone()], app: vec![a], ..Default::default() }, st.svc.alert_prefs().sound);
     Ok(())
 }

@@ -501,6 +501,7 @@ export interface AlertRule { id: number; symbol: string; over: boolean; level: n
 /** The choices on the ALERT page. `lists` null = all watchlists; `own` = a share's own step, 0 when muted. */
 export interface AlertPrefs {
   how: Record<string, string>; announced: string; step_pct: number; direction: string; again: boolean; results_days: number; insider_min: number; ratings: string; sector_gap: number; sector_markets: string;
+  release: string; release_where: string; congress: string; congress_min: number; stress: string; range_odds: number;
   lists: number[] | null; held: boolean; own: Record<string, number>; quiet: boolean; quiet_from: string; quiet_to: string; quiet_weekend: boolean; levels_through: boolean; most: number; sound: boolean;
 }
 export interface AlertsView {

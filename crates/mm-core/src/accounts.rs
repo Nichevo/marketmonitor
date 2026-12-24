@@ -951,7 +951,8 @@ pub fn part_name(member: &str) -> String {
     out.replace(" And ", " and ").replace(" Of ", " of ").replace(" The ", " the ")
 }
 
-fn country(code: &str) -> &str {
+/// A country's name from its two letters.
+pub fn country(code: &str) -> &str {
     match code {
         "US" => "United States",
         "NZ" => "New Zealand",
@@ -981,6 +982,10 @@ fn country(code: &str) -> &str {
         "MY" => "Malaysia",
         "VN" => "Vietnam",
         "TH" => "Thailand",
+        "ID" => "Indonesia",
+        "PL" => "Poland",
+        "TR" => "Turkey",
+        "ZA" => "South Africa",
         c => c,
     }
 }

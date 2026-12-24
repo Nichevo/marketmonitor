@@ -86,7 +86,9 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Expected move** (`MOVE NVDA`): how far option prices say a US share could go by each expiry and on
   its next results, beside what past results did.
 - **Alerts** (`ALERT NVDA > 200`, `ALERTS`): price levels, results due, insider buying and rating
-  changes, and a sector pulling away from its market, with a list of past alerts. Each kind can pop
+  changes, a sector pulling away from its market, an economic result that surprises, a member of
+  Congress trading a share you follow, a market turning stressed, and a price outside its weekly
+  forecast's range, with a list of past alerts. Each kind can pop
   up in Windows, show in the app only, just go on the list, or be off, with its own limits, for the
   watchlists you pick. Quiet hours, pausing, a share's own step (`ALERT NVDA 8%`) and `MUTE NVDA`.
 - **Ticker** (`TICKER`): watchlist companies with share market indexes mixed in, mostly the ones

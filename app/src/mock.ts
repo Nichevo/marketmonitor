@@ -1378,14 +1378,18 @@ const demoAlerts: { rules: { id: number; symbol: string; over: boolean; level: n
   ],
   log: [
     { at: NOW - 1500, kind: "sector", symbol: "^NZ50", title: "Energy is pulling ahead of the NZX 50", body: "Energy +3.1% today, the NZX 50 +0.4%" },
+    { at: NOW - 5200, kind: "release", symbol: "", title: "US: CPI m/m 0.4%, higher than expected", body: "for Nov, expected 0.3%, before 0.2%" },
     { at: NOW - 9000, kind: "move", symbol: "DEMO2", title: "Demo company 2 +6.2% today", body: "Now 84.10 USD" },
     { at: NOW - 40000, kind: "results", symbol: "DEMO3", title: "Demo company 3 reports tomorrow", body: "DEMO3, expected EPS 1.20" },
+    { at: NOW - 61000, kind: "congress", symbol: "DEMO1", title: "Jane Example (D-CA) bought Demo company 1", body: "DEMO1, US$15k to 50k on 3 Dec, reported 19 Dec" },
+    { at: NOW - 70000, kind: "stress", symbol: "^NZ50", title: "NZX 50 has turned stressed", body: "68% likely, from how it has been moving. In such spells it swings by about 24% a year, against 7% in calm ones" },
+    { at: NOW - 82000, kind: "range", symbol: "DEMO5.AX", title: "Demo company 5 is below its forecast range", body: "DEMO5.AX is at 41.20, -8.4% this week. The forecast made before Monday had it between 42.10 and 48.30 by now, 19 weeks in 20" },
     { at: NOW - 90000, kind: "level", symbol: "^NZ50", title: "NZX 50 reached 12800", body: "Now 12804.11 NZD" },
     { at: NOW - 130000, kind: "insider", symbol: "DEMO7", title: "Demo company 7: insider buying", body: "C. Demo (director) bought 420k worth" },
   ],
 };
 let demoPrefs: import("./types").AlertPrefs = {
-  how: { rating: "list", sector: "app" }, announced: "sensitive", step_pct: 3, direction: "both", again: false, results_days: 1, insider_min: 100000, ratings: "both", sector_gap: 2, sector_markets: "NZX 50, S&P 500",
+  how: { rating: "list", sector: "app", congress: "app", range: "app" }, release: "surprise", release_where: "NZ,AU,US", congress: "both", congress_min: 15000, stress: "in", range_odds: 95, announced: "sensitive", step_pct: 3, direction: "both", again: false, results_days: 1, insider_min: 100000, ratings: "both", sector_gap: 2, sector_markets: "NZX 50, S&P 500",
   lists: null, held: false, own: { DEMO2: 8, DEMO7: 0 }, quiet: true, quiet_from: "22:00", quiet_to: "07:00", quiet_weekend: false, levels_through: true, most: 3, sound: false,
 };
 let demoPaused = 0;

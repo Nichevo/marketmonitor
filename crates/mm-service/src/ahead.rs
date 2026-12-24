@@ -285,6 +285,29 @@ fn row(w: &Weekly, m: &Made, closes: &[(i64, f64)], len: usize, days: usize, set
     }
 }
 
+/// A price during the week beside the range its forecast gave it by then.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct Drift {
+    /// The Monday.
+    pub week: i64,
+    pub start: f64,
+    pub now: f64,
+    pub low: f64,
+    pub high: f64,
+}
+
+/// `days`: how far into the week, 1 at the end of Monday. `odds`: how many weeks of 100 should
+/// end inside.
+fn drift(m: &Made, week: i64, start: f64, now: f64, days: f64, odds: u32) -> Option<Drift> {
+    let z = match odds {
+        80 => Z80,
+        99 => 2.5758,
+        _ => 1.96,
+    };
+    let s = z * ahead::spread_at(&m.spread, days)?;
+    Some(Drift { week, start, now, low: start * (-s).exp(), high: start * s.exp() })
+}
+
 /// Averages over finished rows.
 fn group(rows: &[&WeekRow]) -> Group {
     let n = rows.len().max(1) as f64;
@@ -548,6 +571,20 @@ impl Service {
         Ok(out)
     }
 
+    /// Where a price at a moment stands in this week's forecast; None without one made before
+    /// the week began.
+    pub(crate) fn drift(&self, symbol: &str, price: f64, at: i64, odds: u32) -> Option<Drift> {
+        let day = day_at(symbol, at);
+        let week = monday(day);
+        let store = self.store();
+        let saved = store.weekly(symbol).ok()?.into_iter().rfind(|w| w.week == week && w.ahead)?;
+        let bars = store.bars(symbol, "1d", Some((week - 20) * DAY)).ok()?;
+        drop(store);
+        let m: Made = serde_json::from_str(&saved.json).ok()?;
+        let start = dated(&bars).iter().rfind(|x| x.0 <= m.from)?.1;
+        drift(&m, week, start, price, ((day - week + 1) as f64).min(week_len(symbol) as f64), odds)
+    }
+
     fn week_rows(&self, symbol: &str, days: Option<usize>, live: bool) -> Result<Vec<WeekRow>> {
         let all = self.made(symbol)?;
         let Some(oldest) = all.first().map(|x| x.0.week) else { return Ok(vec![]) };
@@ -665,6 +702,15 @@ mod tests {
 
     fn at(day: i64, hour: i64) -> DateTime<Utc> {
         DateTime::from_timestamp(day * DAY + hour * 3600, 0).unwrap()
+    }
+
+    #[test]
+    fn a_price_beside_its_range() {
+        let m = Made { from: 3, lines: BTreeMap::new(), spread: vec![0.01, 0.02, 0.03, 0.04, 0.05] };
+        let d = drift(&m, 4, 100.0, 104.5, 2.0, 95).unwrap();
+        assert!((d.high - 100.0 * 0.0392f64.exp()).abs() < 1e-9 && d.now > d.high && d.low < 100.0);
+        // Not outside what happens 1 week in 100.
+        assert!(drift(&m, 4, 100.0, 104.5, 2.0, 99).unwrap().high > 104.5);
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub mod after;
 pub mod ahead;
 pub mod alerts;
 pub mod announcements;
+pub mod around;
 pub mod dock;
 pub mod backups;
 pub mod calendar;

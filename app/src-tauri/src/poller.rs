@@ -257,6 +257,8 @@ async fn release_loop(app: AppHandle, st: Arc<AppState>) {
         if n > 0 {
             let _ = app.emit("calendar", n);
         }
+        // New Zealand's results come with the other calendar feeds, so look every time.
+        tell(&app, &st.svc.deliver(st.svc.release_alerts()), st.svc.alert_prefs().sound);
         rest(&st, "releases", st.svc.release_wait()).await;
     }
 }

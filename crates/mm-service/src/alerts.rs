@@ -12,7 +12,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 /// The kinds of alert, each with its own way of telling.
-pub const KINDS: [&str; 7] = ["move", "level", "announced", "results", "insider", "rating", "sector"];
+pub const KINDS: [&str; 11] = ["move", "level", "announced", "results", "insider", "rating", "sector", "release", "congress", "stress", "range"];
+/// Kinds that come often enough to be a nuisance as pop-ups: in the window until chosen otherwise.
+const CALMER: [&str; 2] = ["congress", "range"];
 /// A Windows pop-up (and in the window), in the window only, on the list only, or not at all.
 pub const HOWS: [&str; 4] = ["popup", "app", "list", "off"];
 
@@ -39,7 +41,7 @@ pub struct DockAlert {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
-    /// Kind -> one of [`HOWS`]. A kind not here pops up.
+    /// Kind -> one of [`HOWS`]. A kind not here pops up, apart from the calmer ones.
     pub how: BTreeMap<String, String>,
     pub step_pct: f64,
     /// "both", "up" or "down".
@@ -56,6 +58,17 @@ pub struct Prefs {
     pub ratings: String,
     pub sector_gap: f64,
     pub sector_markets: String,
+    /// Results of the big economic releases: a "surprise" (and rate decisions), or "all".
+    pub release: String,
+    /// Countries whose releases count ("NZ,AU,US"), or "ALL".
+    pub release_where: String,
+    /// Congress members' trades in a followed share: "both", "buy" or "sell", of this much or more.
+    pub congress: String,
+    pub congress_min: f64,
+    /// A market turning stressed ("in"), or that and calming down again ("both").
+    pub stress: String,
+    /// A price outside what its weekly forecast allowed for in this many weeks of 100.
+    pub range_odds: u32,
     /// The watchlists whose shares count; all of them when `None`.
     pub lists: Option<Vec<i64>>,
     /// Shares on the My shares page count too.
@@ -87,6 +100,12 @@ impl Default for Prefs {
             ratings: "both".into(),
             sector_gap: 2.0,
             sector_markets: "NZX 50, S&P 500".into(),
+            release: "surprise".into(),
+            release_where: "NZ,AU,US".into(),
+            congress: "both".into(),
+            congress_min: 15_000.0,
+            stress: "in".into(),
+            range_odds: 95,
             lists: None,
             held: false,
             own: BTreeMap::new(),
@@ -111,6 +130,10 @@ impl Prefs {
         let d = Self::default();
         let num = |x: f64, most: f64, or: f64| if x.is_finite() && x >= 0.0 { x.min(most) } else { or };
         self.how.retain(|k, v| KINDS.contains(&k.as_str()) && HOWS.contains(&v.as_str()));
+        // Filled in, so the ALERT page shows them as they are.
+        for k in CALMER {
+            self.how.entry(k.into()).or_insert_with(|| "app".into());
+        }
         self.step_pct = num(self.step_pct, 100.0, d.step_pct);
         self.insider_min = num(self.insider_min, 1e12, d.insider_min);
         self.sector_gap = num(self.sector_gap, 100.0, d.sector_gap);
@@ -123,6 +146,23 @@ impl Prefs {
         }
         if self.announced != "news" {
             self.announced = d.announced;
+        }
+        if self.release != "all" {
+            self.release = d.release;
+        }
+        self.release_where = self.release_where.to_uppercase().split([',', ' ']).filter(|c| !c.is_empty()).collect::<Vec<_>>().join(",");
+        if self.release_where.is_empty() {
+            self.release_where = d.release_where;
+        }
+        if !["both", "buy", "sell"].contains(&self.congress.as_str()) {
+            self.congress = d.congress;
+        }
+        self.congress_min = num(self.congress_min, 1e12, d.congress_min);
+        if self.stress != "both" {
+            self.stress = d.stress;
+        }
+        if ![80, 95, 99].contains(&self.range_odds) {
+            self.range_odds = d.range_odds;
         }
         if time(&self.quiet_from).is_none() {
             self.quiet_from = d.quiet_from;
@@ -138,7 +178,7 @@ impl Prefs {
     }
 
     pub fn how(&self, kind: &str) -> &str {
-        self.how.get(kind).map_or("popup", String::as_str)
+        self.how.get(kind).map_or(if CALMER.contains(&kind) { "app" } else { "popup" }, String::as_str)
     }
 
     pub fn on(&self, kind: &str) -> bool {

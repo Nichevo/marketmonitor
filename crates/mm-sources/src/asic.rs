@@ -42,7 +42,7 @@ pub fn parse_list(json: &str) -> Result<BTreeMap<i64, String>> {
 /// Text from a file that may be UTF-16, as these tables were for years.
 fn decode(bytes: &[u8]) -> String {
     let wide = |big: bool, b: &[u8]| {
-        let units: Vec<u16> = b.chunks_exact(2).map(|p| if big { u16::from_be_bytes([p[0], p[1]]) } else { u16::from_le_bytes([p[0], p[1]]) }).collect();
+        let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|&p| if big { u16::from_be_bytes(p) } else { u16::from_le_bytes(p) }).collect();
         String::from_utf16_lossy(&units)
     };
     match bytes {

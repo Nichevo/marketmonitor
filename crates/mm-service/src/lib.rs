@@ -48,6 +48,7 @@ pub mod rules;
 pub mod scan;
 pub mod sync;
 pub mod tape;
+pub mod updates;
 pub mod upkeep;
 pub mod watchinfo;
 pub mod world;

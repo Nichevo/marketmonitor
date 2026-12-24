@@ -24,6 +24,7 @@ import { destroyG2, g2Open, g2Pane, g2State, g2Style, mountG2, setG2 } from "./c
 import { renderRegimeBox, renderRisk } from "./models";
 import { closeScreens, toggleScreens } from "./menu";
 import { justRestored, keepLayout, renderBackups } from "./backups";
+import { renderUpdates, watchUpdates } from "./updates";
 import { renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
 import type { Alert, Analysis, Announced, AppInfo, CalEvent, Fixed, Found, Light, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
@@ -144,7 +145,7 @@ export async function startTerminal(root: HTMLElement) {
     <div class="tape news" title="News from Newsdesk: click a headline to open it"><div class="tape-inner"></div></div>
     <div id="view" style="min-height:0;display:grid"></div>
     <div class="fkeys">${FKEYS.map(([k, n], i) => `<button data-f="${i}"${/^F\d/.test(k) ? "" : ` class="word" title="${esc(n)}"`}><b>${k}</b><span>${n}</span></button>`).join("")}</div>
-    <div class="status">${inTauri ? "" : `<span class="demo">DEMO DATA, NOT REAL PRICES</span>`}<span class="msg"></span><span class="upd"></span><button class="light"></button><span class="home"></span></div>
+    <div class="status">${inTauri ? "" : `<span class="demo">DEMO DATA, NOT REAL PRICES</span>`}<span class="msg"></span><span class="upd"></span><button class="newer" hidden></button><button class="light"></button><span class="home"></span></div>
   </div>`;
 
   root.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b) => (b.onclick = () => FKEYS[Number(b.dataset.f)][2]()));
@@ -186,6 +187,7 @@ export async function startTerminal(root: HTMLElement) {
   light.onclick = () => show("upkeep");
   on<Light>("light", (l) => drawLight(light, l));
   api.light().then((l) => drawLight(light, l)).catch(() => undefined);
+  watchUpdates($<HTMLButtonElement>(".status .newer"), showUpdates, setStatus).catch(() => undefined);
   keepLayout();
   if (justRestored()) showBackups();
   // A new or emptied database beside older backups: say so at once.
@@ -371,11 +373,20 @@ type EcoView = "brief" | "figures" | "compare" | "banks" | "map";
 const ECO_VIEWS: EcoView[] = ["brief", "figures", "compare", "banks", "map"];
 let ecoView: EcoView | undefined;
 
+/** The parts of Settings that are filled in after it opens. */
+let settingsDrawn: Promise<void>[] = [];
+
 /** The ALL SCREENS menu. The "One share" pages start on the share on the chart or, when that is an
  *  index, the share last looked into. */
 function showBackups() {
   show("settings");
   document.querySelector("#backups")?.scrollIntoView({ block: "start" });
+}
+
+async function showUpdates() {
+  show("settings");
+  await Promise.all(settingsDrawn);
+  document.querySelector("#updates")?.scrollIntoView({ block: "start" });
 }
 
 function openScreens() {
@@ -1209,6 +1220,7 @@ function renderSettings(el: HTMLElement) {
     </div>
     <div class="box"><h4>Window</h4>
       <label>Workspace blocks: drag a title bar to move one, or pick its place in the BLOCKS menu; drag the edges between them to resize; ▁ shrinks one to its title; double-click a title to fill the workspace (Esc to put it back). <button class="tool" id="reset-layout">Reset layout</button></label>
+      <label><input type="checkbox" id="startup" disabled> Open in the tray when Windows starts <span class="muted">weekly forecasts are made ahead only if it runs between Saturday and Monday morning</span></label>
       <label><input type="checkbox" data-k="close_to_tray" ${s.close_to_tray !== "0" ? "checked" : ""}> Closing the window keeps MarketMonitor running in the tray</label>
       <label><input type="checkbox" data-k="pinned_on_top" ${s.pinned_on_top !== "0" ? "checked" : ""}> Pinned panel stays on top of other windows</label>
       <label><button class="tool" id="openpin">Open pinned panel</button><button class="tool" id="closepin">Close pinned panel</button></label>
@@ -1233,7 +1245,8 @@ function renderSettings(el: HTMLElement) {
       <label>NZX 50 companies <input type="text" style="width:260px" data-k="members:^NZ50" value="${esc(s["members:^NZ50"] ?? "")}" placeholder="built-in list"> <span class="muted">to replace the built-in list on the Markets page: tickers separated by commas.</span></label>
       <label>Regime markets <input type="text" style="width:260px" data-k="regime_symbols" value="${esc(s.regime_symbols ?? "^GSPC,^IXIC,^NZ50,^AXJO,^FTSE,^GDAXI,^N225,^HSI,^KS11,GC=F,BZ=F,NZDUSD=X,BTC-USD")}"> <span class="muted">markets read as calm, normal or stressed in the REGIME box</span></label>
     </div>
-    <div class="muted">MarketMonitor ${esc(S.info?.version ?? "")}. Prices from Yahoo Finance (unofficial, can be delayed), Stooq as a fallback for US daily history.</div>
+    <div class="box" id="updates"><h4>This version</h4></div>
+    <div class="muted">Prices from Yahoo Finance (unofficial, can be delayed), Stooq as a fallback for US daily history.</div>
   </div></section></div>`;
   el.querySelectorAll<HTMLElement>("[data-web]").forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); api.openWeb(a.dataset.web!).catch(() => undefined); }));
   el.querySelectorAll<HTMLInputElement>("input[data-k], select[data-k]").forEach((i) => (i.onchange = async () => {
@@ -1245,6 +1258,14 @@ function renderSettings(el: HTMLElement) {
     if (i.dataset.k === "float_dock") el.querySelectorAll<HTMLInputElement>("[data-k=float_tape], [data-k=float_reserve]").forEach((x) => (x.disabled = v === "1"));
     setStatus(`Saved ${i.dataset.k}`);
   }));
+  const start = $<HTMLInputElement>("#startup");
+  api.startup().then((v) => { start.checked = v.on; start.disabled = !v.can; }).catch(() => undefined);
+  start.onchange = async () => {
+    try {
+      start.checked = (await api.setStartup(start.checked)).on;
+      setStatus(start.checked ? "MarketMonitor opens in the tray when Windows starts" : "MarketMonitor no longer opens with Windows");
+    } catch (e) { start.checked = !start.checked; setStatus(String(e)); }
+  };
   $("#alertpage").onclick = () => show("alerts");
   // Kept with the choices on the ALERT page, not with the settings here.
   const pct = $<HTMLInputElement>("#alertpct");
@@ -1257,7 +1278,7 @@ function renderSettings(el: HTMLElement) {
     await api.saveAlertPrefs(p);
     setStatus(x > 0 ? `You'll be told when a watchlist share moves ${x}% in a day` : "Alerts for moves in a day are off");
   };
-  renderBackups($("#backups"), setStatus);
+  settingsDrawn = [renderBackups($("#backups"), setStatus), renderUpdates($("#updates"), setStatus)];
   $("#reset-layout").onclick = () => { resetLayout(); setStatus("Workspace layout reset"); };
   $("#openpin").onclick = () => api.openPinned();
   $("#closepin").onclick = () => api.closePinned();
@@ -1278,6 +1299,7 @@ function renderHelp(el: HTMLElement) {
     ["PANEL", "Open the pinned side panel"],
     ["TICKER", "Choose what the ticker shows, and whether it stays on screen when minimised (Settings)"],
     ["SOURCES", "Which outside sources work and what went wrong with the others, the background jobs, and the log (also the light in the bottom bar)"],
+    ["UPDATE", "The newest version of MarketMonitor: what is new in it, and installing it from here"],
     ["BACKUP", "The daily copy of your lists, holdings, alerts, settings and layout: make one now, choose its folder, or put one back"],
     ["MENU", "Every screen, grouped by what it's for (also ☰ ALL SCREENS at the top, or Ctrl+K)"],
     ["WALL / SCAN / SET / HELP", "Graph wall, trend scanner, settings, this page"],
@@ -1412,6 +1434,7 @@ async function run(raw: string) {
       case "SCAN": case "SCANNER": return show("scan");
       case "SET": case "SETTINGS": case "TICKER": return show("settings");
       case "SOURCES": case "SOURCE": case "STATUS": case "LOG": case "LOGS": return show("upkeep");
+      case "UPDATE": case "UPDATES": case "VERSION": return void showUpdates();
       case "BACKUP": case "BACKUPS": case "RESTORE": return showBackups();
       case "MENU": case "SCREENS": return openScreens();
       case "WORK": case "HOME": return show("work");

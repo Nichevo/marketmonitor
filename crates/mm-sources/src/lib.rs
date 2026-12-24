@@ -19,6 +19,7 @@ pub mod seen;
 pub mod sec_reports;
 pub mod worldmodel;
 pub mod stooq;
+pub mod updates;
 pub mod yahoo;
 
 #[derive(Debug, thiserror::Error)]

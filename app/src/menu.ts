@@ -70,6 +70,7 @@ export const SCREENS: { title: string; items: Screen[] }[] = [
     { name: "Settings", what: "Prices, alerts, ticker tape, addresses", cmd: "SET", key: "F9", words: "options" },
     { name: "Sources and log", what: "Which sources work, what failed and when, the background jobs", cmd: "SOURCES", words: "status health error problem crash errors failing" },
     { name: "Backups", what: "The daily copy of your lists, holdings and settings, and putting one back", cmd: "BACKUP", words: "restore save settings" },
+    { name: "New versions", what: "What the newest version brings, and installing it", cmd: "UPDATE", words: "update upgrade install version settings" },
     { name: "Help", what: "Every command, and how each page works", cmd: "HELP", key: "F1", words: "commands" },
   ] },
 ];

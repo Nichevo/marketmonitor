@@ -146,7 +146,7 @@ pub struct Upkeep {
 }
 
 /// The background jobs, in the order shown.
-pub const JOBS: [(&str, &str); 14] = [
+pub const JOBS: [(&str, &str); 15] = [
     ("quotes", "Latest prices, and alerts on them"),
     ("history", "Price history of the shares you follow"),
     ("mentioned", "Price history of every other share a page names"),
@@ -161,6 +161,7 @@ pub const JOBS: [(&str, &str); 14] = [
     ("forecasts", "Weekly forecasts"),
     ("ticker", "The ticker at the top of the screen"),
     ("backup", "The daily backup"),
+    ("updates", "Looking for new versions of MarketMonitor"),
 ];
 
 #[derive(Debug, Clone, Serialize)]

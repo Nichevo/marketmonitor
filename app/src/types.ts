@@ -553,4 +553,8 @@ export interface BackupHolds { watchlists: number; shares: number; holdings: num
 /** `at` is in this PC's own time. */
 export interface Backup { file: string; at: string; bytes: number; holds: BackupHolds | null }
 export interface BackupsView { folder: string; usual_folder: boolean; list: Backup[]; now: BackupHolds; offer: boolean; problem: string | null }
+/** Opening by itself when Windows starts. */
+export interface Startup { can: boolean; on: boolean }
+export interface NewVersion { version: string; what: string; at: number; page: string; url: string; bytes: number; sha256: string }
+export interface UpdateView { ran: { now: string; before: string | null; since: number }; ready: NewVersion[]; got: NewVersion[]; checked: number | null; auto: boolean; can_install: boolean }
 export interface Restored { ui: string | null; reports: number; gone: number }

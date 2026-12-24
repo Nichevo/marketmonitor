@@ -108,10 +108,17 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 
 ## Install
 
-Download the installer from the latest successful run of the **build** workflow (Actions tab,
-artifact `MarketMonitor-windows-installer`) or from a release, and run it. It installs for the
-current user only; no admin rights needed. Windows SmartScreen may warn because the installer is
-not code-signed: choose *More info → Run anyway*.
+Download the installer from the newest [release](https://github.com/Nichevo/marketmonitor/releases)
+and run it. It installs for the current user only; no admin rights needed. Windows SmartScreen may
+warn because the installer is not code-signed: choose *More info → Run anyway*.
+
+After that it updates itself when you say so: **NEW VERSION** in the bottom bar (or `UPDATE`) shows
+what is new and has the button. The installer must have the SHA-256 that GitHub gives for it, your
+lists and settings are backed up first, and the program opens again by itself. Settings turns the
+looking off, and can have it open in the tray when Windows starts.
+
+Every merge into `main` becomes a version once all checks have passed; its number is that of the
+build. Pull request builds are not published, but their installer is an artifact of the run.
 
 ## Where data is kept
 

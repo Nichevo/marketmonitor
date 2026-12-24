@@ -2,7 +2,7 @@
 // random walks from a fixed seed. The desktop app never uses this file.
 
 import { COUNTRIES_SHAPES } from "./worldmap";
-import type { Backup, UpkeepView, DeepList, DeepUnit, DeepView, Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
+import type { Backup, UpkeepView, UpdateView, DeepList, DeepUnit, DeepView, Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 
 const MARKETS = [
   ["^NZ50", "NZX 50", "Asia-Pacific"], ["^AXJO", "ASX 200", "Asia-Pacific"], ["^N225", "Nikkei 225", "Asia-Pacific"],
@@ -247,6 +247,13 @@ const backups: Backup[] = [0, 1, 2, 3, 4, 5, 6, 11, 18, 25, 56, 87].map((days, i
   return { file: `demo-${days}`, at, bytes: 6_400_000 - days * 41_000, holds: { watchlists: days > 50 ? 2 : 3, shares: 41 - Math.min(20, Math.floor(days / 3)), holdings: days > 20 ? 11 : 12, alerts: days > 4 ? 2 : 3, forecasts: 4380 - days * 40, results: 1510 - days * 9, reports: 96 - Math.floor(days / 4) } };
 });
 
+let demoStartup = false;
+
+function demoUpdates(): UpdateView {
+  const v = (n: number, what: string, days: number) => ({ version: `0.2.${n}`, what, at: Math.floor(Date.now() / 1000 - days * 86_400), page: "https://example.com", url: "", bytes: 9_400_000, sha256: "" });
+  return { ran: { now: "0.2.12", before: "0.2.9", since: Math.floor(Date.now() / 1000) - 6 * 86_400 }, ready: [v(15, "A made-up page about widgets", 0.3), v(14, "Widgets sort by size", 2)], got: [], checked: Math.floor(Date.now() / 1000) - 4000, auto: settings.update_check !== "0", can_install: true };
+}
+
 function demoUpkeep(): UpkeepView {
   const now = Math.floor(Date.now() / 1000), local = ["Newsdesk", "Worldmodel", "Ollama"];
   const at = (min: number) => { const d = new Date(Date.now() - min * 60_000); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 19); };
@@ -254,7 +261,7 @@ function demoUpkeep(): UpkeepView {
     ["Yahoo prices", "Prices and history of shares, indexes, currencies and commodities", 0.1], ["Yahoo companies", "Details, accounts, results dates, analysts, insiders, options", 4], ["Yahoo markets", "Members of indexes, sectors, and private companies", 130],
     ["Yahoo calendar", "Results of economic releases", 12], ["ForexFactory", "Forecasts for economic releases", 1510, "it says it was asked too often (429)", 95], ["interest.co.nz", "New Zealand releases with their results", 21], ["Nager.Date", "Public holidays", 9200], ["FRED", "Economy figures, where Worldmodel has none", 340],
     ["IMF", "The outlook for the next years", 0, "no answer in time", 2900], ["SEC", "US companies' accounts, reports and announcements", 38], ["US House", "Share trades of members of the House", 52], ["US Senate", "Share trades of senators", 51], ["NZX", "Announcements by New Zealand companies", 4], ["ASX", "Announcements and annual reports of Australian companies", 7], ["Company websites", "Annual reports of New Zealand companies", 1290],
-    ["GitHub lists", "Members of the S&P 500 and of Congress", 4100], ["Stooq", "US daily prices, when Yahoo has none", 0], ["Newsdesk", "News stories", 3], ["Worldmodel", "Economy figures and central banks", 9], ["Ollama", "The model that reads company reports", 800, "could not be reached", 70],
+    ["GitHub lists", "Members of the S&P 500 and of Congress", 4100], ["GitHub versions", "New versions of MarketMonitor", 66], ["Stooq", "US daily prices, when Yahoo has none", 0], ["Newsdesk", "News stories", 3], ["Worldmodel", "Economy figures and central banks", 9], ["Ollama", "The model that reads company reports", 800, "could not be reached", 70],
   ];
   const job = (name: string, what: string, working: number | null, done: number | null, next: number | null, crashes = 0) => ({ name, what, working_since: working == null ? null : now - working * 60, last_done: done == null ? null : now - done * 60, next: next == null ? null : now + next * 60, crashes, last_crash: crashes ? now - 41 * 60 : null });
   return {
@@ -326,6 +333,10 @@ async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "upkeep": return demoUpkeep();
     case "light": return { failing: ["ForexFactory", "IMF"], crashed: ["after"], backup: false };
     case "open_logs": return;
+    case "startup": return { can: true, on: demoStartup };
+    case "set_startup": demoStartup = a.on as boolean; return { can: true, on: demoStartup };
+    case "updates": case "look_for_updates": return demoUpdates();
+    case "install_update": throw new Error("Installing works in the desktop app");
     case "backups": return { folder: settings.backup_dir || "D:\\Marketmonitor\\data\\backups", usual_folder: !settings.backup_dir, list: structuredClone(backups), now: backups[0].holds, offer: false, problem: null };
     case "keep_ui": return;
     case "back_up_now": { const d = new Date(), p = (n: number) => String(n).padStart(2, "0"); backups.unshift({ ...backups[0], file: `demo-${Date.now()}`, at: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:00` }); return; }

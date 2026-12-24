@@ -159,6 +159,14 @@ impl Service {
         done
     }
 
+    /// Before something bigger than usual, such as a new version. One that fails is in the log and
+    /// in Settings, and holds nothing up.
+    pub fn back_up_first(&self) {
+        if !empty(&self.store().contents()) {
+            let _ = self.back_up();
+        }
+    }
+
     fn make_backup(&self) -> Result<PathBuf> {
         let (folder, usual) = self.backup_folder();
         if usual {

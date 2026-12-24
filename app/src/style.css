@@ -180,6 +180,8 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .uk-line { display: flex; gap: 10px; padding: 2px 8px; border-bottom: 1px solid var(--line2); line-height: 1.45; }
 .uk-line > :first-child { flex: none; }
 .uk-line.problem { background: var(--down-bg); }
+.status .newer { border: 0; background: var(--navy); color: #fff; padding: 0 8px; cursor: pointer; font: inherit; font-weight: 600; flex: none; }
+.up-new { margin: 2px 0 4px; padding-left: 18px; line-height: 1.5; }
 .status .light { border: 0; background: none; color: inherit; padding: 0; cursor: pointer; font: inherit; flex: none; }
 .status .light:hover { text-decoration: underline; }
 .status .light .uk-dot { margin-right: 6px; }

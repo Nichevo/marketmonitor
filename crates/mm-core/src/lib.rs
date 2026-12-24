@@ -31,6 +31,7 @@ pub mod symbols;
 pub mod tape;
 pub mod trades;
 pub mod trend;
+pub mod updates;
 pub mod upkeep;
 pub mod yeardays;
 

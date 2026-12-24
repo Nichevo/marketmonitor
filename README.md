@@ -110,6 +110,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Window Dock**: moves and price levels also put a red dot on MarketMonitor's button in the separate
   Window Dock app, until the main window is next opened or for a day. They are shared through
   `%LOCALAPPDATA%\WindowDock\feeds\marketmonitor.json`, rewritten every 15 seconds and deleted on quitting.
+- **Prices for your other programs**: one that never goes online itself can leave a list of symbols in a
+  folder on the PC and gets their closes and newest prices back in a file ([how](#prices-for-other-programs)).
 - **Command line**: type `NVDA 5Y`, `ADD FPH.NZ, 2330.TW`, `WL Chips`, `SEARCH fisher paykel`,
   `PIN`, `WALL`, `SCAN`, `CAL MAR`, `HELP`. Press `/` to jump to it.
 
@@ -143,6 +145,37 @@ starts afresh and keeps watchlists, pins, settings and the results of past relea
 Every share the screens name (Congress trades, index and sector members, shares in the news) gets
 the same history in the background, then its daily prices every day. The first time takes a few
 hours and a few GB.
+
+### Prices for other programs
+
+A program on the same PC can ask for prices with a file `%LOCALAPPDATA%\MarketMonitor prices\<name>.wanted.json`:
+
+```json
+{ "symbols": ["DEMO.NZ", "NZDUSD=X"] }
+```
+
+While MarketMonitor runs (in the tray will do) it looks there every 15 seconds and answers with `<name>.prices.json`:
+
+```json
+{
+  "app": "MarketMonitor",
+  "saved": "2027-01-21T06:00:00Z",
+  "prices": [
+    {
+      "symbol": "DEMO.NZ",
+      "currency": "NZD",
+      "closes": { "2027-01-20": 2.45, "2027-01-21": 2.5 },
+      "last": { "at": "2027-01-21T03:45:00Z", "price": 2.5 }
+    }
+  ],
+  "unknown": []
+}
+```
+
+`closes` goes back a year, by the date on the symbol's own exchange, and leaves out a day that isn't over yet.
+`last` is the newest price. Prices in pence are `GBp`, as Yahoo has them. A symbol in neither list is still
+being downloaded. `saved` moves on at least every half hour, unless Yahoo can't be reached. Up to 300 symbols a
+list; anything else in the list is ignored.
 
 ### Announcements
 

@@ -11,6 +11,7 @@
 //! - [`markets`]: what makes up an index, by company and sector, and private companies.
 //! - [`deep`]: ten years of a company's accounts and its annual reports.
 //! - [`backups`]: a small daily copy of what can't be downloaded again.
+//! - [`handouts`]: prices for other programs on this PC that ask for them.
 //! - [`mentioned`]: price history for every share any screen names.
 //! - [`shorts`]: how much of each Australian share is sold short.
 //! - [`tape`]: what the ticker shows and in which order.
@@ -37,6 +38,7 @@ pub mod econ_brief;
 pub mod econ_figures;
 pub mod economy;
 pub mod finder;
+pub mod handouts;
 pub mod health;
 pub mod holdings;
 pub mod markets;

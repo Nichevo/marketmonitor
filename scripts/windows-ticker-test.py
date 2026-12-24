@@ -90,7 +90,9 @@ def put(key, value):
 
 app = subprocess.Popen([os.path.abspath(sys.argv[1])], env={**os.environ, "MARKETMONITOR_HOME": home})
 try:
-    main = until(lambda: find(MAIN), 60)
+    # The window is there, hidden, before the program is ready to show it. Minimised in that time
+    # it would be opened again, so wait until it can be seen.
+    main = until(lambda: (w := find(MAIN)) and u.IsWindowVisible(w) and w, 60)
     check("the main window opens", bool(main))
     time.sleep(8)
     check("no ticker strip while the window is open", not find(TICKER))

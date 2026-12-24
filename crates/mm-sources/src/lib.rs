@@ -2,6 +2,7 @@
 //! tested on saved answers, and a small async part that fetches.
 
 pub mod announcements;
+pub mod asic;
 pub mod company;
 pub mod congress;
 pub mod econ;
@@ -19,6 +20,7 @@ pub mod seen;
 pub mod sec_reports;
 pub mod worldmodel;
 pub mod stooq;
+pub mod updates;
 pub mod yahoo;
 
 #[derive(Debug, thiserror::Error)]

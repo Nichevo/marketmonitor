@@ -72,7 +72,7 @@ export class Shade implements ISeriesPrimitive<Time> {
 
 // ── The strip under the toolbar ──────────────────────────────────────────
 
-type StripHooks = { symbol: () => string; range: () => string; draw: (f: ChartForecast | null) => void; setStatus: (m: string) => void; full: () => void };
+type StripHooks = { symbol: () => string; range: () => string; draw: (f: ChartForecast | null) => void; drawn: () => ChartForecast | null; setStatus: (m: string) => void; full: () => void };
 let hooks: StripHooks | null = null;
 let shown: ChartForecast | null = null;
 let week: number | null = null;
@@ -135,8 +135,10 @@ export async function loadForecast(fresh = false) {
 export const newShare = () => { week = null; };
 
 function chip(m: (typeof METHODS)[number]): string {
-  const p = shown?.paths.find((x) => x.key === m.key), why = shown?.missing.find((x) => x[0] === m.key)?.[1];
-  const on = F.show.includes(m.key), start = shown?.start ?? 0;
+  // The prices as they are on the chart, which may be in NZ dollars.
+  const f = shown && (hooks?.drawn() ?? shown);
+  const p = f?.paths.find((x) => x.key === m.key), why = f?.missing.find((x) => x[0] === m.key)?.[1];
+  const on = F.show.includes(m.key), start = f?.start ?? 0;
   const mid = p?.mid.length ? p.mid[p.mid.length - 1] : null;
   const val = !on ? "" : mid != null ? ` <b class="${tone(mid / start - 1)}">${p1(mid / start - 1)}</b>`
     : p?.low.length ? ` <b>${price(p.low[p.low.length - 1])} to ${price(p.high[p.high.length - 1])}</b>` : why ? " <i>none</i>" : "";

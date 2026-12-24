@@ -384,7 +384,7 @@ impl Service {
     pub async fn sync_people(&self) -> usize {
         let now = Utc::now().timestamp();
         let watched = self.store().watched_symbols().unwrap_or_default();
-        let due: Vec<String> = watched.into_iter().filter(|s| has_company_dates(s)).filter(|s| !self.store().blob(&format!("people:{s}")).ok().flatten().is_some_and(|(at, _)| now - at < DAY)).take(25).collect();
+        let due: Vec<String> = self.still_listed(watched).into_iter().filter(|s| has_company_dates(s)).filter(|s| !self.store().blob(&format!("people:{s}")).ok().flatten().is_some_and(|(at, _)| now - at < DAY)).take(25).collect();
         let mut n = 0;
         for s in due {
             n += usize::from(self.people_of(&s).await.2.is_none());

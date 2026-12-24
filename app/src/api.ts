@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { Announced, AnnounceQuery, AnnounceView, BackupsView, Light, UpkeepView, Restored, ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, ReadTrades, ReturnsView, Trade, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, ReleaseHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { ShareShort, ShortView, Announced, AnnounceQuery, AnnounceView, BackupsView, UpdateView, Startup, Light, UpkeepView, Restored, ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, ReadTrades, ReturnsView, Trade, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, ReleaseHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -34,7 +34,8 @@ export const api = {
   openMain: (symbol?: string) => call<void>("open_main", { symbol: symbol ?? null }),
   tickerMenu: () => call<void>("ticker_menu"),
   hideStrip: () => call<void>("hide_strip"),
-  chart: (symbol: string, range: string) => call<ChartData>("chart", { symbol, range }),
+  /** `home`: in NZ dollars, where that can be done. */
+  chart: (symbol: string, range: string, home = false) => call<ChartData>("chart", { symbol, range, home }),
   chartForecast: (symbol: string, range: string, ahead: string, analysts: boolean, options: boolean) => call<ChartForecast>("chart_forecast", { symbol, range, ahead, analysts, options }),
   weeklyForecast: (symbol: string, range: string, week: number | null) => call<ChartForecast>("weekly_forecast", { symbol, range, week }),
   forecastScores: (scope: string, aheadOnly: boolean, days: number | null) => call<ForecastScores>("forecast_scores", { scope, aheadOnly, days }),
@@ -43,6 +44,8 @@ export const api = {
   watchInfo: (symbols: string[]) => call<WatchInfo[]>("watch_info", { symbols }),
   announcements: (query: AnnounceQuery) => call<AnnounceView>("announcements", { query }),
   shareAnnouncements: (symbol: string, days: number) => call<Announced[]>("share_announcements", { symbol, days }),
+  shortSelling: (query: { scope: string; words: string }) => call<ShortView>("short_selling", { query }),
+  shareShort: (symbol: string) => call<ShareShort | null>("share_short", { symbol }),
   congress: (query: CongressQuery) => call<CongressView>("congress", { query }),
   after: (query: AfterQuery) => call<AfterView>("after", { query }),
   regimes: () => call<RegimeRead[]>("regimes"),
@@ -102,7 +105,7 @@ export const api = {
   newsFeed: (symbol: string, days: number) => call<NewsFeed>("news_feed", { symbol, days }),
   openStory: (url: string) => call<void>("open_story", { url }),
   openWeb: (url: string) => call<void>("open_web", { url }),
-  analysis: (symbol: string) => call<Analysis>("analysis", { symbol }),
+  analysis: (symbol: string, home = false) => call<Analysis>("analysis", { symbol, home }),
   scanner: (symbols: string[]) => call<ScanRow[]>("scanner", { symbols }),
   movers: (symbols: string[], n: number) => call<Movers>("movers", { symbols, n }),
   sparklines: (symbols: string[]) => call<Record<string, [number, number][]>>("sparklines", { symbols }),
@@ -129,6 +132,12 @@ export const api = {
   upkeep: () => call<UpkeepView>("upkeep"),
   light: () => call<Light>("light"),
   openLogs: () => call<void>("open_logs"),
+  startup: () => call<Startup>("startup"),
+  setStartup: (on: boolean) => call<Startup>("set_startup", { on }),
+  updates: () => call<UpdateView>("updates"),
+  lookForUpdates: () => call<UpdateView>("look_for_updates"),
+  /** Fetches the newest version, then closes to install it. */
+  installUpdate: () => call<void>("install_update"),
   backups: () => call<BackupsView>("backups"),
   /** The window's layout and choices, for the next backup. */
   keepUi: (json: string) => call<void>("keep_ui", { json }),

@@ -93,7 +93,7 @@ function table(v: SharesView): string {
   const gain = (value: number | null, cost: number | null) => (value == null || cost == null ? `<td class="num muted">no cost</td><td class="num muted">—</td>` : `<td class="num ${t1(value / cost - 1)}">${P.hide ? HIDDEN : moved(value - cost)}</td><td class="num ${t1(value / cost - 1)}">${p1(value / cost - 1)}</td>`);
   const row = (l: MyShare) => `<tr class="click ${l.symbol === P.one ? "sel" : ""}" data-s="${esc(l.symbol)}" title="Click for what drove it; double-click for its chart">
     <td class="sym">${esc(bare(l.symbol))}</td><td class="name">${esc(l.name)}</td><td class="num">${P.hide ? HIDDEN : unitsText(l.units)}</td>
-    <td class="num">${l.price == null ? `<span class="err" title="Yahoo has no price for ${esc(l.symbol)}: check its ticker under EDIT">no price</span>` : `${price(l.price)} <span class="muted">${esc(l.currency ?? "")}</span>`}</td>
+    <td class="num">${l.price == null ? `<span class="err" title="Yahoo has no price for ${esc(l.symbol)}: it no longer trades, was renamed, or its ticker is wrong (EDIT)">no price</span>` : `${price(l.price)} <span class="muted">${esc(l.currency ?? "")}</span>`}</td>
     <td class="num ${t1(l.change)}">${p1(l.change)}</td><td class="num">${amount(l.value)}</td><td class="num">${l.value == null || !v.value ? "—" : `${((l.value / v.value) * 100).toFixed(1)}%`}</td>
     <td class="num">${bar(l.causes?.add ?? null, top)}${added(l.causes, v.total.before)}</td>${gain(l.value, l.cost)}</tr>`;
   const [now, cost] = v.costed;

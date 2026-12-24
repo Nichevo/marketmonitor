@@ -3,6 +3,7 @@
 
 mod commands;
 mod poller;
+mod startup;
 mod strip;
 mod ticker_menu;
 mod windows;
@@ -28,11 +29,14 @@ pub struct AppState {
 }
 
 pub fn run() {
+    let context = tauri::generate_context!();
+    let version = context.package_info().version.to_string();
     let home = mm_service::paths::home();
-    mm_service::upkeep::start_log(&home, env!("CARGO_PKG_VERSION"));
+    mm_service::upkeep::start_log(&home, &version);
     let svc = Arc::new(Service::open(&home).expect("could not open the data folder"));
     svc.first_run_setup().expect("could not set up the first watchlist");
     svc.recall_sources();
+    svc.started(&version);
     let state = Arc::new(AppState {
         svc,
         poke: tokio::sync::Notify::new(),
@@ -73,6 +77,8 @@ pub fn run() {
             commands::congress,
             commands::announcements,
             commands::share_announcements,
+            commands::short_selling,
+            commands::share_short,
             commands::after,
             commands::regimes,
             commands::market_names,
@@ -146,6 +152,11 @@ pub fn run() {
             commands::upkeep,
             commands::light,
             commands::open_logs,
+            commands::startup,
+            commands::set_startup,
+            commands::updates,
+            commands::look_for_updates,
+            commands::install_update,
             commands::backups,
             commands::keep_ui,
             commands::back_up_now,
@@ -164,6 +175,10 @@ pub fn run() {
         ])
         .setup(move |app| {
             windows::build_tray(app.handle())?;
+            // Opened by Windows at sign-in, it waits in the tray.
+            if !std::env::args().any(|a| a == startup::TRAY) {
+                windows::show_main(app.handle());
+            }
             if state.svc.store().setting("pinned_open").ok().flatten().as_deref() == Some("1") {
                 let handle = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
@@ -222,7 +237,7 @@ pub fn run() {
                 }
             }
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error while starting MarketMonitor")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {

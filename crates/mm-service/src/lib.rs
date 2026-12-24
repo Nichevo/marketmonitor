@@ -4,6 +4,7 @@
 //! - [`defaults`]: the market and macro symbols every install watches.
 //! - [`charts`]: chart data for a range, with indicators (pure, tested).
 //! - [`ahead`]: forecast lines for a chart, and how each did on the past.
+//! - [`athome`]: charts and trend reads in NZ dollars.
 //! - [`scan`]: the trend scanner and movers (pure, tested).
 //! - [`calendar`]: the economic and company calendar and chart event markers.
 //! - [`alerts`]: which moves are worth a notification (pure, tested).
@@ -11,6 +12,7 @@
 //! - [`deep`]: ten years of a company's accounts and its annual reports.
 //! - [`backups`]: a small daily copy of what can't be downloaded again.
 //! - [`mentioned`]: price history for every share any screen names.
+//! - [`shorts`]: how much of each Australian share is sold short.
 //! - [`tape`]: what the ticker shows and in which order.
 //! - [`upkeep`]: which sources work, the background jobs, and the log.
 //! - [`sync`]: fetches quotes and history and saves them (network).
@@ -20,6 +22,7 @@ pub mod ahead;
 pub mod alerts;
 pub mod announcements;
 pub mod around;
+pub mod athome;
 pub mod dock;
 pub mod backups;
 pub mod calendar;
@@ -46,8 +49,10 @@ pub mod reports;
 pub mod returns;
 pub mod rules;
 pub mod scan;
+pub mod shorts;
 pub mod sync;
 pub mod tape;
+pub mod updates;
 pub mod upkeep;
 pub mod watchinfo;
 pub mod world;

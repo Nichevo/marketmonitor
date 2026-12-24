@@ -288,10 +288,12 @@ pub struct Mix {
 pub const NO_SECTOR: &str = "Funds, cash and other";
 pub const HOME: &str = "NZD";
 
-/// A currency's code and how many of Yahoo's units make one: London quotes in pence.
+/// A currency's code and how many of Yahoo's units make one: London quotes in pence, Chicago's
+/// grain in cents.
 pub fn unit(currency: &str) -> (&str, f64) {
     match currency {
         "GBp" | "GBX" => ("GBP", 100.0),
+        "USX" | "USc" => ("USD", 100.0),
         "ZAc" => ("ZAR", 100.0),
         "ILA" => ("ILS", 100.0),
         c => (c, 1.0),

@@ -22,6 +22,7 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     keep("economy", &app, &st, economy_loop);
     keep("congress", &app, &st, congress_loop);
     keep("announced", &app, &st, announced_loop);
+    keep("shorts", &app, &st, shorts_loop);
     keep("markets", &app, &st, markets_loop);
     keep("after", &app, &st, after_loop);
     keep("accounts", &app, &st, deep_loop);
@@ -29,6 +30,7 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     keep("releases", &app, &st, release_loop);
     keep("calendar", &app, &st, calendar_loop);
     keep("backup", &app, &st, backup_loop);
+    keep("updates", &app, &st, update_loop);
     keep("ticker", &app, &st, crate::strip::run);
     keep("upkeep", &app, &st, upkeep_loop);
 }
@@ -85,6 +87,19 @@ async fn backup_loop(_: AppHandle, st: Arc<AppState>) {
         let s = st.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || s.svc.back_up_if_due()).await;
         rest(&st, "backup", 30 * 60).await;
+    }
+}
+
+/// Asks GitHub for new versions a few times a day; the window's status bar shows one.
+async fn update_loop(app: AppHandle, st: Arc<AppState>) {
+    rest(&st, "updates", 60).await;
+    loop {
+        if st.svc.looks_for_updates() {
+            if let Ok(v) = st.svc.look_for_updates(&crate::commands::versions_place()).await {
+                let _ = app.emit("update", v);
+            }
+        }
+        rest(&st, "updates", 6 * 3600).await;
     }
 }
 
@@ -166,6 +181,17 @@ async fn congress_loop(app: AppHandle, st: Arc<AppState>) {
         }
         let wait = if st.svc.congress_waiting() > 0 { 60 } else { 3600 };
         rest(&st, "congress", wait).await;
+    }
+}
+
+/// ASIC's tables of short positions: a new one each trading day, a year of them the first time.
+async fn shorts_loop(app: AppHandle, st: Arc<AppState>) {
+    rest(&st, "shorts", 100).await;
+    loop {
+        if st.svc.sync_shorts().await.is_ok_and(|n| n > 0) {
+            let _ = app.emit("shorts", ());
+        }
+        rest(&st, "shorts", 600).await;
     }
 }
 

@@ -5,6 +5,7 @@ pub mod backup;
 
 use anyhow::Result;
 use mm_core::announce::Announcement;
+use mm_core::stopped::Stopped;
 use mm_core::calendar::Event;
 use mm_core::Bar;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -83,10 +84,19 @@ pub struct Quote {
     pub market_time: Option<i64>,
     pub updated_at: i64,
     pub error: Option<String>,
+    /// When Yahoo first said that it has no such share, with no other answer since.
+    #[serde(default)]
+    pub no_since: Option<i64>,
+    #[serde(default)]
+    pub stopped: Option<Stopped>,
 }
 
 impl Quote {
+    /// The day's move; none for a share that no longer trades.
     pub fn change_pct(&self) -> Option<f64> {
+        if self.stopped.is_some() {
+            return None;
+        }
         let (p, c) = (self.price?, self.prev_close?);
         (c != 0.0).then(|| (p / c - 1.0) * 100.0)
     }
@@ -150,6 +160,9 @@ impl Store {
                 PRIMARY KEY(id, symbol)) WITHOUT ROWID;
              CREATE INDEX IF NOT EXISTS announcements_symbol ON announcements(symbol, at);
              CREATE INDEX IF NOT EXISTS announcements_at ON announcements(at);
+             CREATE TABLE IF NOT EXISTS shorts(day INTEGER NOT NULL, symbol TEXT NOT NULL, sold REAL NOT NULL, issued REAL NOT NULL,
+                PRIMARY KEY(day, symbol)) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS shorts_symbol ON shorts(symbol, day);
              CREATE TABLE IF NOT EXISTS weekly_forecasts(symbol TEXT NOT NULL, week INTEGER NOT NULL, made_at INTEGER NOT NULL,
                 ahead INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(symbol, week)) WITHOUT ROWID;",
         )?;
@@ -160,6 +173,42 @@ impl Store {
         con.pragma_update(None, "foreign_keys", "ON")?;
         con.execute("INSERT OR IGNORE INTO meta(key, value) VALUES('schema', ?1)", [SCHEMA_VERSION.to_string()])?;
         Ok(Self { con })
+    }
+
+    // ── Short selling ───────────────────────────────────────────────────────
+
+    /// One day's report: what is sold short of every share, and how many shares there are.
+    pub fn put_shorts(&mut self, day: i64, rows: &[mm_core::shorts::Short]) -> Result<()> {
+        let tx = self.con.transaction()?;
+        {
+            let mut st = tx.prepare("INSERT OR REPLACE INTO shorts(day, symbol, sold, issued) VALUES(?1, ?2, ?3, ?4)")?;
+            for r in rows {
+                st.execute(params![day, r.symbol, r.sold, r.issued])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The days there is a report for, oldest first.
+    pub fn short_days(&self) -> Result<Vec<i64>> {
+        let mut st = self.con.prepare("SELECT DISTINCT day FROM shorts ORDER BY day")?;
+        let v = st.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// (day, symbol, sold, issued) of one share or of all, by day.
+    pub fn shorts(&self, symbol: Option<&str>) -> Result<Vec<(i64, String, f64, f64)>> {
+        let mut st = self.con.prepare_cached(if symbol.is_some() { "SELECT day, symbol, sold, issued FROM shorts WHERE symbol = ?1 ORDER BY day" } else { "SELECT day, symbol, sold, issued FROM shorts WHERE ?1 = '' ORDER BY day" })?;
+        let v = st.query_map([symbol.unwrap_or("")], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
+    }
+
+    /// Every share's percentage sold short in one day's report.
+    pub fn shorts_on(&self, day: i64) -> Result<Vec<f64>> {
+        let mut st = self.con.prepare_cached("SELECT sold / issued * 100.0 FROM shorts WHERE day = ?1 AND sold > 0")?;
+        let v = st.query_map([day], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+        Ok(v)
     }
 
     // ── Bars ────────────────────────────────────────────────────────────────
@@ -791,7 +840,7 @@ impl Store {
     /// settings, and the results of past releases: their source lists only the latest.
     pub fn clear_downloads(&mut self) -> Result<()> {
         self.con.execute_batch(
-            "DELETE FROM bars; DELETE FROM history; DELETE FROM quotes; DELETE FROM fetches;
+            "DELETE FROM bars; DELETE FROM history; DELETE FROM quotes; DELETE FROM fetches; DELETE FROM shorts;
              DELETE FROM events WHERE symbol <> '' OR json_extract(json, '$.actual') IS NULL;",
         )?;
         self.con.execute_batch("VACUUM;")?;
@@ -802,6 +851,19 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn short_selling_by_day() {
+        let mut s = Store::open_in_memory().unwrap();
+        let r = |symbol: &str, sold: f64| mm_core::shorts::Short { symbol: symbol.into(), sold, issued: 100.0, ..Default::default() };
+        s.put_shorts(11, &[r("ZZQ.AX", 6.0)]).unwrap();
+        s.put_shorts(10, &[r("ZZQ.AX", 5.0), r("ZZR.AX", 1.0)]).unwrap();
+        // A corrected report replaces the first.
+        s.put_shorts(11, &[r("ZZQ.AX", 7.0)]).unwrap();
+        assert_eq!(s.short_days().unwrap(), [10, 11]);
+        assert_eq!(s.shorts(Some("ZZQ.AX")).unwrap(), [(10, "ZZQ.AX".into(), 5.0, 100.0), (11, "ZZQ.AX".into(), 7.0, 100.0)]);
+        assert_eq!(s.shorts(None).unwrap().len(), 3);
+    }
 
     #[test]
     fn announcements_are_kept_once() {

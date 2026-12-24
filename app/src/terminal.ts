@@ -627,7 +627,7 @@ async function contextMenu(e: MouseEvent) {
     items.push(pinned
       ? [`Unpin from side panel`, async () => { await api.removePin(pinned.id); S.pins = await api.pins(); setStatus(`Unpinned ${sym}`); }]
       : [`Pin to side panel`, async () => { await api.addPin("chart", sym, "1D"); S.pins = await api.pins(); setStatus(`Pinned ${sym}. F7 opens the panel.`); }]);
-    items.push([`Alert at a price…`, () => { startAlert(`${sym} > `); show("alerts"); }]);
+    items.push([`Alert when above a price…`, () => { startAlert(`${sym} > `); show("alerts"); }], [`Alert when below a price…`, () => { startAlert(`${sym} < `); show("alerts"); }]);
     if (S.ownAlerts.has(sym)) items.push([S.ownAlerts.get(sym) ? `Alerts: drop its own ${S.ownAlerts.get(sym)}% step` : `Unmute alerts`, () => ownAlert(sym, null)]);
     if (S.ownAlerts.get(sym) !== 0) items.push([`Mute alerts for this share`, () => ownAlert(sym, 0)]);
     items.push(null);
@@ -1144,6 +1144,7 @@ function renderSettings(el: HTMLElement) {
       <label>Refresh closed markets every <input type="number" min="60" step="60" data-k="closed_secs" value="${esc(s.closed_secs)}"> seconds</label>
     </div>
     <div class="box"><h4>Alerts</h4>
+      <label>Tell me when a watchlist share moves <input type="number" min="0" max="100" step="0.5" id="alertpct" disabled> % or more in a day <span class="muted">0 turns it off</span></label>
       <label><button class="tool" id="alertpage">Choose alerts</button><span class="muted">what to be told about, for which shares, pop-ups or not, quiet hours, pausing (ALERTS)</span></label>
     </div>
     <div class="box"><h4>Ticker</h4>
@@ -1198,6 +1199,17 @@ function renderSettings(el: HTMLElement) {
     setStatus(`Saved ${i.dataset.k}`);
   }));
   $("#alertpage").onclick = () => show("alerts");
+  // Kept with the choices on the ALERT page, not with the settings here.
+  const pct = $<HTMLInputElement>("#alertpct");
+  api.alertsView().then(({ prefs }) => { pct.value = String(prefs.how.move === "off" ? 0 : prefs.step_pct); pct.disabled = false; }).catch((e) => setStatus(String(e)));
+  pct.onchange = async () => {
+    const x = Number(pct.value);
+    if (pct.value === "" || !(x >= 0 && x <= 100)) return setStatus("Type a number from 0 to 100");
+    const p = (await api.alertsView()).prefs;
+    if (x > 0) { p.step_pct = x; if (p.how.move === "off") p.how.move = "popup"; } else p.how.move = "off";
+    await api.saveAlertPrefs(p);
+    setStatus(x > 0 ? `You'll be told when a watchlist share moves ${x}% in a day` : "Alerts for moves in a day are off");
+  };
   $("#reset-layout").onclick = () => { resetLayout(); setStatus("Workspace layout reset"); };
   $("#openpin").onclick = () => api.openPinned();
   $("#closepin").onclick = () => api.closePinned();
@@ -1279,7 +1291,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>News.</b> From Newsdesk on this PC. The NEWS pane under the chart lists stories about your watchlist companies, Newsdesk's markets and finance stories, and the share on screen; F11 shows all three side by side. Click a headline to open the story in Newsdesk, a ticker to chart it. ★ marks market-moving stories; the number is how many outlets covered it.</p>
     <p><b>Ticker.</b> Your watchlist companies with share market indexes mixed in. An index with a green dot is trading now and comes round every few companies; one with a grey dot is shut and shows its last close. US index futures stand in while New York is shut. In the news ticker each company's story carries its latest price and the day's move; click the company for its chart, or the headline for the story. When you minimise MarketMonitor the ticker stays along the top of the screen: click a price to come back to its chart, MM to come back where you were, or ✕ to hide it until the next time you minimise. It can also stay up all the time, with MarketMonitor open. It steps aside for full-screen video. Right-click the ticker to change any of this, here or at the top of the screen (on a price in this window, pick Ticker settings), or use Settings (TICKER). If you use the separate Window Dock app, turn on Let Window Dock place it: the ticker is then an ordinary window that stays open and that Window Dock moves, sizes and hides.</p>
     <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top. Drag the line between its boxes to size them; SIZES on the panel picks which box shrinks first when space is short.</p>
-    <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, and again at 6%, 9%… The ALERT page (ALERTS) sets how each kind tells you: a Windows pop-up, a note in MarketMonitor only, just a line on the list, or not at all. It also picks the watchlists that count, quiet hours, and what each kind needs to go off. <code>ALERT NVDA 8%</code> gives a share its own step and <code>MUTE NVDA</code> silences it (price levels set for it still go off); both are on the right-click menu or the ALERT page. Alerts that come while paused or in quiet hours are summed up in one afterwards. Pause from the ALERT page or the tray.</p>
+    <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, once a day for each share (or again at 6%, 9%… if you choose), and when a price level you set is reached: right-click a share. These two also put a red dot on MarketMonitor's button in Window Dock until you next open this window. The ALERT page (ALERTS) sets how each kind tells you: a Windows pop-up, a note in the app without a pop-up, just a line on the list, or not at all. It also picks the watchlists that count, quiet hours, and what each kind needs to go off. <code>ALERT NVDA 8%</code> gives a share its own step and <code>MUTE NVDA</code> silences it (price levels set for it still go off); both are on the right-click menu or the ALERT page. Alerts that come while paused or in quiet hours are summed up in one afterwards. Pause from the ALERT page or the tray.</p>
   </div></section></div>`;
 }
 

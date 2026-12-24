@@ -90,7 +90,11 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Tray and pinned panel**: closing the window keeps it in the tray. Pin charts (F6) to a narrow
   always-on-top panel (F7) docked to the right edge of the screen. Drag the lines between its charts, movers and
   news to size them, or use SIZES to choose which shrinks first when the panel is short of space.
-- **Alerts**: a notification when a watchlist share moves 3% in a day (and 6%, 9%…).
+- **Alerts**: a notification when a watchlist share moves 3% in a day, once a day for each share (and
+  at 6%, 9%… if you choose).
+- **Window Dock**: moves and price levels also put a red dot on MarketMonitor's button in the separate
+  Window Dock app, until the main window is next opened or for a day. They are shared through
+  `%LOCALAPPDATA%\WindowDock\feeds\marketmonitor.json`, rewritten every 15 seconds and deleted on quitting.
 - **Command line**: type `NVDA 5Y`, `ADD FPH.NZ, 2330.TW`, `WL Chips`, `SEARCH fisher paykel`,
   `PIN`, `WALL`, `SCAN`, `CAL MAR`, `HELP`. Press `/` to jump to it.
 

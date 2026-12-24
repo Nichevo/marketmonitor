@@ -483,13 +483,17 @@ impl Service {
 
     /// The saved forecast for a week (the newest when None) as chart lines.
     pub fn weekly_forecast(&self, typed: &str, range: Range, week: Option<i64>) -> Result<ChartForecast> {
+        self.weekly_forecast_at(typed, range, week, Utc::now())
+    }
+
+    fn weekly_forecast_at(&self, typed: &str, range: Range, week: Option<i64>, now: DateTime<Utc>) -> Result<ChartForecast> {
         let symbol = resolve(typed);
         let mut out = ChartForecast { symbol: symbol.clone(), ..Default::default() };
         if matches!(range, Range::Y10 | Range::Y20 | Range::Max) {
             out.note = Some("Weekly forecasts show on 1D to 5Y charts.".into());
             return Ok(out);
         }
-        self.save_weekly(&symbol, Utc::now())?;
+        self.save_weekly(&symbol, now)?;
         let all = self.made(&symbol)?;
         let i = week.and_then(|w| all.iter().position(|x| x.0.week == w)).unwrap_or(all.len().saturating_sub(1));
         let Some((w, m)) = all.get(i) else {
@@ -506,7 +510,7 @@ impl Service {
         let mut at: Vec<f64> = (1..=len).map(|d| d as f64).collect();
         if range.is_intraday() {
             let step = bar_secs(range);
-            let bars = self.chart(&symbol, range, Utc::now())?.bars;
+            let bars = self.chart(&symbol, range, now)?.bars;
             let last = bars.last().map_or(0, |b| b.t);
             let all_day = exchange_of(&symbol).sessions.is_empty();
             let open = if all_day { 1.0 } else { self.open_part(&symbol)? };
@@ -694,24 +698,25 @@ mod tests {
         assert!(s.methods.iter().all(|m| m.1.weeks <= WEEKS as usize));
         // Nothing was made ahead.
         assert_eq!(svc.forecast_scores("ZZZQ", true, None).unwrap().tries, 0);
-        let f = svc.weekly_forecast("ZZZQ", Range::M6, None).unwrap();
+        let show = |s: &str, r, week| svc.weekly_forecast_at(s, r, week, at(mon + 2, 23)).unwrap();
+        let f = show("ZZZQ", Range::M6, None);
         assert_eq!(f.days, (0..5).map(|d| mon + d).collect::<Vec<_>>());
         assert_eq!(f.start_day, mon - 3);
         let w = f.week.unwrap();
         assert!(w.older && !w.newer && !w.finished);
-        let old = svc.weekly_forecast("ZZZQ", Range::M6, Some(mon - 7)).unwrap().week.unwrap();
+        let old = show("ZZZQ", Range::M6, Some(mon - 7)).week.unwrap();
         assert!(old.finished && old.newer);
-        assert!(svc.weekly_forecast("ZZZQ", Range::Y10, None).unwrap().note.is_some());
+        assert!(show("ZZZQ", Range::Y10, None).note.is_some());
         // On a chart within the day: Wednesday's bars half gone, stamped on the hour as some are.
         let bars: Vec<Bar> = (0..12).map(|i| Bar::new((mon + 2) * DAY + 54_000 + i * 900, 100.0, 100.0, 100.0, 100.0, 1.0)).collect();
         svc.store().put_bars("ZZZQ", "5m", &bars).unwrap();
-        let f = svc.weekly_forecast("ZZZQ", Range::D5, None).unwrap();
+        let f = show("ZZZQ", Range::D5, None);
         assert!(f.note.is_none() && f.times.windows(2).all(|w| w[0] < w[1]));
         assert_eq!(f.times[..12], bars.iter().map(|b| b.t).collect::<Vec<_>>()[..]);
         assert_eq!(day_at("ZZZQ", *f.times.last().unwrap()), mon + 4);
-        let (r, week) = (&f.paths[0], svc.weekly_forecast("ZZZQ", Range::M6, None).unwrap());
+        let (r, week) = (&f.paths[0], show("ZZZQ", Range::M6, None));
         assert!(r.high.len() == f.times.len() && (r.high.last().unwrap() - week.paths[0].high[4]).abs() < 1e-9);
-        assert!(svc.weekly_forecast("ZZZQ", Range::D5, Some(mon - 70)).unwrap().note.is_some());
+        assert!(show("ZZZQ", Range::D5, Some(mon - 70)).note.is_some());
     }
 
     #[test]

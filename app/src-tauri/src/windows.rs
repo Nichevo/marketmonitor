@@ -15,7 +15,10 @@ pub fn show_main(app: &AppHandle) {
         let _ = w.show();
         let _ = w.unminimize();
         let _ = w.set_focus();
-        app.state::<Arc<AppState>>().strip.notify_one();
+        let st = app.state::<Arc<AppState>>();
+        st.strip.notify_one();
+        // Said here too: Windows reports no change when it was in front already.
+        st.dock.seen();
     }
 }
 

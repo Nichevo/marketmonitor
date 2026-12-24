@@ -284,7 +284,7 @@ export async function renderMove(el: HTMLElement, hooks: DigHooks) {
 // ── Alerts ───────────────────────────────────────────────────────────────
 
 const KINDS: Record<string, string> = { move: "MOVE", level: "PRICE", results: "RESULTS", insider: "INSIDER", rating: "RATING", people: "PEOPLE", sector: "SECTOR" };
-const HOWS: [string, string][] = [["popup", "Windows pop-up"], ["app", "In MarketMonitor only"], ["list", "Just add to the list"], ["off", "Off"]];
+const HOWS: [string, string][] = [["popup", "Windows pop-up"], ["app", "In the app, no pop-up"], ["list", "Just add to the list"], ["off", "Off"]];
 let typed = "";
 /** Words to start the next alert with (ALERT NVDA). */
 export const startAlert = (t: string) => { typed = t; };
@@ -302,7 +302,7 @@ export async function renderAlerts(el: HTMLElement, hooks: DigHooks) {
       ${pane("WH", "WHEN AND HOW", "", "", "mk-fit")}
       ${pane("OW", "SHARES WITH THEIR OWN SETTING", "right-click any share to add one", "", "mk-fit")}
       ${pane("LG", "ALERTS SO FAR", `<button class="tool dg-clear">CLEAR</button>`, "")}</div></div>
-    <div class="cg-foot muted">Price levels and moves are checked each time prices refresh (Settings, F9), so a level crossed and uncrossed between two refreshes can be missed. The rest are checked every half hour. MarketMonitor has to be running; closing the window keeps it in the tray. Windows' own Do not disturb can also hide pop-ups.</div></div>`;
+    <div class="cg-foot muted">Price levels and moves are checked each time prices refresh (Settings, F9), so a level crossed and uncrossed between two refreshes can be missed; only a price from the current trading day counts. Those two also put a red dot on Window Dock until this window is next opened, unless they are off or only added to the list. The rest are checked every half hour. MarketMonitor has to be running; closing the window keeps it in the tray. Windows' own Do not disturb can also hide pop-ups.</div></div>`;
   typed = "";
   const [tl, lv, wh, ow, lg] = [...el.querySelectorAll<HTMLElement>(".pane > .body")];
   const input = el.querySelector<HTMLInputElement>(".dg-new")!, pause = el.querySelector<HTMLElement>(".dg-pause")!;
@@ -340,7 +340,7 @@ export async function renderAlerts(el: HTMLElement, hooks: DigHooks) {
     const kind = (k: string, words: string, more: string) => { const how = p.how[k] ?? "popup"; return `<tr class="${how === "off" ? "muted" : ""}"><td>${pick(`how:${k}`, how, HOWS)}</td><td class="dg-wrap"><b>${words}</b> <span>${more}</span></td></tr>`; };
     const names = v.lists.filter(([id]) => p.lists?.includes(id)).length;
     tl.innerHTML = `<table class="t dg-kinds"><tbody>
-      ${kind("move", "Moves in a day", `${pick("direction", p.direction, [["both", "up or down"], ["up", "up only"], ["down", "down only"]])} by ${num("step_pct", p.step_pct, 0.5, 100)} % <label title="At 3%: again at 6%, 9% and so on. Off: only the first time each day."><input type="checkbox" data-p="again" ${p.again ? "checked" : ""}> and again at each further step</label>`)}
+      ${kind("move", "Moves in a day", `${pick("direction", p.direction, [["both", "up or down"], ["up", "up only"], ["down", "down only"]])} by ${num("step_pct", p.step_pct, 0.5, 100)} % <label title="At 3%: again at 6%, 9% and so on. Off: once a day for each share."><input type="checkbox" data-p="again" ${p.again ? "checked" : ""}> and again at each further step</label>`)}
       ${kind("level", "Price levels", `<span class="muted">the ones set below</span>`)}
       ${kind("results", "Results due", `within ${num("results_days", p.results_days, 1, 30)} days <span class="muted">0 = on the day</span>`)}
       ${kind("insider", "Insiders buying", `${num("insider_min", p.insider_min, 50000, 1e12)} or more <span class="muted">in the share's currency</span>`)}
@@ -357,7 +357,7 @@ export async function renderAlerts(el: HTMLElement, hooks: DigHooks) {
       <div class="dg-row">${tick("sound", p.sound, "Pop-ups make a sound")}<button class="tool dg-test">SEND A TEST</button></div>
       <div class="muted">What comes while paused or quiet goes on the list, and is summed up in one alert afterwards.</div></div>`;
     wire(wh);
-    wh.querySelector<HTMLButtonElement>(".dg-test")!.onclick = () => act(async () => { await api.testAlert(); return "Test sent. No pop-up? Check Windows Settings, System, Notifications."; });
+    wh.querySelector<HTMLButtonElement>(".dg-test")!.onclick = () => act(async () => { await api.testAlert(); return "Test sent, to Window Dock too. No pop-up? Check Windows Settings, System, Notifications."; });
 
     ow.innerHTML = v.own.length ? `<table class="t"><tbody>${v.own.map(([s, n, x]) => `<tr data-s="${esc(s)}"><td><b>${esc(bare(s))}</b></td><td class="name">${esc(n ?? "")}</td><td>${x ? `moves of ${x}%` : "muted, apart from price levels"}</td><td class="num"><button class="tool" data-own="${esc(s)}" title="Back with the other shares">✕</button></td></tr>`).join("")}</tbody></table>` : `<div class="empty">None. Type <b>NVDA 8%</b> above for a share's own step, or right-click a share to mute it.</div>`;
     ow.querySelectorAll<HTMLButtonElement>("button").forEach((b) => (b.onclick = () => act(() => api.ownAlert(b.dataset.own!, null))));

@@ -1,0 +1,179 @@
+"""Checks what MarketMonitor tells Window Dock on a real Windows desktop: its alerts file, starting
+the program twice, and quitting. Uses empty folders of its own.
+
+Usage: python scripts/windows-dock-test.py path/to/marketmonitor.exe   (needs Node 22 for its WebSocket)
+"""
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from ctypes import wintypes
+
+u = ctypes.WinDLL("user32", use_last_error=True)
+HWND = wintypes.HWND
+for name, args, res in [
+    ("FindWindowW", [wintypes.LPCWSTR, wintypes.LPCWSTR], HWND),
+    ("ShowWindow", [HWND, ctypes.c_int], wintypes.BOOL),
+    ("IsWindowVisible", [HWND], wintypes.BOOL),
+    ("IsIconic", [HWND], wintypes.BOOL),
+]:
+    f = getattr(u, name)
+    f.argtypes, f.restype = args, res
+
+SW_HIDE, SW_MINIMIZE = 0, 6
+PORT = "9333"
+EXE = os.path.abspath(sys.argv[1])
+failed = 0
+
+
+def check(what, ok, seen=""):
+    global failed
+    failed += not ok
+    print(("ok    " if ok else "FAIL  ") + what + (f"   [{seen}]" if seen != "" else ""), flush=True)
+
+
+def until(fn, secs):
+    end = time.time() + secs
+    while time.time() < end:
+        v = fn()
+        if v:
+            return v
+        time.sleep(0.1)
+    return fn()
+
+
+# Calls one of the app's own commands from its main window, as a button there does.
+CALL = """
+const [port, cmd] = process.argv.slice(1);
+const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+const page = pages.find((p) => p.type === "page" && !p.url.includes("#"));
+if (!page) throw new Error("no main window among " + pages.map((p) => p.url));
+const ws = new WebSocket(page.webSocketDebuggerUrl);
+await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
+ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: `window.__TAURI_INTERNALS__.invoke("${cmd}").then(() => "done")`, awaitPromise: cmd !== "quit_app", returnByValue: true } }));
+const said = await new Promise((ok) => { ws.onmessage = (m) => ok(m.data); ws.onclose = () => ok("closed"); });
+console.log(said);
+process.exit(0);
+"""
+
+
+def call(cmd):
+    r = subprocess.run(["node", "--input-type=module", "-e", CALL, PORT, cmd], capture_output=True, text=True, timeout=30)
+    if r.returncode or "exceptionDetails" in r.stdout:
+        print("      ", cmd, r.stdout.strip(), r.stderr.strip()[-600:], flush=True)
+
+
+local, home = tempfile.mkdtemp(prefix="mm-local-"), tempfile.mkdtemp(prefix="mm-test-")
+feed = os.path.join(local, "WindowDock", "feeds", "marketmonitor.json")
+env = {
+    **os.environ,
+    "MARKETMONITOR_HOME": home,
+    "LOCALAPPDATA": local,
+    "WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS": f"--remote-debugging-port={PORT} --remote-allow-origins=*",
+}
+
+
+def read():
+    try:
+        with open(feed, encoding="utf-8") as f:
+            return json.load(f)
+    except OSError:
+        return None
+
+
+def alerts():
+    return (read() or {}).get("alerts", [])
+
+
+# Reads the file all the time, as the dock might, and notes anything that isn't whole.
+bad, reads, stop = [], 0, threading.Event()
+
+
+def watch():
+    global reads
+    while not stop.is_set():
+        try:
+            with open(feed, "rb") as f:
+                text = f.read()
+            json.loads(text.decode("utf-8"))
+            reads += 1
+        except OSError:
+            pass
+        except ValueError as e:
+            bad.append(f"{e}: {text[:80]!r}")
+        time.sleep(0.02)
+
+
+app = subprocess.Popen([EXE], env=env)
+try:
+    main = until(lambda: u.FindWindowW(None, "MarketMonitor"), 60)
+    check("the main window opens", bool(main))
+    d = until(read, 30)
+    check("the file is there, in a folder it made", bool(d))
+    check("it names the app and this process", bool(d) and (d["app"], d["pid"]) == ("MarketMonitor", app.pid), d)
+    check("it gives the program's full path", bool(d) and os.path.samefile(d["open"], EXE), d and d["open"])
+    check("no alerts to start with", bool(d) and d["alerts"] == [])
+    threading.Thread(target=watch, daemon=True).start()
+    # Let the screens finish opening.
+    time.sleep(6)
+
+    print("-- a test alert")
+    u.ShowWindow(main, SW_MINIMIZE)
+    time.sleep(1)
+    t = time.time()
+    call("test_alert")
+    a = until(alerts, 5)
+    check("a test alert is in the file within 5 seconds", bool(a), f"{time.time() - t:.1f} s {a}")
+    check("it has an id, a title and a detail", bool(a) and sorted(a[0]) == ["detail", "id", "title"])
+
+    print("-- the dock is reading the file")
+    with open(feed, "rb"):
+        call("test_alert")
+        time.sleep(2.5)
+    check("a second alert gets in once the file is free", bool(until(lambda: len(alerts()) == 2, 4)), len(alerts()))
+    b = alerts()
+    check("newest first, and the first keeps its id", len(b) == 2 and b[1] == a[0] and b[0]["id"] != a[0]["id"])
+    was = os.stat(feed).st_mtime_ns
+    check("it is written again within 20 seconds", bool(until(lambda: os.stat(feed).st_mtime_ns != was, 20)))
+
+    for how, cmd in [("minimised", SW_MINIMIZE), ("hidden in the tray", SW_HIDE)]:
+        print(f"-- started again while {how}")
+        u.ShowWindow(main, cmd)
+        time.sleep(1)
+        call("test_alert")
+        check("there is an alert to see", bool(until(alerts, 5)))
+        second = subprocess.Popen([EXE], env=env)
+        try:
+            code = second.wait(20)
+        except subprocess.TimeoutExpired:
+            code = None
+            second.kill()
+        check("the second copy goes away by itself", code is not None, code)
+        check("the first is still running", app.poll() is None)
+        n = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {os.path.basename(EXE)}", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout.count(os.path.basename(EXE))
+        check("one copy is running", n == 1, n)
+        check("its main window is up", bool(until(lambda: u.IsWindowVisible(main) and not u.IsIconic(main), 5)))
+        check("opening it clears the alerts", until(lambda: not alerts(), 5), len(alerts()))
+        check("the file is still the first copy's", (read() or {}).get("pid") == app.pid)
+
+    print("-- quitting")
+    call("quit_app")
+    try:
+        app.wait(20)
+    except subprocess.TimeoutExpired:
+        pass
+    check("it quits", app.poll() is not None)
+    check("the file is gone", not os.path.exists(feed) and not os.path.exists(feed + ".tmp"), os.listdir(os.path.dirname(feed)))
+    stop.set()
+    check("every read was whole JSON", reads > 100 and not bad, f"{reads} reads, {len(bad)} bad {bad[:2]}")
+finally:
+    stop.set()
+    if app.poll() is None:
+        app.kill()
+
+print(f"{failed} failed" if failed else "all passed")
+sys.exit(bool(failed))

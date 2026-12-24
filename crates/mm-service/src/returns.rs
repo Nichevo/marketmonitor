@@ -11,6 +11,7 @@ use futures::stream::{self, StreamExt};
 use mm_core::calendar::{nz_date, Event, Kind};
 use mm_core::holdings::{on, together, unit, Closes, Held};
 use mm_core::symbols::is_valid_symbol;
+use mm_core::athome::steady;
 use mm_core::trades::{change, course, currency_of, day_number, days_to_draw, earned, merge, story, twin, years, Earned, Past, Point, Rates, ReadTrades, Story, Trade};
 use serde::Serialize;
 use std::collections::BTreeSet;
@@ -188,7 +189,7 @@ impl Service {
             .buffer_unordered(PARALLEL)
             .collect::<Vec<_>>()
             .await;
-        let rates = Rates(codes.iter().filter_map(|c| Some((c.clone(), self.closes_to_now(&prices, &fx_symbol(c)?, EVER)))).collect());
+        let rates = Rates(codes.iter().filter_map(|c| Some((c.clone(), steady(&self.closes_to_now(&prices, &fx_symbol(c)?, EVER))))).collect());
         let today = day_number(nz_date(Utc::now().timestamp()));
         // The indexes in NZ dollars.
         let sp: Closes = self.closes_to_now(&prices, SP500_ALL, EVER).into_iter().filter_map(|(d, c)| Some((d, c * rates.at("USD", d)?))).collect();

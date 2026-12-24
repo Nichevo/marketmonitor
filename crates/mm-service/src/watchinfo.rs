@@ -233,7 +233,8 @@ impl Service {
     pub async fn sync_sectors(&self) -> usize {
         let now = Utc::now().timestamp();
         let watched = self.store().watched_symbols().unwrap_or_default();
-        let due: Vec<String> = watched
+        let due: Vec<String> = self
+            .still_listed(watched)
             .into_iter()
             .filter(|s| fixed_sector(s).is_none())
             .filter(|s| !self.store().blob(&format!("facts:{s}")).ok().flatten().is_some_and(|(at, _)| now - at < KEEP))

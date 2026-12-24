@@ -87,6 +87,12 @@ mod tests {
     }
 
     #[test]
+    fn a_stopped_share_has_no_move_today() {
+        let gone = Quote { stopped: Some(mm_core::stopped::Stopped::Gone), ..q("A", 101.0, 100.0) };
+        assert_eq!(movers(&[gone, q("B", 95.0, 100.0)], 2).rising, 0);
+    }
+
+    #[test]
     fn steady_rise_scans_as_up() {
         let bars: Vec<Bar> = (0..300)
             .map(|i| {

@@ -4,6 +4,7 @@
 //! saved are fetched.
 
 use crate::alerts::Alert;
+use crate::athome::{self, InHome};
 use crate::charts::{self, ChartData, Range};
 use crate::defaults::{self, benchmark_for, MACRO, MARKETS};
 use crate::scan::{self, ScanRow};
@@ -13,6 +14,7 @@ use futures::stream::{self, StreamExt};
 use mm_core::bars::SAME_DAY;
 use mm_core::hours::{exchange_of, is_open};
 use mm_core::longview::{self, LongStats};
+use mm_core::stopped::{self, Stopped};
 use mm_core::tape::trading;
 use mm_core::trend::{self, TrendRead};
 use mm_core::Bar;
@@ -20,7 +22,7 @@ use mm_sources::yahoo::{self, Interval, Span};
 use mm_sources::{stooq, SourceError};
 use mm_store::{Quote, Store};
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
@@ -43,6 +45,8 @@ pub enum Need {
 
 /// How many requests run at once. Yahoo starts refusing above a handful.
 const PARALLEL: usize = 4;
+/// Seconds between questions about a share that Yahoo no longer has.
+const NOT_LISTED_EVERY: i64 = 6 * 3600;
 
 pub struct Service {
     store: Mutex<Store>,
@@ -50,7 +54,8 @@ pub struct Service {
     pub home: PathBuf,
     /// Alerts held back by a pause or quiet hours.
     pub(crate) waiting: Mutex<Vec<Alert>>,
-    refreshed: Mutex<HashMap<String, i64>>,
+    /// When each price was last asked for, and whether there is such a share to ask about.
+    refreshed: Mutex<HashMap<String, (i64, bool)>>,
     /// Yahoo cookie + crumb for company dates, made when first needed.
     pub(crate) session: Mutex<Option<std::sync::Arc<mm_sources::company::Session>>>,
     /// Calendar feeds that failed on their last try.
@@ -86,6 +91,13 @@ pub struct Analysis {
     pub first_bar: Option<i64>,
     /// Return over each range, in percent.
     pub returns: Vec<(String, Option<f64>)>,
+    /// The trend, the long view and the returns are from prices in NZ dollars.
+    pub in_home: bool,
+}
+
+fn vs_market(s: &Store, symbol: &str) -> &'static str {
+    let home = s.setting("vs_market").ok().flatten().is_some_and(|v| v == "home");
+    if home { benchmark_for(symbol) } else { "^GSPC" }
 }
 
 /// One bar for the latest trading date, from that date's 5-minute bars.
@@ -186,6 +198,8 @@ fn quote_from(meta: &yahoo::Meta, now: i64) -> Quote {
         market_time: meta.market_time,
         updated_at: now,
         error: None,
+        no_since: None,
+        stopped: stopped::check(meta.market_time, None, now),
     }
 }
 
@@ -265,6 +279,12 @@ impl Service {
         Ok(out)
     }
 
+    /// The ones Yahoo still has: the rest have no new details, dates or accounts to look for.
+    pub(crate) fn still_listed(&self, symbols: Vec<String>) -> Vec<String> {
+        let gone: HashSet<String> = self.store().quotes().unwrap_or_default().into_iter().filter(|q| q.stopped.is_some_and(Stopped::not_listed)).map(|q| q.symbol).collect();
+        symbols.into_iter().filter(|s| !gone.contains(s)).collect()
+    }
+
     /// Notes that a share's chart was opened and says what its history needs. Followed shares
     /// are topped up in the background anyway, so they only need what was never downloaded.
     pub fn open_symbol(&self, symbol: &str) -> Need {
@@ -275,6 +295,12 @@ impl Service {
             o.insert(0, symbol.to_string());
             o.truncate(OPENED);
         }
+        self.history_need(symbol)
+    }
+
+    /// What a symbol's history needs before it can be used.
+    pub fn history_need(&self, symbol: &str) -> Need {
+        let followed = self.followed_symbols().unwrap_or_default().iter().any(|s| s == symbol);
         let s = self.store();
         let got = |iv: &str| s.fetched(symbol, iv).ok().flatten();
         let now = Utc::now().timestamp();
@@ -288,14 +314,14 @@ impl Service {
     }
 
     /// Symbols due a fresh quote: every `open_secs` while their market trades, every
-    /// `closed_secs` while it is shut.
+    /// `closed_secs` while it is shut. One that Yahoo no longer has is only tried now and then.
     pub fn due(&self, symbols: &[String], now: DateTime<Utc>, open_secs: i64, closed_secs: i64) -> Vec<String> {
         let r = self.refreshed.lock().unwrap_or_else(|e| e.into_inner());
         symbols
             .iter()
             .filter(|s| {
                 let every = if is_open(&exchange_of(s), now) { open_secs } else { closed_secs };
-                r.get(*s).is_none_or(|t| now.timestamp() - t >= every)
+                r.get(*s).is_none_or(|(t, listed)| now.timestamp() - t >= if *listed { every } else { NOT_LISTED_EVERY.max(every) })
             })
             .cloned()
             .collect()
@@ -325,7 +351,6 @@ impl Service {
         let mut out = Vec::new();
         let mut st = self.store();
         for (sym, r) in results {
-            self.refreshed.lock().unwrap_or_else(|e| e.into_inner()).insert(sym.clone(), now);
             let q = match r {
                 Ok(c) => {
                     let _ = st.put_bars(&sym, "5m", &c.bars);
@@ -335,11 +360,16 @@ impl Service {
                 }
                 Err(e) => {
                     let mut q = st.quote(&sym).ok().flatten().unwrap_or(Quote { symbol: sym.clone(), ..Default::default() });
+                    if e.is_final() {
+                        q.no_since = q.no_since.or(Some(now));
+                    }
+                    q.stopped = stopped::check(q.market_time, q.no_since, now);
                     q.error = Some(e.to_string());
                     q.updated_at = now;
                     q
                 }
             };
+            self.refreshed.lock().unwrap_or_else(|e| e.into_inner()).insert(sym.clone(), (now, !q.stopped.is_some_and(Stopped::not_listed)));
             let _ = st.put_quote(&q);
             out.push(q);
         }
@@ -378,6 +408,11 @@ impl Service {
 
     async fn fetch_intervals(&self, symbol: &str, daily_only: Option<i64>) -> Result<bool> {
         let now = Utc::now().timestamp();
+        // Yahoo no longer has it: what is saved is all there will be. Tried again daily.
+        let gone = self.store().quote(symbol)?.is_some_and(|q| q.stopped == Some(Stopped::Gone));
+        if gone && self.store().fetched(symbol, "1d")?.is_some_and(|(at, _)| now - at < 86400) {
+            return Ok(false);
+        }
         // (interval, first download, refresh after seconds, overlap when topping up, how far
         // back Yahoo keeps it)
         let plan: [(Interval, &str, i64, i64, i64); 4] = [
@@ -493,10 +528,24 @@ impl Service {
     }
 
     pub fn chart(&self, symbol: &str, range: Range, now: DateTime<Utc>) -> Result<ChartData> {
+        self.chart_in(symbol, range, now, false)
+    }
+
+    /// A chart in the share's own currency, or in NZ dollars where that can be done.
+    pub fn chart_in(&self, symbol: &str, range: Range, now: DateTime<Utc>, home: bool) -> Result<ChartData> {
         let s = self.store();
+        let since = range.is_intraday().then(|| now.timestamp() - 120 * 86400);
+        // The rates, whether the chart is in NZ dollars, and if it was to be but can't, why.
+        let (rates, home, as_is) = match if home { Some(self.in_home(&s, symbol, since)?) } else { None } {
+            Some(InHome::Rates(r)) => (Some(r), true, None),
+            Some(InHome::Already) => (None, true, Some("It trades in NZ dollars".to_string())),
+            Some(InHome::Not(why)) => (None, false, Some(why)),
+            None => (None, false, None),
+        };
         let (stored, extra) = match range {
             Range::M1 => (s.bars(symbol, "60m", Some(now.timestamp() - 120 * 86400))?, s.bars(symbol, "5m", Some(now.timestamp() - 31 * 86400))?),
             Range::D1 | Range::D5 => (s.bars(symbol, "5m", Some(now.timestamp() - 14 * 86400))?, vec![]),
+            Range::Max if rates.is_some() => (self.daily_now(&s, symbol)?, vec![]),
             Range::Max => {
                 let m = s.bars(symbol, "1mo", None)?;
                 // Too few monthly bars (see fill_daily): weekly bars from the daily ones.
@@ -504,30 +553,66 @@ impl Service {
             }
             _ => (self.daily_now(&s, symbol)?, vec![]),
         };
-        let mut c = charts::build(symbol, range, &stored, &extra, now);
+        let mut c = match &rates {
+            Some(r) => athome::build(symbol, range, &stored, &extra, now, r),
+            None => charts::build(symbol, range, &stored, &extra, now),
+        };
         // The market line (button VS MKT): daily and longer charts only.
-        let home = s.setting("vs_market").ok().flatten().is_some_and(|v| v == "home");
-        let mk = if home { benchmark_for(symbol) } else { "^GSPC" };
+        let mk = vs_market(&s, symbol);
         if !range.is_intraday() && mk != symbol {
-            let m = if range == Range::Max { s.bars(mk, "1mo", None)? } else { self.daily_now(&s, mk)? };
+            let m = match range {
+                _ if home => self.market_at_home(&s, mk)?.unwrap_or_default(),
+                Range::Max => s.bars(mk, "1mo", None)?,
+                _ => self.daily_now(&s, mk)?,
+            };
             if !m.is_empty() {
                 c.market = charts::align_closes(&c.bars, &m);
                 c.market_symbol = Some(mk.to_string());
-                c.market_name = Some(defaults::label_for(mk).unwrap_or(mk).to_string());
+                let name = defaults::label_for(mk).unwrap_or(mk);
+                c.market_name = Some(if home && mk != "^NZ50" { format!("{name} in NZ$") } else { name.to_string() });
             }
         }
+        c.as_is = as_is;
         Ok(c)
     }
 
-    pub fn analysis(&self, symbol: &str) -> Result<Analysis> {
+    /// The market a share's chart is compared with: the S&P 500, or its home one if that was
+    /// chosen in Settings.
+    pub fn chart_market(&self, symbol: &str) -> &'static str {
+        vs_market(&self.store(), symbol)
+    }
+
+    /// The trend read and long view, from prices in the share's own currency or (where that can
+    /// be done) in NZ dollars, as its chart is.
+    pub fn analysis(&self, symbol: &str, home: bool) -> Result<Analysis> {
         let now = Utc::now();
+        // What the exchange rate did since the last close, as the 1D chart has it.
+        let moment = if home { self.chart_in(symbol, Range::D1, now, true)?.abroad.and_then(|a| a.rate_pct) } else { None };
         let s = self.store();
-        let daily = self.daily_now(&s, symbol)?;
+        let own = self.daily_now(&s, symbol)?;
+        let rates = match if home { self.in_home(&s, symbol, None)? } else { InHome::Already } {
+            InHome::Rates(r) => Some(r),
+            _ => None,
+        };
         let bench_sym = benchmark_for(symbol);
-        let bench = if bench_sym != symbol { self.daily_now(&s, bench_sym)? } else { vec![] };
+        let bench = match () {
+            _ if bench_sym == symbol => vec![],
+            _ if rates.is_some() => self.market_at_home(&s, bench_sym)?.unwrap_or_default(),
+            _ => self.daily_now(&s, bench_sym)?,
+        };
+        let daily = rates.as_ref().map(|r| r.days(&own));
+        let rate_day = moment.map(|m| 1.0 + m / 100.0).or_else(|| daily.as_ref().and_then(|d| {
+            let (h, o) = (d.get(d.len().checked_sub(2)?..)?, own.get(own.len().checked_sub(2)?..)?);
+            Some((h[1].c / h[0].c) / (o[1].c / o[0].c)).filter(|x| x.is_finite())
+        }));
+        let monthly = match &daily {
+            Some(d) => mm_core::athome::months(d),
+            None => s.bars(symbol, "1mo", None)?,
+        };
+        let daily = daily.unwrap_or(own);
         let bench_name = defaults::label_for(bench_sym).unwrap_or(bench_sym);
         let trend = trend::read(&daily, (!bench.is_empty()).then_some((bench_name, bench.as_slice())));
-        let long = longview::stats(&s.bars(symbol, "1mo", None)?);
+        let long = longview::stats(&monthly);
         let ex = exchange_of(symbol);
         let ret = |from: i64| -> Option<f64> {
             let i = daily.partition_point(|b| b.t < from);
@@ -539,7 +624,7 @@ impl Service {
         let quote = s.quote(symbol)?;
         let quote_time = quote.as_ref().and_then(|q| q.market_time);
         let returns = vec![
-            ("1D".to_string(), quote.as_ref().and_then(|q| q.change_pct())),
+            ("1D".to_string(), quote.as_ref().and_then(|q| q.change_pct()).map(|c| rate_day.map_or(c, |r| ((1.0 + c / 100.0) * r - 1.0) * 100.0))),
             ("5D".into(), ret(t - 7 * 86400)),
             ("1M".into(), ret(t - 31 * 86400)),
             ("3M".into(), ret(t - 92 * 86400)),
@@ -565,6 +650,7 @@ impl Service {
             avg_volume: s.average_volume(symbol, 50)?,
             first_bar: daily.first().map(|b| b.t),
             returns,
+            in_home: rates.is_some(),
         })
     }
 
@@ -644,10 +730,29 @@ mod tests {
         let svc = Service::with_store(Store::open_in_memory().unwrap(), PathBuf::from("/tmp"));
         // Saturday: shares are closed, crypto trades.
         let sat = DateTime::parse_from_rfc3339("2026-12-19T15:00:00Z").unwrap().with_timezone(&Utc);
-        svc.refreshed.lock().unwrap().insert("NVDA".into(), sat.timestamp() - 60);
-        svc.refreshed.lock().unwrap().insert("BTC-USD".into(), sat.timestamp() - 60);
+        svc.refreshed.lock().unwrap().insert("NVDA".into(), (sat.timestamp() - 60, true));
+        svc.refreshed.lock().unwrap().insert("BTC-USD".into(), (sat.timestamp() - 60, true));
         let due = svc.due(&["NVDA".into(), "BTC-USD".into(), "AMD".into()], sat, 30, 900);
         assert_eq!(due, ["BTC-USD", "AMD"]);
+        // Not on Yahoo: a few times a day will do.
+        svc.refreshed.lock().unwrap().insert("ZZZQ".into(), (sat.timestamp() - 3600, false));
+        svc.refreshed.lock().unwrap().insert("ZZZR".into(), (sat.timestamp() - 7 * 3600, false));
+        assert_eq!(svc.due(&["ZZZQ".into(), "ZZZR".into()], sat, 30, 900), ["ZZZR"]);
+    }
+
+    /// Against the real Yahoo: `cargo test -p mm-service live_stopped -- --ignored --nocapture`.
+    #[tokio::test]
+    #[ignore]
+    async fn live_stopped() {
+        let svc = Service::with_store(Store::open_in_memory().unwrap(), std::env::temp_dir());
+        // Taken over in 2022; as it would be had it been followed at the time.
+        svc.store().put_quote(&Quote { symbol: "TWTR".into(), name: Some("Twitter".into()), price: Some(53.7), prev_close: Some(53.0), market_time: Some(1_666_900_000), no_since: Some(1_667_000_000), ..Default::default() }).unwrap();
+        for q in svc.refresh(&["TWTR".into(), "ZZZQQ".into(), "FPH.NZ".into(), "^NZ50".into()]).await {
+            println!("{} {:?} {:?} {:?} {:?}", q.symbol, q.price, q.stopped, q.change_pct(), q.error);
+        }
+        let all: Vec<String> = ["TWTR", "ZZZQQ", "FPH.NZ"].map(String::from).into();
+        assert_eq!(svc.still_listed(all.clone()), ["FPH.NZ"]);
+        println!("{:?}", svc.stopped_shares(&all.into_iter().collect()));
     }
 
     #[test]

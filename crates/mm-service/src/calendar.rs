@@ -341,9 +341,9 @@ impl Service {
 
     /// Company dates for every watched share, gently.
     pub async fn sync_companies(&self) -> usize {
-        let symbols = self.store().watched_symbols().unwrap_or_default();
+        let watched = self.store().watched_symbols().unwrap_or_default();
         let mut n = 0;
-        for s in symbols {
+        for s in self.still_listed(watched) {
             if self.sync_company(&s).await {
                 n += 1;
                 tokio::time::sleep(std::time::Duration::from_millis(500)).await;

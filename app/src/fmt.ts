@@ -16,6 +16,11 @@ export function price(p: number | null | undefined): string {
   return p.toLocaleString("en-NZ", { minimumFractionDigits: d, maximumFractionDigits: d });
 }
 
+/** An exchange rate, where the second decimal is a lot. */
+export function rate(x: number | null | undefined): string {
+  return x == null || !isFinite(x) ? "—" : x.toLocaleString("en-NZ", { minimumSignificantDigits: 4, maximumSignificantDigits: 4 });
+}
+
 export function pct(x: number | null | undefined, digits = 2): string {
   if (x == null || !isFinite(x)) return "—";
   // Signed by what is shown: a change too small to see is 0.00%, not −0.00%.
@@ -44,8 +49,20 @@ export function tone(x: number | null | undefined): string {
   return x > 0 ? "up" : "down";
 }
 
+/** A mark for a share that no longer trades, in place of its move today; nothing for the rest. */
+export function stoppedMark(q: Quote | undefined | null): string {
+  if (!q?.stopped) return "";
+  const from = q.market_time ? new Date(q.market_time * 1000).toLocaleDateString("en-NZ", { day: "numeric", month: "short", year: "numeric" }) : "";
+  const [mark, why] = {
+    gone: ["STOPPED", `Yahoo no longer has it: it was taken over, renamed or taken off the exchange. The price is from ${from}`],
+    quiet: ["NO TRADES", `No trades since ${from}: halted, suspended or hardly ever traded`],
+    unknown: ["NOT FOUND", "Yahoo doesn't know this ticker: check how it is written"],
+  }[q.stopped];
+  return `<span class="chip stopped" title="${esc(why)}">${mark}</span>`;
+}
+
 export function change(q: Quote | undefined | null): number | null {
-  if (!q || q.price == null || !q.prev_close) return null;
+  if (!q || q.stopped || q.price == null || !q.prev_close) return null;
   return (q.price / q.prev_close - 1) * 100;
 }
 

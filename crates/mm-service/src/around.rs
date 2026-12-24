@@ -11,6 +11,8 @@ use mm_core::accounts::country;
 use mm_core::calendar::{merge, nz_date, Event, Kind};
 use mm_core::congress::{Side, Trade};
 use mm_core::releases;
+use mm_core::stopped::Stopped;
+use mm_store::Quote;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 const HOUR: i64 = 3600;
@@ -131,7 +133,25 @@ fn range_alert(symbol: &str, name: &str, d: &Drift, odds: u32) -> Alert {
     }
 }
 
+fn stopped_alert(q: &Quote) -> Option<Alert> {
+    let name = q.name.as_deref().unwrap_or(&q.symbol);
+    let last = q.market_time.map(|t| nz_date(t).format("%-d %b %Y").to_string())?;
+    let price = q.price.map(|p| format!(". Last price {}{}", price_text(p), q.currency.as_ref().map(|c| format!(" {c}")).unwrap_or_default())).unwrap_or_default();
+    let (title, body) = match q.stopped? {
+        Stopped::Gone => (format!("{name} is no longer listed"), format!("Yahoo no longer has {}: it was taken over, renamed or taken off the exchange{price}, from {last}", q.symbol)),
+        Stopped::Quiet => (format!("{name} has stopped trading"), format!("{} has had no trades since {last}: halted, suspended or hardly ever traded{price}", q.symbol)),
+        Stopped::Unknown => return None,
+    };
+    Some(Alert { kind: "stopped".into(), symbol: q.symbol.clone(), title, body, ..Default::default() })
+}
+
 impl Service {
+    /// Followed shares that no longer trade, by a key each.
+    pub(crate) fn stopped_shares(&self, scope: &BTreeSet<String>) -> Vec<(String, Alert)> {
+        let quotes = self.store().quotes().unwrap_or_default();
+        quotes.iter().filter(|q| scope.contains(&q.symbol)).filter_map(|q| Some((format!("stopped|{}|{:?}", q.symbol, q.stopped?), stopped_alert(q)?))).collect()
+    }
+
     /// Results of economic releases that came in since the last look. Each is told once.
     pub fn release_alerts(&self) -> Vec<Alert> {
         let p = self.alert_prefs();
@@ -183,7 +203,7 @@ impl Service {
     /// Shares now outside the range that this week's forecast gave them, by a key for the week.
     pub(crate) fn left_ranges(&self, p: &Prefs, scope: &BTreeSet<String>) -> Vec<(String, Alert)> {
         let now = Utc::now().timestamp();
-        let quotes: HashMap<String, mm_store::Quote> = self.store().quotes().unwrap_or_default().into_iter().map(|q| (q.symbol.clone(), q)).collect();
+        let quotes: HashMap<String, Quote> = self.store().quotes().unwrap_or_default().into_iter().map(|q| (q.symbol.clone(), q)).collect();
         let mut out = vec![];
         for s in scope {
             let Some((q, price)) = quotes.get(s).filter(|q| fresh(q, now)).and_then(|q| Some((q, q.price?))) else { continue };
@@ -221,6 +241,15 @@ mod tests {
         assert_eq!(told(&Prefs { congress: "buy".into(), congress_min: 0.0, ..Default::default() }), [buys]);
         assert_eq!(told(&Prefs { congress_min: 0.0, ..Default::default() }).len(), 2);
         assert_eq!(worth(5e7, 5e7), "over US$50M");
+    }
+
+    #[test]
+    fn a_stopped_share_in_words() {
+        let q = |stopped| Quote { symbol: "ZZZQ.NZ".into(), name: Some("Example".into()), price: Some(1.5), currency: Some("NZD".into()), market_time: Some(1_928_027_520), stopped, ..Default::default() };
+        let a = stopped_alert(&q(Some(Stopped::Gone))).unwrap();
+        assert_eq!((a.title.as_str(), a.body.as_str()), ("Example is no longer listed", "Yahoo no longer has ZZZQ.NZ: it was taken over, renamed or taken off the exchange. Last price 1.50 NZD, from 5 Feb 2031"));
+        assert!(stopped_alert(&q(Some(Stopped::Quiet))).unwrap().body.contains("no trades since 5 Feb 2031"));
+        assert!(stopped_alert(&q(Some(Stopped::Unknown))).is_none() && stopped_alert(&q(None)).is_none());
     }
 
     fn market(symbol: &str, stressed: f64) -> RegimeRead {

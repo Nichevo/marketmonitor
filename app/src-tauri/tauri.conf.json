@@ -1,7 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "MarketMonitor",
-  "version": "0.1.0",
   "identifier": "app.marketmonitor.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -20,7 +19,8 @@
         "height": 960,
         "minWidth": 1000,
         "minHeight": 640,
-        "center": true
+        "center": true,
+        "visible": false
       }
     ],
     "security": {

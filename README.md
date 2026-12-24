@@ -11,6 +11,9 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Chart studio**: 1D to MAX (back to the first trading day Yahoo has), candles / line / area,
   20/50/200-day averages, Bollinger bands, volume, RSI and MACD panes, log scale, support and
   resistance, the computed trend line, signal markers, and your own trend lines and levels.
+- **Charts in NZ dollars** (NZ$ on the chart studio, G2 and the graph wall, or `NZD`): a share or index
+  from abroad with each bar at the exchange rate of its own time, and the change split into what the
+  share did and what its currency did. Yahoo's exchange rates start in December 2003.
 - **Forecasts** (FORECAST on the chart studio): lines for where a share might go, each switched on or
   off: a likely range from how jumpy it is (GARCH), the recent trend, long-run growth, a pull back to
   its average, what followed similar past stretches, their average, analysts' targets and option
@@ -63,6 +66,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   and lately: leading, slipping, lagging or catching up, with their path over the last weeks.
 - **Idea finder** (`FIND NZX, yield > 5, above 200d`): every company in the sixteen markets that fits
   typed conditions, with ready-made ideas and saved searches.
+- **Short selling** (`SHORT`): how much of each Australian share is sold short, what is rising and
+  falling, its past year and the days needed to buy it all back. Also beside an ASX share's price.
 - **Why did it move?** (`WHY NVDA`, `WHY NVDA 1M`): a share's move split into the market's part, its
   sector's and its own, with the results, rating changes, dividends, insider trades and news from
   then, and its biggest days of the past year.
@@ -87,10 +92,12 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   its next results, beside what past results did.
 - **Alerts** (`ALERT NVDA > 200`, `ALERTS`): price levels, results due, insider buying and rating
   changes, a sector pulling away from its market, an economic result that surprises, a member of
-  Congress trading a share you follow, a market turning stressed, and a price outside its weekly
-  forecast's range, with a list of past alerts. Each kind can pop
+  Congress trading a share you follow, a market turning stressed, a price outside its weekly
+  forecast's range, and short sellers piling into an ASX share, with a list of past alerts. Each kind can pop
   up in Windows, show in the app only, just go on the list, or be off, with its own limits, for the
   watchlists you pick. Quiet hours, pausing, a share's own step (`ALERT NVDA 8%`) and `MUTE NVDA`.
+- **Stopped shares**: one that was taken over, renamed or taken off its exchange is marked STOPPED, and
+  one without a trade for two weeks NO TRADES. An alert says so once, and Yahoo is then only asked now and then.
 - **Ticker** (`TICKER`): watchlist companies with share market indexes mixed in, mostly the ones
   trading now, and a news ticker with each company's price beside its story. When the window is
   minimised (or always, if you choose) it can stay along the top of the screen, with other windows starting below it. Right-click
@@ -110,10 +117,17 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 
 ## Install
 
-Download the installer from the latest successful run of the **build** workflow (Actions tab,
-artifact `MarketMonitor-windows-installer`) or from a release, and run it. It installs for the
-current user only; no admin rights needed. Windows SmartScreen may warn because the installer is
-not code-signed: choose *More info → Run anyway*.
+Download the installer from the newest [release](https://github.com/Nichevo/marketmonitor/releases)
+and run it. It installs for the current user only; no admin rights needed. Windows SmartScreen may
+warn because the installer is not code-signed: choose *More info → Run anyway*.
+
+After that it updates itself when you say so: **NEW VERSION** in the bottom bar (or `UPDATE`) shows
+what is new and has the button. The installer must have the SHA-256 that GitHub gives for it, your
+lists and settings are backed up first, and the program opens again by itself. Settings turns the
+looking off, and can have it open in the tray when Windows starts.
+
+Every merge into `main` becomes a version once all checks have passed; its number is that of the
+build. Pull request builds are not published, but their installer is an artifact of the run.
 
 ## Where data is kept
 
@@ -243,6 +257,8 @@ set in Settings. Years a source stops giving are kept.
   ASX's lists of today and the working day before, every ten minutes while companies report and
   seldom otherwise; a company's own past ones from the ASX. For your own reading: both exchanges
   limit other uses.
+- Short selling: ASIC's table for every trading day, about four working days later. The past year is
+  read once, a few days at a time, and only when you follow an ASX share or open the page.
 - Index members: Yahoo for most; a public list on GitHub for the S&P 500; lists built into the app for
   the NZX 50 (replaceable in Settings) and Euro Stoxx 50. Yahoo has none for the Nikkei, KOSPI, Taiwan
   and CSI 300, so those pages use the largest companies on the exchange. The biggest weights

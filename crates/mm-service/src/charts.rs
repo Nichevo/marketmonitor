@@ -2,6 +2,7 @@
 //! bar size, with moving averages, Bollinger bands, RSI and MACD worked out on the longer history
 //! first so the lines are right from the first bar shown.
 
+use crate::athome::Abroad;
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
 use mm_core::bars::fold;
 use mm_core::hours::exchange_of;
@@ -121,6 +122,10 @@ pub struct ChartData {
     pub change_pct: Option<f64>,
     pub high: Option<f64>,
     pub low: Option<f64>,
+    /// Set when the chart was turned into NZ dollars.
+    pub abroad: Option<Abroad>,
+    /// NZ dollars were asked for, but it stays as it is: why.
+    pub as_is: Option<String>,
 }
 
 /// Weekly bars starting on Mondays, from daily bars. Each day counts on its own trading date:
@@ -215,7 +220,7 @@ pub fn build(symbol: &str, range: Range, stored: &[Bar], extra: &[Bar], now: Dat
     };
     let high = bars.iter().map(|b| b.h).reduce(f64::max);
     let low = bars.iter().map(|b| b.l).reduce(f64::min);
-    ChartData { symbol: symbol.to_string(), range, bar_label: range.bar_label(), bars, sma20, sma50, sma200, kalman, market_symbol: None, market_name: None, market: vec![], bands, rsi, macd, change_pct, high, low }
+    ChartData { symbol: symbol.to_string(), range, bar_label: range.bar_label(), bars, sma20, sma50, sma200, kalman, market_symbol: None, market_name: None, market: vec![], bands, rsi, macd, change_pct, high, low, abroad: None, as_is: None }
 }
 
 /// A market's close as of each bar: the last market close before the next bar starts (so a

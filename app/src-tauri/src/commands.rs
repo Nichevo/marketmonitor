@@ -1,10 +1,13 @@
 //! Commands the screens call through `invoke`. Errors go back as plain text for the status bar.
 
+use crate::startup::Startup;
 use crate::{windows, AppState};
 use mm_core::calendar::Event;
 use mm_service::backups::{BackupsView, Restored};
+use mm_service::updates::UpdateView;
 use mm_service::alerts::{Alert, Delivery, DockAlert, Prefs};
 use mm_service::announcements::{AnnounceQuery, AnnounceRow, AnnounceView};
+use mm_service::shorts::{ShareShort, ShortQuery, ShortView};
 use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
 use mm_service::company::CompanyPage;
@@ -20,12 +23,13 @@ use mm_service::scan::{Movers, ScanRow};
 use mm_service::sync::Analysis;
 use mm_service::upkeep::{log_folder, Light, UpkeepView};
 use mm_service::Need;
+use mm_sources::updates::Place;
 use mm_sources::yahoo::Found;
 use mm_store::{Pin, Quote, Watchlist};
 use serde::Serialize;
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
 
@@ -38,16 +42,16 @@ fn e<E: std::fmt::Display>(err: E) -> String {
 
 #[derive(Serialize)]
 pub struct AppInfo {
-    version: &'static str,
+    version: String,
     home: String,
     markets: &'static [Fixed],
     macro_board: &'static [Fixed],
 }
 
 #[tauri::command]
-pub async fn app_info(st: St<'_>) -> Res<AppInfo> {
+pub async fn app_info(app: AppHandle, st: St<'_>) -> Res<AppInfo> {
     Ok(AppInfo {
-        version: env!("CARGO_PKG_VERSION"),
+        version: app.package_info().version.to_string(),
         home: st.svc.home.display().to_string(),
         markets: MARKETS,
         macro_board: MACRO,
@@ -104,8 +108,8 @@ pub async fn quotes(st: St<'_>) -> Res<Vec<Quote>> {
 
 /// Gets a share's prices ready to draw. Waits only when part of its history was never
 /// downloaded; otherwise what is saved is drawn at once and the newest bars follow.
-async fn have_history(app: &AppHandle, st: &AppState, symbol: &str) {
-    match st.svc.open_symbol(symbol) {
+async fn have_history(app: &AppHandle, st: &AppState, symbol: &str, need: Need) {
+    match need {
         Need::Nothing => {}
         Need::Download => {
             let _ = st.svc.ensure_history(symbol).await;
@@ -122,10 +126,26 @@ async fn have_history(app: &AppHandle, st: &AppState, symbol: &str) {
 }
 
 #[tauri::command]
-pub async fn chart(app: AppHandle, st: St<'_>, symbol: String, range: String) -> Res<ChartData> {
+pub async fn chart(app: AppHandle, st: St<'_>, symbol: String, range: String, home: Option<bool>) -> Res<ChartData> {
     let r = Range::parse(&range).ok_or_else(|| format!("unknown range {range}"))?;
-    have_history(&app, &st, &symbol).await;
-    st.svc.chart(&symbol, r, chrono::Utc::now()).map_err(e)
+    let home = home == Some(true);
+    have_history(&app, &st, &symbol, st.svc.open_symbol(&symbol)).await;
+    if home {
+        have_rates(&app, &st, &symbol).await;
+        have_rates(&app, &st, st.svc.chart_market(&symbol)).await;
+    }
+    st.svc.chart_in(&symbol, r, chrono::Utc::now(), home).map_err(e)
+}
+
+/// The exchange rates that turn a symbol's prices into NZ dollars. Twice, as the first lot can
+/// show that others are needed.
+async fn have_rates(app: &AppHandle, st: &AppState, symbol: &str) {
+    st.svc.learn_currency(symbol).await;
+    for _ in 0..2 {
+        for r in st.svc.rates_needed(symbol) {
+            have_history(app, st, &r, st.svc.history_need(&r)).await;
+        }
+    }
 }
 
 /// New forecast lines for a chart, from the latest close.
@@ -150,11 +170,16 @@ pub async fn forecast_scores(st: St<'_>, scope: String, ahead_only: bool, days: 
 }
 
 #[tauri::command]
-pub async fn analysis(app: AppHandle, st: St<'_>, symbol: String) -> Res<Analysis> {
-    have_history(&app, &st, &symbol).await;
+pub async fn analysis(app: AppHandle, st: St<'_>, symbol: String, home: Option<bool>) -> Res<Analysis> {
+    let home = home == Some(true);
+    have_history(&app, &st, &symbol, st.svc.open_symbol(&symbol)).await;
     let bench = mm_service::defaults::benchmark_for(&symbol);
-    have_history(&app, &st, bench).await;
-    st.svc.analysis(&symbol).map_err(e)
+    have_history(&app, &st, bench, st.svc.open_symbol(bench)).await;
+    if home {
+        have_rates(&app, &st, &symbol).await;
+        have_rates(&app, &st, bench).await;
+    }
+    st.svc.analysis(&symbol, home).map_err(e)
 }
 
 #[tauri::command]
@@ -215,6 +240,18 @@ pub async fn announcements(st: St<'_>, query: AnnounceQuery) -> Res<AnnounceView
 #[tauri::command]
 pub async fn share_announcements(st: St<'_>, symbol: String, days: i64) -> Res<Vec<AnnounceRow>> {
     Ok(st.svc.share_announcements(&symbol, days.clamp(1, 3650)).await)
+}
+
+/// How much of each Australian share is sold short, for its page.
+#[tauri::command]
+pub async fn short_selling(st: St<'_>, query: ShortQuery) -> Res<ShortView> {
+    st.svc.short_view(&query).await.map_err(e)
+}
+
+/// The same for one ASX share, for its chart.
+#[tauri::command]
+pub async fn share_short(st: St<'_>, symbol: String) -> Res<Option<ShareShort>> {
+    st.svc.share_short(&symbol).map_err(e)
 }
 
 /// The "what happened next" page: what shares did after each kind of event.
@@ -808,6 +845,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("limit_company", "10"),
     ("limit_group", "25"),
     ("backup_dir", ""),
+    ("update_check", "1"),
 ];
 
 pub fn default_setting(key: &str) -> Option<&'static str> {
@@ -896,6 +934,66 @@ pub async fn open_logs(st: St<'_>) -> Res<()> {
     open_in_browser(&log_folder(&st.svc.home).to_string_lossy()).map_err(e)
 }
 
+// ── Starting with Windows ───────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn startup() -> Res<Startup> {
+    Ok(crate::startup::now())
+}
+
+#[tauri::command]
+pub async fn set_startup(on: bool) -> Res<Startup> {
+    crate::startup::set(on)
+}
+
+// ── New versions ────────────────────────────────────────────────────────────
+
+/// Where new versions come from. The check on Windows puts a stand-in there.
+pub fn versions_place() -> Place {
+    Place::new(std::env::var("MARKETMONITOR_VERSIONS").ok().as_deref())
+}
+
+#[tauri::command]
+pub async fn updates(st: St<'_>) -> Res<UpdateView> {
+    Ok(st.svc.update_view())
+}
+
+#[tauri::command]
+pub async fn look_for_updates(st: St<'_>) -> Res<UpdateView> {
+    st.svc.look_for_updates(&versions_place()).await.map_err(e)
+}
+
+/// Fetches the newest version, backs up, starts its installer and quits. The installer replaces
+/// the program and opens it again.
+#[tauri::command]
+pub async fn install_update(app: AppHandle, st: St<'_>) -> Res<()> {
+    static BUSY: AtomicBool = AtomicBool::new(false);
+    if !cfg!(windows) {
+        return Err("Installing from here works on Windows only".into());
+    }
+    if BUSY.swap(true, Ordering::SeqCst) {
+        return Err("It is already being installed".into());
+    }
+    let done = fetch_and_install(&app, st.inner()).await;
+    BUSY.store(false, Ordering::SeqCst);
+    done
+}
+
+async fn fetch_and_install(app: &AppHandle, st: &Arc<AppState>) -> Res<()> {
+    let told = |x: f64| {
+        let _ = app.emit("update-progress", x);
+    };
+    let setup = st.svc.fetch_update(&versions_place(), &told).await.map_err(|x| format!("{x:#}"))?;
+    let svc = st.svc.clone();
+    let _ = tauri::async_runtime::spawn_blocking(move || svc.back_up_first()).await;
+    // Shows only its progress, installs over this version, and starts the program again.
+    std::process::Command::new(&setup).args(["/P", "/R", "/UPDATE"]).spawn().map_err(|x| format!("The installer didn't start: {x}"))?;
+    mm_service::upkeep::info("Closing to install the new version");
+    st.quitting.store(true, Ordering::SeqCst);
+    app.exit(0);
+    Ok(())
+}
+
 // ── Backups ─────────────────────────────────────────────────────────────────
 
 #[tauri::command]
@@ -954,7 +1052,7 @@ mod tests {
     /// A box on a screen whose setting isn't listed here looks fine but never saves.
     #[test]
     fn every_setting_on_a_screen_can_be_saved() {
-        let screens = [include_str!("../../src/terminal.ts"), include_str!("../../src/dig.ts")].concat();
+        let screens = [include_str!("../../src/terminal.ts"), include_str!("../../src/dig.ts"), include_str!("../../src/updates.ts")].concat();
         let mut found = 0;
         for (key, _) in screens.split("<input ").skip(1).chain(screens.split("<select ").skip(1)).filter_map(|t| t.split('>').next()?.split_once("data-k=\"")?.1.split_once('"')) {
             if !key.contains('$') {

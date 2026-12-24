@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 /// The kinds of alert, each with its own way of telling.
-pub const KINDS: [&str; 11] = ["move", "level", "announced", "results", "insider", "rating", "sector", "release", "congress", "stress", "range"];
+pub const KINDS: [&str; 13] = ["move", "level", "stopped", "announced", "results", "insider", "rating", "sector", "release", "congress", "stress", "range", "short"];
 /// Kinds that come often enough to be a nuisance as pop-ups: in the window until chosen otherwise.
 const CALMER: [&str; 2] = ["congress", "range"];
 /// A Windows pop-up (and in the window), in the window only, on the list only, or not at all.
@@ -69,6 +69,8 @@ pub struct Prefs {
     pub stress: String,
     /// A price outside what its weekly forecast allowed for in this many weeks of 100.
     pub range_odds: u32,
+    /// Short sellers holding this many points more of an ASX share than a month before.
+    pub short_rise: f64,
     /// The watchlists whose shares count; all of them when `None`.
     pub lists: Option<Vec<i64>>,
     /// Shares on the My shares page count too.
@@ -106,6 +108,7 @@ impl Default for Prefs {
             congress_min: 15_000.0,
             stress: "in".into(),
             range_odds: 95,
+            short_rise: 1.0,
             lists: None,
             held: false,
             own: BTreeMap::new(),

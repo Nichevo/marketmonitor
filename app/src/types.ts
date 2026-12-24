@@ -2,7 +2,10 @@
 
 export interface Bar { t: number; o: number; h: number; l: number; c: number; v: number }
 
+/** No longer trades: a wrong ticker, one Yahoo no longer has, or weeks without a trade. */
+export type Stopped = "unknown" | "gone" | "quiet";
 export interface Quote {
+  stopped?: Stopped | null;
   symbol: string;
   name?: string | null;
   currency?: string | null;
@@ -55,7 +58,14 @@ export interface ChartData {
   change_pct: number | null;
   high: number | null;
   low: number | null;
+  /** Set when the chart was turned into NZ dollars. */
+  abroad?: Abroad | null;
+  /** NZ dollars were asked for, but it stays as it is: why. */
+  as_is?: string | null;
 }
+/** The currency a chart came from: NZ dollars for one of it as of each bar, and for one of the
+ *  price's own units (a penny) now; the change in its own currency, and that currency's own. */
+export interface Abroad { currency: string; rates: (number | null)[]; each: number; own_pct: number | null; rate_pct: number | null; from: number | null }
 
 /** How a method did when tried on a share's own past. */
 export interface ForecastTest { tries: number; separate: number; miss: number | null; miss_still: number | null; inside: number | null; verdict: string | null }
@@ -113,6 +123,8 @@ export interface Analysis {
   avg_volume: number | null;
   first_bar: number | null;
   returns: [string, number | null][];
+  /** Worked out from prices in NZ dollars. */
+  in_home?: boolean;
 }
 
 export interface ScanRow {
@@ -499,9 +511,14 @@ export interface MoveView {
 }
 export interface AlertRule { id: number; symbol: string; over: boolean; level: number; note: string; made: number; fired: number | null; name: string | null; price: number | null; away: number | null }
 /** The choices on the ALERT page. `lists` null = all watchlists; `own` = a share's own step, 0 when muted. */
+/** An Australian share sold short: percent of the company, points of change, and [day since 1970, percent]. */
+export interface ShortRow { symbol: string; name: string; pct: number; week: number | null; month: number | null; high: number; cover: number | null; followed: boolean; trail: [number, number][] }
+export interface ShortView { day: number | null; since: number | null; of: number; matched: number; rows: ShortRow[]; read: number | null; note: string | null }
+export interface ShareShort extends ShortRow { day: number; rank: number; of: number; level: string }
+
 export interface AlertPrefs {
   how: Record<string, string>; announced: string; step_pct: number; direction: string; again: boolean; results_days: number; insider_min: number; ratings: string; sector_gap: number; sector_markets: string;
-  release: string; release_where: string; congress: string; congress_min: number; stress: string; range_odds: number;
+  release: string; release_where: string; congress: string; congress_min: number; stress: string; range_odds: number; short_rise: number;
   lists: number[] | null; held: boolean; own: Record<string, number>; quiet: boolean; quiet_from: string; quiet_to: string; quiet_weekend: boolean; levels_through: boolean; most: number; sound: boolean;
 }
 export interface AlertsView {
@@ -553,4 +570,8 @@ export interface BackupHolds { watchlists: number; shares: number; holdings: num
 /** `at` is in this PC's own time. */
 export interface Backup { file: string; at: string; bytes: number; holds: BackupHolds | null }
 export interface BackupsView { folder: string; usual_folder: boolean; list: Backup[]; now: BackupHolds; offer: boolean; problem: string | null }
+/** Opening by itself when Windows starts. */
+export interface Startup { can: boolean; on: boolean }
+export interface NewVersion { version: string; what: string; at: number; page: string; url: string; bytes: number; sha256: string }
+export interface UpdateView { ran: { now: string; before: string | null; since: number }; ready: NewVersion[]; got: NewVersion[]; checked: number | null; auto: boolean; can_install: boolean }
 export interface Restored { ui: string | null; reports: number; gone: number }

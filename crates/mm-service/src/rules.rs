@@ -426,6 +426,11 @@ impl Service {
                 told.once(key, a);
             }
         }
+        if p.on("short") {
+            for (key, a) in self.short_rises(&p, &scope) {
+                told.once(key, a);
+            }
+        }
         let gap = p.sector_gap / 100.0;
         if p.on("sector") && gap > 0.0 {
             for def in p.sector_markets.split(',').filter_map(|m| def_for(&resolve(m))) {

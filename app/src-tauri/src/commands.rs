@@ -7,6 +7,7 @@ use mm_service::backups::{BackupsView, Restored};
 use mm_service::updates::UpdateView;
 use mm_service::alerts::{Alert, Delivery, DockAlert, Prefs};
 use mm_service::announcements::{AnnounceQuery, AnnounceRow, AnnounceView};
+use mm_service::shorts::{ShareShort, ShortQuery, ShortView};
 use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
 use mm_service::company::CompanyPage;
@@ -239,6 +240,18 @@ pub async fn announcements(st: St<'_>, query: AnnounceQuery) -> Res<AnnounceView
 #[tauri::command]
 pub async fn share_announcements(st: St<'_>, symbol: String, days: i64) -> Res<Vec<AnnounceRow>> {
     Ok(st.svc.share_announcements(&symbol, days.clamp(1, 3650)).await)
+}
+
+/// How much of each Australian share is sold short, for its page.
+#[tauri::command]
+pub async fn short_selling(st: St<'_>, query: ShortQuery) -> Res<ShortView> {
+    st.svc.short_view(&query).await.map_err(e)
+}
+
+/// The same for one ASX share, for its chart.
+#[tauri::command]
+pub async fn share_short(st: St<'_>, symbol: String) -> Res<Option<ShareShort>> {
+    st.svc.share_short(&symbol).map_err(e)
 }
 
 /// The "what happened next" page: what shares did after each kind of event.

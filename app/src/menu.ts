@@ -48,6 +48,7 @@ export const SCREENS: { title: string; items: Screen[] }[] = [
     { name: "Idea finder", what: "Companies that fit your conditions, in 16 markets", cmd: "FIND", words: "screen search yield" },
     { name: "Trend scanner", what: "Trend and latest signal for all you follow", cmd: "SCAN", key: "F4", words: "rsi" },
     { name: "What happened next", what: "What shares did after each kind of event", cmd: "AFTER", words: "stats history events" },
+    { name: "Short selling", what: "How much of each Australian share is sold short", cmd: "SHORT", words: "shorts asic asx australia bets against squeeze" },
     { name: "Congress trades", what: "What US politicians bought and sold", cmd: "CONG", words: "politicians senate house" },
   ] },
   { title: "Your lists compared", items: [

@@ -511,9 +511,14 @@ export interface MoveView {
 }
 export interface AlertRule { id: number; symbol: string; over: boolean; level: number; note: string; made: number; fired: number | null; name: string | null; price: number | null; away: number | null }
 /** The choices on the ALERT page. `lists` null = all watchlists; `own` = a share's own step, 0 when muted. */
+/** An Australian share sold short: percent of the company, points of change, and [day since 1970, percent]. */
+export interface ShortRow { symbol: string; name: string; pct: number; week: number | null; month: number | null; high: number; cover: number | null; followed: boolean; trail: [number, number][] }
+export interface ShortView { day: number | null; since: number | null; of: number; matched: number; rows: ShortRow[]; read: number | null; note: string | null }
+export interface ShareShort extends ShortRow { day: number; rank: number; of: number; level: string }
+
 export interface AlertPrefs {
   how: Record<string, string>; announced: string; step_pct: number; direction: string; again: boolean; results_days: number; insider_min: number; ratings: string; sector_gap: number; sector_markets: string;
-  release: string; release_where: string; congress: string; congress_min: number; stress: string; range_odds: number;
+  release: string; release_where: string; congress: string; congress_min: number; stress: string; range_odds: number; short_rise: number;
   lists: number[] | null; held: boolean; own: Record<string, number>; quiet: boolean; quiet_from: string; quiet_to: string; quiet_weekend: boolean; levels_through: boolean; most: number; sound: boolean;
 }
 export interface AlertsView {

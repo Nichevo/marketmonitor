@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { Announced, AnnounceQuery, AnnounceView, BackupsView, UpdateView, Startup, Light, UpkeepView, Restored, ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, ReadTrades, ReturnsView, Trade, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, ReleaseHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { ShareShort, ShortView, Announced, AnnounceQuery, AnnounceView, BackupsView, UpdateView, Startup, Light, UpkeepView, Restored, ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, ReadTrades, ReturnsView, Trade, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, ReleaseHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -44,6 +44,8 @@ export const api = {
   watchInfo: (symbols: string[]) => call<WatchInfo[]>("watch_info", { symbols }),
   announcements: (query: AnnounceQuery) => call<AnnounceView>("announcements", { query }),
   shareAnnouncements: (symbol: string, days: number) => call<Announced[]>("share_announcements", { symbol, days }),
+  shortSelling: (query: { scope: string; words: string }) => call<ShortView>("short_selling", { query }),
+  shareShort: (symbol: string) => call<ShareShort | null>("share_short", { symbol }),
   congress: (query: CongressQuery) => call<CongressView>("congress", { query }),
   after: (query: AfterQuery) => call<AfterView>("after", { query }),
   regimes: () => call<RegimeRead[]>("regimes"),

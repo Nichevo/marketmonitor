@@ -7,6 +7,7 @@ import { DEFAULT_OVERLAYS, Studio, type Overlays, type Style } from "./chart";
 import { renderCalendar } from "./calendar";
 import { destroyEconomy, renderEconomy } from "./economy";
 import { renderCompany } from "./company";
+import { refreshShorts, renderShorts, shortChip, shortFor } from "./shorts";
 import { announcedFor, refreshAnnounced, renderAnnounced } from "./announced";
 import { renderCongress, renderCongressBox } from "./congress";
 import { renderAfter } from "./after";
@@ -27,7 +28,7 @@ import { justRestored, keepLayout, renderBackups } from "./backups";
 import { renderUpdates, watchUpdates } from "./updates";
 import { renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, stoppedMark, tone } from "./fmt";
-import type { Abroad, Alert, Analysis, Announced, AppInfo, CalEvent, Fixed, Found, Light, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
+import type { Abroad, Alert, Analysis, Announced, AppInfo, CalEvent, Fixed, Found, Light, Movers, Pin, Quote, ScanRow, ShareShort, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
 import { drawLight, renderUpkeep } from "./upkeep";
 import type { TapeItem, WatchInfo } from "./types";
@@ -36,7 +37,7 @@ import { F, loadForecast, mountForecast, newShare, renderAccuracy, renderForecas
 import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, setYearBars, sortValue, sorted, yearBars, yearWords } from "./watchcols";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | "upkeep" | "ann" | MarketPage | DigPage;
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | "upkeep" | "ann" | "short" | MarketPage | DigPage;
 
 const S = {
   info: null as AppInfo | null,
@@ -51,6 +52,8 @@ const S = {
   range: localStorage.getItem("mm.range") ?? "1Y",
   /** Charts in NZ dollars, where the share trades in something else. */
   nzd: localStorage.getItem("mm.nzd") === "1",
+  /** How much of the share charted is sold short (ASX only). */
+  short: null as ShareShort | null,
   /** What the exchange rate did to the chart shown. */
   abroad: null as (Abroad & { symbol: string }) | null,
   analysis: null as Analysis | null,
@@ -219,6 +222,10 @@ export async function startTerminal(root: HTMLElement) {
   on("watch-info", async () => { await loadWatchInfo(); renderWatchlist(); });
   on("forecasts", () => { if (S.view === "acc") show("acc"); else if (S.view === "work") loadForecastBox(); });
   on("after", () => { if (S.view === "after") show("after"); });
+  on("shorts", () => {
+    if (S.view === "short") refreshShorts();
+    else if (S.view === "work") loadShort(S.symbol);
+  });
   on("announced", () => {
     if (S.view === "ann") refreshAnnounced();
     else if (S.view === "work") { loadAnnounced(S.symbol); const np = document.querySelector<HTMLElement>("#p-news"); if (np) renderNewsPane(np, S.symbol, openSymbol, true); }
@@ -396,7 +403,7 @@ async function showUpdates() {
 
 function openScreens() {
   closeMenu();
-  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: P.view === "bought" ? "RETURNS" : "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN" };
+  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: P.view === "bought" ? "RETURNS" : "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN", short: "SHORT" };
   const company = (s: string) => !MARKET.test(resolveSymbol(s, fixedSymbols()));
   const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.view === "deep" && DP.symbol ? DP.symbol : S.symbol;
   // The Economy and list pages keep which view they are on in localStorage.
@@ -440,6 +447,7 @@ function show(v: View) {
   else if (v === "co") renderCompany(el, coSymbol || S.symbol, { openSymbol, setStatus, openDeep }).catch((e) => setStatus(String(e)));
   else if (v === "cong") { renderCongress(el, { openSymbol, setStatus }, congArg).catch((e) => setStatus(String(e))); congArg = ""; }
   else if (v === "ann") renderAnnounced(el, { openSymbol, setStatus, quote: (s) => S.quotes.get(s) }).catch((e) => setStatus(String(e)));
+  else if (v === "short") renderShorts(el, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
   else if (v === "mine") renderMine(el, { openSymbol, setStatus, openWhy: (s, p) => { D.period = p; localStorage.setItem("mm.dig.period", p); openDig(s, "why"); } }).catch((e) => setStatus(String(e)));
   else if (v === "acc") renderAccuracy(el, { openSymbol, setStatus, showWeek: showSavedWeek }).catch((e) => setStatus(String(e)));
   else if (v === "deep") renderDeep(el, { openSymbol, setStatus, openCompany, fixed: fixedSymbols() }).catch((e) => setStatus(String(e)));
@@ -1033,6 +1041,7 @@ let eventsSeq = 0;
 async function loadEvents(sym: string) {
   const seq = ++eventsSeq;
   loadAnnounced(sym);
+  loadShort(sym);
   loadCongress(sym);
   const [years, days] = eventSpan(S.range);
   const [events, news] = await Promise.all([
@@ -1042,6 +1051,14 @@ async function loadEvents(sym: string) {
   if (seq !== eventsSeq || sym !== S.symbol || !studio) return;
   studio.setEvents(events, news.stories);
   renderEventStrip(events, news.stories, news.note);
+}
+
+/** How much of an ASX share is sold short, beside its price. */
+async function loadShort(sym: string) {
+  const x = /\.AX$/.test(sym) ? await api.shareShort(sym).catch(() => null) : null;
+  if (sym !== S.symbol) return;
+  S.short = x;
+  renderQuoteHead();
 }
 
 /** What the company told NZX or the ASX: marks on the chart. */
@@ -1104,7 +1121,9 @@ function renderQuoteHead(rangeChange?: number | null) {
     <span class="muted">day ${price(q?.day_low)}–${price(q?.day_high)}</span>
     <span class="muted">vol ${big(q?.volume)}${a?.avg_volume ? ` (avg ${big(a.avg_volume)})` : ""}</span>
     ${a ? `<span><span class="dot ${a.open ? "open" : ""}"></span> ${esc(a.exchange)} ${a.open ? "open" : "closed"}</span>` : ""}
+    ${S.short?.symbol === S.symbol ? shortChip(S.short) : ""}
     ${q?.error && !q.stopped ? `<span class="err" title="${esc(q.error)}">⚠ last fetch failed</span>` : ""}`;
+  el.querySelector<HTMLButtonElement>(".sh-chip")?.addEventListener("click", () => { shortFor(S.symbol, (s) => s); show("short"); });
 }
 
 function renderRead() {
@@ -1392,6 +1411,7 @@ function renderHelp(el: HTMLElement) {
     ["MIX", "Suggested mixes of the shares in a list: equal, by market value, least risk, Black-Litterman with your views"],
     ["BLOCKS", "Turn workspace blocks on and off and choose where each sits: left, middle, bottom or right (also the BLOCKS button on the chart studio). Or drag a block by its title bar"],
     ["G2", "A second chart under the chart studio; G2 NVDA opens NVDA in it"],
+    ["SHORT / SHORT ZZQ", "How much of each Australian share is sold short, and how that is changing"],
     ["NZD", "Charts in NZ dollars, or back to the money each share trades in (also the NZ$ button)"],
     ["KALMAN, VSM", "Chart lines: Kalman trend; the S&P 500 drawn from the share's price at the left edge"],
     ["FORECAST", "Forecast lines on the chart, on or off; FORECAST WEEKLY shows the one saved for this week"],
@@ -1417,6 +1437,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>Ten years in detail (DEEP).</b> The accounts of every company you follow come in by themselves: 15 years or so from the SEC for companies that file there, or from a file in data\\history made from a company's annual reports, with Yahoo's four years filling any gap. DOWNLOAD 10 YEARS fetches the annual reports themselves (put a contact email in F9 first: the SEC asks for one), and READ has the model on this PC go through each and compare it with the year before. That is slow, some minutes a report, and can be stopped and carried on later. New annual reports are looked for by themselves, daily once a year has ended: the new year is added beside the old ones, which are never changed or dropped. What the app adds to a company with a file of its own is kept apart, in data\\history\\added, with a copy from before each change. Each company you follow also brings in its rivals and the leaders of its industry, shown beside it on its page and in DEEP ALL. The file data\\related.json says which; a company it leaves out gets the two largest and the three nearest in size in its industry, once that market has been downloaded (MKT). New Zealand and Australian ones with only a few years also have years added from their older annual reports.</p>
     <p><b>One share looked into (WHY, PEERS, INS, MOVE).</b> WHY splits a move into the market's part (the index's move times how strongly the share followed it over a year), its sector's part and its own, and lists what happened around then; things near a move are not proof they caused it. PEERS puts a company beside the ones in its industry nearest in size. INS shows insiders' trades and analysts' changes; Yahoo has these mainly for US shares. MOVE reads US option prices: how far the market thinks a share could go, never which way.</p>
     <p><b>Health (HEALTH), rotation (ROT) and ideas (FIND).</b> HEALTH calls a move broad when at least 6 in 10 companies went the same way and the average company made most of it, and narrow when fewer than half did. ROT places each sector by how it did against its market over a longer stretch (left to right) and lately (down to up). FIND reads conditions separated by commas: a market, a sector, <code>yield &gt; 5</code>, <code>fpe &lt; 15</code>, <code>1Y &gt; 20</code>, <code>above 200d</code>, <code>buy</code>, <code>sort yield</code>; press WORDS for all of them.</p>
+    <p><b>Short selling (SHORT).</b> How much of each Australian share has been borrowed and sold by people betting on a lower price: the most, what is rising and falling over a month, and your own shares, each with its past year. ASIC, the companies regulator, publishes this for every trading day about four working days later. DAYS TO COVER is how long the short sellers would need to buy everything back at the share's usual trading. The figure also stands beside the price of an ASX share on the chart studio, and the ALERT page can tell you when short sellers pile in. New Zealand publishes nothing like it; for US shares see the short ratio on the company page.</p>
     <p><b>What happened next (AFTER).</b> Pick a kind of event and see what the share typically did over the next week, month, 3 months, 6 months and year, against its market (S&amp;P 500 for US shares, NZX 50 for NZ, ASX 200 for Australia). Events: US Congress members' buys and sells (from the day they were reported, and from the member's own trade date, broken down by member, party, chamber, size); company results that beat or missed; US company announcements by type (SEC 8-K: results, bosses changing, takeovers, major agreements, restatements...); chart signals (RSI, moving-average crosses, 52-week highs and lows); and news stories by kind. Every figure shows how many cases it rests on; under 30, or when the result could easily be chance, it is faded and says so. Prices for every share involved download in the background (daily only). US announcements come from the SEC; set <code>sec_contact</code> in Settings to an email the SEC can reach if it refuses (it asks programs to name a contact), or <code>sec</code> to <code>off</code>. Past patterns, not predictions.</p>
     <p><b>Economy (F12).</b> New Zealand, the US, Australia, the euro area, the UK, Japan, China and Canada, in four views. <b>BRIEF</b> starts with the picture in a few lines, then what you might have missed: rate moves, inflation crossing or leaving its target, jobs turning, figures at a multi-year high or low, markets that moved far more than usual in a month, and releases that missed their forecast. These are written by fixed rules from the published figures, not by an AI model; NEW marks what appeared in the last day. Below are the key figures. <b>FIGURES</b> has every figure as a tile, with a five-year graph, where it sits in its ten-year range, and the IMF outlook. <b>COMPARE</b> puts the eight economies side by side; striped figures are out of date. <b>BANKS</b> shows the central banks: each rate, whether it is being raised, cut or held, what is left after inflation, the next decision (New Zealand dates), how many banks raised and cut each month, and the rates of every other bank Worldmodel follows. Rates are monthly; a decision made since is added when the calendar has its result, and marked as not in yet when it does not. Click any figure for its whole history (2Y to MAX); right-click another, or use SECOND LINE, to draw two together. Dashed lines mark the central bank's inflation target. Below the chart: recent releases against forecast with how the currency and share index moved that day, and what's coming up, with what Worldmodel expects and how far off it usually is. Figures come from Worldmodel when it is running (Settings, <code>Worldmodel address</code>), and from FRED where that is newer or Worldmodel has none, which needs a free API key (Settings, <code>FRED API key</code>). All are saved in the data folder. To use a different FRED series for a tile, set <code>econ_series</code> in Settings, e.g. <code>nz_cpi=CPALTT01NZQ659N</code>.</p>
     <p><b>Events and news on charts.</b> EVENTS marks results (R, square), dividends (D), splits (S), annual and quarterly reports (AR, Q) above the bars, and the big releases and rate decisions for the share's own market (OCR, FED, CPI, GDP, JOBS) below them. NEWS marks Newsdesk stories (N; bigger for market-moving news). Point at a bar to read what happened. The strip under the price lists what is coming up.</p>
@@ -1496,6 +1517,7 @@ async function run(raw: string) {
       case "MENU": case "SCREENS": return openScreens();
       case "WORK": case "HOME": return show("work");
       case "NEWS": case "N": return show("news");
+      case "SHORT": case "SHORTS": case "ASIC": shortFor(arg, (s) => resolveSymbol(s, fixedSymbols())); return show("short");
       case "ANN": case "ANNOUNCEMENTS": case "ANNOUNCED": announcedFor(arg, (s) => resolveSymbol(s, fixedSymbols())); return show("ann");
       case "CONG": case "CONGRESS": case "POL": congArg = arg.trim(); return show("cong");
       case "MKT": case "MARKET": case "MARKETS": case "MEMBERS": return U.trim() ? openMarket(arg.trim()) : show("mkt");

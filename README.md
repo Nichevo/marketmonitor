@@ -66,6 +66,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   and lately: leading, slipping, lagging or catching up, with their path over the last weeks.
 - **Idea finder** (`FIND NZX, yield > 5, above 200d`): every company in the sixteen markets that fits
   typed conditions, with ready-made ideas and saved searches.
+- **Short selling** (`SHORT`): how much of each Australian share is sold short, what is rising and
+  falling, its past year and the days needed to buy it all back. Also beside an ASX share's price.
 - **Why did it move?** (`WHY NVDA`, `WHY NVDA 1M`): a share's move split into the market's part, its
   sector's and its own, with the results, rating changes, dividends, insider trades and news from
   then, and its biggest days of the past year.
@@ -90,8 +92,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   its next results, beside what past results did.
 - **Alerts** (`ALERT NVDA > 200`, `ALERTS`): price levels, results due, insider buying and rating
   changes, a sector pulling away from its market, an economic result that surprises, a member of
-  Congress trading a share you follow, a market turning stressed, and a price outside its weekly
-  forecast's range, with a list of past alerts. Each kind can pop
+  Congress trading a share you follow, a market turning stressed, a price outside its weekly
+  forecast's range, and short sellers piling into an ASX share, with a list of past alerts. Each kind can pop
   up in Windows, show in the app only, just go on the list, or be off, with its own limits, for the
   watchlists you pick. Quiet hours, pausing, a share's own step (`ALERT NVDA 8%`) and `MUTE NVDA`.
 - **Stopped shares**: one that was taken over, renamed or taken off its exchange is marked STOPPED, and
@@ -222,6 +224,8 @@ set in Settings. Years a source stops giving are kept.
   ASX's lists of today and the working day before, every ten minutes while companies report and
   seldom otherwise; a company's own past ones from the ASX. For your own reading: both exchanges
   limit other uses.
+- Short selling: ASIC's table for every trading day, about four working days later. The past year is
+  read once, a few days at a time, and only when you follow an ASX share or open the page.
 - Index members: Yahoo for most; a public list on GitHub for the S&P 500; lists built into the app for
   the NZX 50 (replaceable in Settings) and Euro Stoxx 50. Yahoo has none for the Nikkei, KOSPI, Taiwan
   and CSI 300, so those pages use the largest companies on the exchange. The biggest weights

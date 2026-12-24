@@ -77,6 +77,8 @@ pub fn run() {
             commands::congress,
             commands::announcements,
             commands::share_announcements,
+            commands::short_selling,
+            commands::share_short,
             commands::after,
             commands::regimes,
             commands::market_names,

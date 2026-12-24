@@ -28,6 +28,7 @@ pub mod options;
 pub mod releases;
 pub mod report;
 pub mod screen;
+pub mod shorts;
 pub mod symbols;
 pub mod stopped;
 pub mod tape;

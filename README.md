@@ -118,7 +118,19 @@ Everything lives in one SQLite file, `data\marketmonitor.db`, under:
 Each symbol's full history downloads once (daily and monthly back to the start, hourly for two
 years, 5-minute for 60 days). After that only new bars are fetched. 5-minute bars older than 60
 days are folded into hourly bars to keep the file small. Settings → *Delete downloaded prices*
-starts afresh and keeps watchlists, pins and settings.
+starts afresh and keeps watchlists, pins, settings and the results of past releases.
+
+### Backups
+
+Once a day a small copy of what can't be downloaded again goes to `data\backups`, or to the folder
+chosen in Settings (one on another disk or in Dropbox also survives a broken disk): watchlists, pins,
+holdings, alerts, settings, the window's layout and drawings, weekly forecasts, results of past
+releases, and what was read from company reports. Prices are left out. They are kept daily for a week,
+weekly for two months, then monthly for a year. Settings → *Backups* makes one at once or puts one
+back; what is there at the time is backed up first. If the database is ever damaged, MarketMonitor sets
+it aside, starts a new one and offers the latest backup.
+
+Each backup is an ordinary SQLite file and holds your holdings and API keys, so keep the folder private.
 
 Every share the screens name (Congress trades, index and sector members, shares in the news) gets
 the same history in the background, then its daily prices every day. The first time takes a few
@@ -204,7 +216,7 @@ cargo test --workspace
 | --- | --- |
 | `crates/mm-core` | Pure calculations: bars, indicators, trend read, long view, symbols, market hours, calendar merge |
 | `crates/mm-sources` | Yahoo, Stooq, calendar feeds and Newsdesk: URL building and parsing (tested on made-up answers) plus fetching |
-| `crates/mm-store` | The SQLite store: bars, quotes, watchlists, pins, settings |
+| `crates/mm-store` | The SQLite store: bars, quotes, watchlists, pins, settings, and its backups |
 | `crates/mm-service` | Sync (quotes, history top-ups), chart ranges, scanner, alerts |
 | `app/src-tauri` | Desktop shell: window, tray, pinned panel, poller, commands |
 | `app/src` | Screens (TypeScript, lightweight-charts) |

@@ -112,11 +112,11 @@ impl Service {
         self.store().fetched_at(key).ok().flatten().is_none_or(|t| now - t >= every)
     }
 
-    fn note_problem(&self, what: &str, err: impl std::fmt::Display) {
+    pub(crate) fn note_problem(&self, what: &str, err: impl std::fmt::Display) {
         self.problems.lock().unwrap_or_else(|e| e.into_inner()).insert(what.to_string(), err.to_string());
     }
 
-    fn clear_problem(&self, what: &str) {
+    pub(crate) fn clear_problem(&self, what: &str) {
         self.problems.lock().unwrap_or_else(|e| e.into_inner()).remove(what);
     }
 

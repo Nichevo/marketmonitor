@@ -203,8 +203,17 @@ impl Service {
     }
 
     pub fn open(home: &Path) -> Result<Self> {
-        let store = Store::open(&crate::paths::database(home))?;
-        Ok(Self::with_store(store, home.to_path_buf()))
+        let file = crate::paths::database(home);
+        match Store::open(&file) {
+            Ok(store) => Ok(Self::with_store(store, home.to_path_buf())),
+            Err(e) if mm_store::backup::damaged(&e) => {
+                let aside = crate::backups::set_aside(&file)?;
+                let svc = Self::with_store(Store::open(&file)?, home.to_path_buf());
+                svc.note_problem(crate::backups::PROBLEM, format!("The saved data was damaged ({e}). A new file was started, and the old one kept as {}", aside.display()));
+                Ok(svc)
+            }
+            Err(e) => Err(e),
+        }
     }
 
     pub fn with_store(store: Store, home: PathBuf) -> Self {

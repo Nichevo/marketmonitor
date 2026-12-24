@@ -2,6 +2,7 @@
 
 use crate::{windows, AppState};
 use mm_core::calendar::Event;
+use mm_service::backups::{BackupsView, Restored};
 use mm_service::alerts::{Alert, Delivery, DockAlert, Prefs};
 use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
@@ -21,6 +22,7 @@ use mm_sources::yahoo::Found;
 use mm_store::{Pin, Quote, Watchlist};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
@@ -768,6 +770,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("members:^NZ50", ""),
     ("limit_company", "10"),
     ("limit_group", "25"),
+    ("backup_dir", ""),
 ];
 
 pub fn default_setting(key: &str) -> Option<&'static str> {
@@ -834,6 +837,51 @@ pub async fn clear_downloads(st: St<'_>) -> Res<()> {
     st.svc.store().clear_downloads().map_err(e)?;
     st.poke.notify_one();
     Ok(())
+}
+
+// ── Backups ─────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn backups(st: St<'_>) -> Res<BackupsView> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.backups()).await.map_err(e)
+}
+
+/// The window's layout and choices, for the next backup.
+#[tauri::command]
+pub async fn keep_ui(st: St<'_>, json: String) -> Res<()> {
+    st.svc.keep_ui(&json).map_err(e)
+}
+
+#[tauri::command]
+pub async fn back_up_now(st: St<'_>) -> Res<()> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.back_up()).await.map_err(e)?.map(|_| ()).map_err(|x| format!("{x:#}"))
+}
+
+/// Puts a backup back. The window then writes its layout back and calls [`reload_windows`].
+#[tauri::command]
+pub async fn restore_backup(app: AppHandle, st: St<'_>, file: String) -> Res<Restored> {
+    let svc = st.svc.clone();
+    let (done, lost) = tauri::async_runtime::spawn_blocking(move || svc.restore(Path::new(&file))).await.map_err(e)?.map_err(|x| format!("{x:#}"))?;
+    if !lost.is_empty() {
+        let (svc, app) = (st.svc.clone(), app.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            let n = svc.read_lost_reports(&lost);
+            let _ = app.emit("status", format!("Added {n} of {} reports again", lost.len()));
+            let _ = app.emit("deep", ());
+        });
+    }
+    windows::set_pinned_on_top(&app, setting_now(st.inner(), "pinned_on_top") != "0");
+    st.strip.notify_one();
+    st.poke.notify_one();
+    Ok(done)
+}
+
+/// Every window starts afresh, after a restore.
+#[tauri::command]
+pub async fn reload_windows(app: AppHandle) -> Res<()> {
+    app.emit("reload", ()).map_err(e)
 }
 
 #[tauri::command]

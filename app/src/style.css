@@ -163,6 +163,12 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .settings input[type="number"] { width: 80px; }
 .settings .box { border: 1px solid var(--line); background: var(--panel); padding: 8px 12px; margin-bottom: 8px; }
 .settings h4 { margin: 0 0 4px; color: var(--navy); }
+.bk-note { background: var(--amber-bg); padding: 0 8px; margin-bottom: 4px; }
+.bk-note.good { background: var(--up-bg); }
+.bk-note.bad { background: var(--down-bg); }
+.bk-dir { overflow-wrap: anywhere; line-height: 1.4; }
+.bk-list { max-height: 262px; overflow: auto; margin-top: 4px; line-height: 1.5; border-top: 1px solid var(--line2); }
+.settings label .tool { flex: none; }
 .help { padding: 10px 14px; line-height: 1.7; overflow: auto; }
 .help code { background: var(--line2); padding: 0 4px; }
 .help td { padding: 1px 12px 1px 0; vertical-align: top; }

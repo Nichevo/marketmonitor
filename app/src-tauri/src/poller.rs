@@ -34,7 +34,20 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     tauri::async_runtime::spawn(async move { forecast_loop(a, s).await });
     let (a, s) = (app.clone(), st.clone());
     tauri::async_runtime::spawn(async move { release_loop(a, s).await });
+    let s = st.clone();
+    tauri::async_runtime::spawn(async move { backup_loop(s).await });
     tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
+}
+
+/// The daily backup: soon after midnight, or once the app is open that day. One that fails (the
+/// folder's drive isn't there) is tried again; Settings says why.
+async fn backup_loop(st: Arc<AppState>) {
+    tokio::time::sleep(Duration::from_secs(4 * 60)).await;
+    loop {
+        let s = st.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || s.svc.back_up_if_due()).await;
+        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+    }
 }
 
 /// The Economy page's figures (Worldmodel, FRED, IMF) and the watchlist's company details: on their own, so a long calendar or

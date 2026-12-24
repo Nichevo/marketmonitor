@@ -2,7 +2,7 @@
 // random walks from a fixed seed. The desktop app never uses this file.
 
 import { COUNTRIES_SHAPES } from "./worldmap";
-import type { DeepList, DeepUnit, DeepView, Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
+import type { Backup, DeepList, DeepUnit, DeepView, Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 
 const MARKETS = [
   ["^NZ50", "NZX 50", "Asia-Pacific"], ["^AXJO", "ASX 200", "Asia-Pacific"], ["^N225", "Nikkei 225", "Asia-Pacific"],
@@ -239,6 +239,14 @@ function scan(symbols: string[]): ScanRow[] {
   });
 }
 
+// Made-up backups: daily for a week, then older ones.
+const backups: Backup[] = [0, 1, 2, 3, 4, 5, 6, 11, 18, 25, 56, 87].map((days, i) => {
+  const d = new Date(Date.now() - days * 86_400_000);
+  const p = (n: number) => String(n).padStart(2, "0");
+  const at = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T00:${p(4 + ((i * 7) % 25))}:00`;
+  return { file: `demo-${days}`, at, bytes: 6_400_000 - days * 41_000, holds: { watchlists: days > 50 ? 2 : 3, shares: 41 - Math.min(20, Math.floor(days / 3)), holdings: days > 20 ? 11 : 12, alerts: days > 4 ? 2 : 3, forecasts: 4380 - days * 40, results: 1510 - days * 9, reports: 96 - Math.floor(days / 4) } };
+});
+
 const listeners = new Map<string, ((p: unknown) => void)[]>();
 export function on(event: string, fn: (p: unknown) => void) {
   listeners.set(event, [...(listeners.get(event) ?? []), fn]);
@@ -283,6 +291,11 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "order_pins": pins = (a.ids as number[]).map((id) => pins.find((p) => p.id === id)!).filter(Boolean); fire("pins-changed", null); return;
     case "settings": return { ...settings };
     case "set_setting": settings[a.key] = a.value; return;
+    case "backups": return { folder: settings.backup_dir || "D:\\Marketmonitor\\data\\backups", usual_folder: !settings.backup_dir, list: structuredClone(backups), now: backups[0].holds, offer: false, problem: null };
+    case "keep_ui": return;
+    case "back_up_now": { const d = new Date(), p = (n: number) => String(n).padStart(2, "0"); backups.unshift({ ...backups[0], file: `demo-${Date.now()}`, at: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:00` }); return; }
+    case "restore_backup": return { ui: null, reports: 0, gone: 0 };
+    case "reload_windows": fire("reload", null); return;
     case "calendar_month": return calendarMonth(a.year, a.month);
     case "economy": return demoEconomy(a.country);
     case "company": return demoCompany(a.symbol);

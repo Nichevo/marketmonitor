@@ -507,3 +507,11 @@ export interface DeepView {
 }
 export interface DeepRow { symbol: string; name: string; currency: string; years: number; stretch: DeepStretch | null; revenue: (number | null)[]; reports: number; read: number; followed: boolean; related_to: string[]; why: string | null }
 export interface DeepList { rows: DeepRow[]; waiting: number; without: string[]; reading: boolean }
+
+// ── Backups ────────────────────────────────────────────────────────────────
+
+export interface BackupHolds { watchlists: number; shares: number; holdings: number; alerts: number; forecasts: number; results: number; reports: number }
+/** `at` is in this PC's own time. */
+export interface Backup { file: string; at: string; bytes: number; holds: BackupHolds | null }
+export interface BackupsView { folder: string; usual_folder: boolean; list: Backup[]; now: BackupHolds; offer: boolean; problem: string | null }
+export interface Restored { ui: string | null; reports: number; gone: number }

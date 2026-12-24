@@ -21,6 +21,7 @@ import { MARKET, digSymbol, renderAlerts, renderMove, renderPeers, renderPeople,
 import { destroyG2, g2Open, g2Pane, g2State, g2Style, mountG2, setG2 } from "./chart2";
 import { renderRegimeBox, renderRisk } from "./models";
 import { closeScreens, toggleScreens } from "./menu";
+import { justRestored, keepLayout, renderBackups } from "./backups";
 import { renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
 import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
@@ -177,6 +178,11 @@ export async function startTerminal(root: HTMLElement) {
   await loadQuotes();
   S.pins = await api.pins();
   show("work");
+
+  keepLayout();
+  if (justRestored()) showBackups();
+  // A new or emptied database beside older backups: say so at once.
+  api.backups().then((b) => { if (b.offer) { showBackups(); setStatus("Nothing of yours is here yet, but there is a backup: see Backups"); } }).catch(() => undefined);
 
   on<Quote[]>("quotes", (qs) => {
     qs.forEach((q) => S.quotes.set(q.symbol, q));
@@ -356,6 +362,11 @@ let ecoView: EcoView | undefined;
 
 /** The ALL SCREENS menu. The "One share" pages start on the share on the chart or, when that is an
  *  index, the share last looked into. */
+function showBackups() {
+  show("settings");
+  document.querySelector("#backups")?.scrollIntoView({ block: "start" });
+}
+
 function openScreens() {
   closeMenu();
   const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL" };
@@ -1172,6 +1183,7 @@ function renderSettings(el: HTMLElement) {
       <div>Prices and history are saved in <code>${esc(S.info?.home ?? "")}\\data</code>. History downloads once, then only new bars are fetched.</div>
       <label><button class="tool" id="cleardl">Delete downloaded prices</button><span class="muted">keeps watchlists, pins and settings; everything downloads again</span></label>
     </div>
+    <div class="box" id="backups"><h4>Backups</h4></div>
     <div class="box"><h4>News and calendar</h4>
       <label>Newsdesk address <input type="text" style="width:220px" data-k="newsdesk_url" value="${esc(s.newsdesk_url ?? "http://127.0.0.1:8020")}"> <span class="muted">news stories on charts (NEWS); this PC or home network only</span></label>
       <div class="muted">The calendar (F10) and chart EVENTS use Yahoo, ForexFactory, interest.co.nz and Nager.Date, saved in the data folder and checked every 30 minutes, and every few minutes while a big result is due.</div>
@@ -1210,6 +1222,7 @@ function renderSettings(el: HTMLElement) {
     await api.saveAlertPrefs(p);
     setStatus(x > 0 ? `You'll be told when a watchlist share moves ${x}% in a day` : "Alerts for moves in a day are off");
   };
+  renderBackups($("#backups"), setStatus);
   $("#reset-layout").onclick = () => { resetLayout(); setStatus("Workspace layout reset"); };
   $("#openpin").onclick = () => api.openPinned();
   $("#closepin").onclick = () => api.closePinned();
@@ -1229,6 +1242,7 @@ function renderHelp(el: HTMLElement) {
     ["PIN / PIN NVDA 1D", "Pin a chart to the side panel; UNPIN NVDA removes it"],
     ["PANEL", "Open the pinned side panel"],
     ["TICKER", "Choose what the ticker shows, and whether it stays on screen when minimised (Settings)"],
+    ["BACKUP", "The daily copy of your lists, holdings, alerts, settings and layout: make one now, choose its folder, or put one back"],
     ["MENU", "Every screen, grouped by what it's for (also ☰ ALL SCREENS at the top, or Ctrl+K)"],
     ["WALL / SCAN / SET / HELP", "Graph wall, trend scanner, settings, this page"],
     ["REFRESH", "Fetch prices now"],
@@ -1358,6 +1372,7 @@ async function run(raw: string) {
       case "WALL": case "GRAPHS": return show("wall");
       case "SCAN": case "SCANNER": return show("scan");
       case "SET": case "SETTINGS": case "TICKER": return show("settings");
+      case "BACKUP": case "BACKUPS": case "RESTORE": return showBackups();
       case "MENU": case "SCREENS": return openScreens();
       case "WORK": case "HOME": return show("work");
       case "NEWS": case "N": return show("news");

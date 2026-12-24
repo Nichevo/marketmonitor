@@ -1,6 +1,8 @@
 //! One SQLite file (WAL mode) in the data folder holds everything the app keeps: price history
 //! downloaded once and then topped up, the latest quotes, watchlists, pinned charts and settings.
 
+pub mod backup;
+
 use anyhow::Result;
 use mm_core::calendar::Event;
 use mm_core::Bar;
@@ -721,9 +723,13 @@ impl Store {
         Ok(self.con.query_row("SELECT COUNT(*) FROM watchlists", [], |r| r.get::<_, i64>(0))? == 0)
     }
 
-    /// Clears everything the app downloaded (history and quotes), keeping watchlists, pins and settings.
+    /// Clears everything the app downloaded (history and quotes), keeping watchlists, pins and
+    /// settings, and the results of past releases: their source lists only the latest.
     pub fn clear_downloads(&mut self) -> Result<()> {
-        self.con.execute_batch("DELETE FROM bars; DELETE FROM history; DELETE FROM quotes; DELETE FROM events; DELETE FROM fetches;")?;
+        self.con.execute_batch(
+            "DELETE FROM bars; DELETE FROM history; DELETE FROM quotes; DELETE FROM fetches;
+             DELETE FROM events WHERE symbol <> '' OR json_extract(json, '$.actual') IS NULL;",
+        )?;
         self.con.execute_batch("VACUUM;")?;
         Ok(())
     }

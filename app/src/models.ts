@@ -21,6 +21,8 @@ const dayStr = (d: number) => new Date(d * 86400000).toISOString().slice(0, 10);
 
 export async function renderRegimeBox(pane: HTMLElement, hooks: Hooks) {
   const body = pane.querySelector<HTMLElement>(".body")!;
+  // The models are fitted anew after a day's prices came in, which can take some seconds.
+  if (!body.childElementCount) body.innerHTML = `<div class="empty">Working out the mood of each market…</div>`;
   let rs: RegimeRead[];
   try { rs = await api.regimes(); } catch { body.innerHTML = `<div class="empty">Regimes not available.</div>`; return; }
   if (!body.isConnected) return;

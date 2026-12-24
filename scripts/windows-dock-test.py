@@ -2,6 +2,8 @@
 the program twice, and quitting. Uses empty folders of its own.
 
 Usage: python scripts/windows-dock-test.py path/to/marketmonitor.exe   (needs Node 22 for its WebSocket)
+
+Run as administrator, WebView2 ignores the debugging variable set below: build.yml sets its policy instead.
 """
 import ctypes
 import json
@@ -20,11 +22,12 @@ for name, args, res in [
     ("ShowWindow", [HWND, ctypes.c_int], wintypes.BOOL),
     ("IsWindowVisible", [HWND], wintypes.BOOL),
     ("IsIconic", [HWND], wintypes.BOOL),
+    ("PostMessageW", [HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM], wintypes.BOOL),
 ]:
     f = getattr(u, name)
     f.argtypes, f.restype = args, res
 
-SW_HIDE, SW_MINIMIZE = 0, 6
+SW_MINIMIZE, WM_CLOSE = 6, 0x0010
 PORT = "9333"
 EXE = os.path.abspath(sys.argv[1])
 failed = 0
@@ -140,9 +143,11 @@ try:
     was = os.stat(feed).st_mtime_ns
     check("it is written again within 20 seconds", bool(until(lambda: os.stat(feed).st_mtime_ns != was, 20)))
 
-    for how, cmd in [("minimised", SW_MINIMIZE), ("hidden in the tray", SW_HIDE)]:
+    # Closing the window puts it in the tray.
+    for how, away in [("minimised", lambda: u.ShowWindow(main, SW_MINIMIZE)), ("in the tray", lambda: u.PostMessageW(main, WM_CLOSE, 0, 0))]:
         print(f"-- started again while {how}")
-        u.ShowWindow(main, cmd)
+        away()
+        check("the window is out of sight", bool(until(lambda: u.IsIconic(main) or not u.IsWindowVisible(main), 5)))
         time.sleep(1)
         call("test_alert")
         check("there is an alert to see", bool(until(alerts, 5)))

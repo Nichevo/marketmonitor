@@ -60,7 +60,10 @@ jobs:
       - name: The ticker strip on a real Windows desktop
         run: python scripts/windows-ticker-test.py target/release/marketmonitor.exe
       - name: What Window Dock is told, and starting twice
-        run: python scripts/windows-dock-test.py target/release/marketmonitor.exe
+        # The runner is an administrator, for whom WebView2 only takes debugging flags from this policy.
+        run: |
+          reg add "HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments" /v marketmonitor.exe /t REG_SZ /d "--remote-debugging-port=9333 --remote-allow-origins=*" /f
+          python scripts/windows-dock-test.py target/release/marketmonitor.exe
       - uses: actions/upload-artifact@v4
         if: always()
         with:

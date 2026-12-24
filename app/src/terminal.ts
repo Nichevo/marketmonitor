@@ -15,6 +15,7 @@ import { renderHeatPage } from "./heat";
 import { renderValuePage } from "./valuemap";
 import { renderRacePage } from "./race";
 import { renderMine } from "./mine";
+import { P } from "./minekit";
 import { renderDays } from "./days";
 import { DP, deepSymbol, renderDeep } from "./deep";
 import { askFinder, renderFindPage, renderHealthPage, renderRotationPage } from "./health";
@@ -379,7 +380,7 @@ function showBackups() {
 
 function openScreens() {
   closeMenu();
-  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN" };
+  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: P.view === "bought" ? "RETURNS" : "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN" };
   const company = (s: string) => !MARKET.test(resolveSymbol(s, fixedSymbols()));
   const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.view === "deep" && DP.symbol ? DP.symbol : S.symbol;
   // The Economy and list pages keep which view they are on in localStorage.
@@ -1307,6 +1308,7 @@ function renderHelp(el: HTMLElement) {
     ["ALERT NVDA > 200 / ALERTS", "Be told when a price is reached; ALERTS sets everything else to be told about, how and when"],
     ["ALERT NVDA 8% / MUTE NVDA / UNMUTE NVDA", "Give a share its own daily move to be told about, or silence it"],
     ["MINE", "Your own shares: worth, gains, what drove them, against the market, and how much sits in one place"],
+    ["RETURNS", "What your shares earned since you bought them, dividends and sales counted, against the same money in the S&P 500 and NZX 50"],
     ["AFTER", "What happened next: what shares did after each kind of event, against their market"],
     ["VS", "Every share in the list against the S&P 500 (or its home market) over 1W to 5Y: bars, lines and a table"],
     ["CORR", "How the shares in a list move together, and how that has changed (DCC-GARCH correlations)"],
@@ -1445,7 +1447,8 @@ async function run(raw: string) {
       case "PEERS": case "PEER": case "RIVALS": return openDig(arg, "peers");
       case "INS": case "INSIDERS": case "INSIDER": case "ANALYSTS": return openDig(arg, "people");
       case "MOVE": case "OPT": case "OPTIONS": return openDig(arg, "move");
-      case "MINE": case "HOLDINGS": case "PORTFOLIO": return show("mine");
+      case "MINE": case "HOLDINGS": case "PORTFOLIO": P.view = "period"; return show("mine");
+      case "RETURNS": case "TRADES": P.view = "bought"; return show("mine");
       case "ALERT": case "ALERTS": {
         if (!arg) return show("alerts");
         if (/\d/.test(rest.slice(1).join(""))) { const said = await api.addAlert(arg); show("alerts"); return setStatus(said); }

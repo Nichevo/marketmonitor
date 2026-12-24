@@ -366,6 +366,13 @@ async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "save_holdings": demoHeld = a.rows; return;
     case "my_shares": return demoShares(a.period);
     case "my_shares_events": return demoSharesEvents(a.period);
+    case "read_trades": return { trades: structuredClone(DEMO_TRADES), others: [["DIVIDEND", 6], ["DEPOSIT", 4]], unread: 0 };
+    case "save_trades": {
+      const key = (t: import("./types").Trade) => `${t.date} ${t.ticker} ${t.units}`, had = a.add ? demoTrades : [], there = new Set(had.map(key)), fresh = (a.trades as import("./types").Trade[]).filter((t) => !there.has(key(t)));
+      demoTrades = [...had, ...fresh].sort((x, y) => x.date.localeCompare(y.date));
+      return fresh.length;
+    }
+    case "my_returns": return demoReturns(a.symbol);
     case "alerts_view": return demoAlertsView();
     case "add_alert": return demoAddAlert(a.text);
     case "change_alert": if (a.again) demoAlerts.rules.find((x) => x.id === a.id)!.fired = null; else demoAlerts.rules = demoAlerts.rules.filter((x) => x.id !== a.id); return;
@@ -1436,6 +1443,63 @@ function demoShares(period: string): import("./types").SharesView {
     sp500: sp500[n][1], nzx50: nzx50[n][1], mix: mixOf(false), mix_all: mixOf(true), limit_company: lc, limit_group: lg, track: { mine, sp500, nzx50 }, left_out: [], prices_at: NOW, note: null,
   };
 }
+
+// Made-up buys and sells: days ago, share, units, and what was paid or received.
+const dealt = (ago: number, ticker: string, units: number, cash: number | null, currency: string): import("./types").Trade => ({ date: isoDay(ago), ticker, name: DEMO_HELD.find((h) => h.ticker === ticker)?.name ?? "Demo Shipping", units, cash, currency });
+const DEMO_TRADES = [
+  dealt(2150, "DEMO3.NZ", 60, null, "NZD"), dealt(1900, "DEMO9.NZ", 200, null, "NZD"), dealt(1720, "DEMO1", 40, null, "USD"), dealt(1420, "DEMO2", 24, null, "USD"), dealt(1105, "DEMO3.NZ", 50, null, "NZD"),
+  dealt(980, "DEMO9.NZ", -200, null, "NZD"), dealt(760, "DEMO1", 20, null, "USD"), dealt(610, "DEMO5.AX", 20, null, "AUD"), dealt(520, "DEMO6", 12, null, "USD"), dealt(430, "DEMO3.NZ", -20, null, "NZD"), dealt(260, "DEMO4.NZ", 40, null, "NZD"),
+];
+let demoTrades = structuredClone(DEMO_TRADES);
+
+function demoReturns(symbol: string | null): import("./types").ReturnsView {
+  type Trade = import("./types").Trade;
+  type Earned = import("./types").Earned;
+  const end = Math.floor(NOW / 86400), num = (d: string) => Math.floor(Date.parse(d) / 86_400_000), FX: Record<string, number> = { USD: 1.7, AUD: 1.1, NZD: 1 };
+  const close = (s: string, d: number) => { const b = daily(s), i = b.findIndex((x) => x.t / 86400 > d); return b[i < 0 ? b.length - 1 : Math.max(0, i - 1)].c; };
+  const quoted = (s: string) => (s.endsWith(".NZ") || s === "^NZ50" ? "NZD" : s.endsWith(".AX") ? "AUD" : "USD"), worthOne = (s: string, d: number) => close(s, d) * FX[quoted(s)];
+  const names = [...new Set(demoTrades.map((t) => t.ticker))], one = symbol && names.includes(symbol) ? symbol : null;
+  // Money in and out, units by day, and two dividends a year of 1.5% each. With an index, the same money there.
+  const story = (s: string, index?: string) => {
+    const buys: [number, number][] = [], sells: [number, number][] = [], divs: [number, number][] = [], steps: [number, number][] = [];
+    let have = 0, twin = 0;
+    for (const t of demoTrades.filter((x: Trade) => x.ticker === s)) {
+      const d = num(t.date), cash = t.cash == null ? Math.abs(t.units) * worthOne(s, d) : t.cash * (FX[t.currency] ?? 1);
+      if (t.units > 0) { buys.push([d, cash]); if (index) twin += cash / worthOne(index, d); }
+      else { const part = Math.min(1, -t.units / (have || 1)); if (index) { sells.push([d, twin * part * worthOne(index, d)]); twin *= 1 - part; } else sells.push([d, cash]); }
+      have = Math.max(0, have + t.units);
+      steps.push([d, index ? twin : have]);
+    }
+    const units = (d: number) => steps.reduce((a, x) => (x[0] <= d ? x[1] : a), 0);
+    if (!index && !FUNDS.has(s)) for (let d = steps[0][0] + 90 + (hash(s) % 80); d <= end; d += 182) if (units(d)) divs.push([d, units(d) * worthOne(s, d) * 0.015]);
+    return { buys, sells, divs, units, worth: (d: number) => units(d) * worthOne(index ?? s, d) };
+  };
+  type Told = ReturnType<typeof story>;
+  const upTo = (l: [number, number][], from: number, to: number) => l.reduce((a, x) => (x[0] > from && x[0] <= to ? a + x[1] : a), 0), sum = (l: Told[], f: (s: Told) => number) => l.reduce((a, x) => a + f(x), 0);
+  const earned = (l: Told[], from: number, to: number): Earned => {
+    const before = sum(l, (s) => s.worth(from)), bought = sum(l, (s) => upTo(s.buys, from, to)), sold = sum(l, (s) => upTo(s.sells, from, to)), dividends = sum(l, (s) => upTo(s.divs, from, to)), worth = sum(l, (s) => s.worth(to));
+    const flows: [number, number][] = [...(before ? [[from, before] as [number, number]] : []), ...l.flatMap((s) => [...s.buys, ...[...s.sells, ...s.divs].map(([d, x]): [number, number] => [d, -x])]).filter((x) => x[0] > from && x[0] <= to)];
+    const first = flows.length ? Math.min(...flows.map((f) => f[0])) : null, last = worth ? to : Math.max(...flows.map((f) => f[0]));
+    let lo = -0.99, hi = 5;
+    for (let i = 0; i < 50; i++) { const r = (lo + hi) / 2; if (flows.reduce((a, [d, x]) => a + x * (1 + r) ** ((last - d) / 365.25), 0) > worth) hi = r; else lo = r; }
+    const yearly = first != null && last - first >= 364;
+    return { before, bought, sold, dividends, worth, gain: worth + sold + dividends - before - bought, first, yearly, rate: first == null ? null : yearly ? lo : (1 + lo) ** ((last - first) / 365.25) - 1 };
+  };
+  const mine = names.map((s) => story(s)), inUs = names.map((s) => story(s, "^GSPC")), inNz = names.map((s) => story(s, "^NZ50")), picked = <T>(l: T[]) => l.filter((_, i) => !one || names[i] === one);
+  const lines = names.map((s, i): import("./types").ReturnLine => { const h = demoHeld.find((x) => x.ticker === s), units = mine[i].units(end); return { symbol: s, name: h?.name ?? "Demo Shipping", units, held: h?.units != null && h.units !== units ? h.units : null, ...earned([mine[i]], 0, end), sp500: earned([inUs[i]], 0, end).rate, nzx50: earned([inNz[i]], 0, end).rate, guessed: demoTrades.filter((t) => t.ticker === s && t.cash == null).length, short: false }; }).sort((x, y) => y.worth - x.worth);
+  const all = earned(picked(mine), 0, end), first = all.first ?? end, step = Math.max(1, Math.ceil((end - first) / 300)), days = Array.from({ length: Math.floor((end - first) / step) + 1 }, (_, i) => end - i * step).reverse();
+  const point = (l: Told[], day: number) => { const worth = sum(l, (s) => s.worth(day)), net = sum(l, (s) => upTo(s.buys, 0, day) - upTo(s.sells, 0, day) - upTo(s.divs, 0, day)); return { day, worth, net, gain: worth - net }; };
+  const year = (d: number) => new Date(d * 86_400_000).getUTCFullYear(), years = Array.from({ length: year(end) - year(first) + 1 }, (_, i) => year(end) - i);
+  const move = (s: string, a: number, b: number) => worthOne(s, b) / worthOne(s, a) - 1;
+  return {
+    trades: structuredClone(demoTrades), lines, one, all, sp500: names.length ? earned(picked(inUs), 0, end) : null, nzx50: names.length ? earned(picked(inNz), 0, end) : null,
+    course: names.length ? days.map((d) => point(picked(mine), d)) : [], sp500_course: names.length ? days.map((d) => point(picked(inUs), d).gain) : [], nzx50_course: names.length ? days.map((d) => point(picked(inNz), d).gain) : [],
+    years: names.length ? years.map((y) => { const a = num(`${y - 1}-12-31`), b = Math.min(end, num(`${y}-12-31`)); return { year: y, ...earned(picked(mine), a, b), sp500: move("^GSPC", Math.max(a, first), b), nzx50: move("^NZ50", Math.max(a, first), b) }; }) : [],
+    dividends: names.flatMap((s, i) => (one && s !== one ? [] : mine[i].divs.map(([d, amount]) => ({ date: new Date(d * 86_400_000).toISOString().slice(0, 10), symbol: s, amount })))).sort((x, y) => y.date.localeCompare(x.date)),
+    untraded: demoHeld.filter((h) => h.ticker && h.units && !names.includes(h.ticker)).map((h) => ({ symbol: h.ticker, name: h.name, units: h.units!, cost: h.cost })), prices_at: NOW, note: null,
+  };
+}
+const FUNDS = new Set(["DEMO8"]);
 
 function demoSharesEvents(period: string): import("./types").SharesEvents {
   const past: [number, string, string, string][] = [[0, "DEMO1", "results", "Results: EPS 1.42 (+6.10%), expected EPS 1.34"], [4, "DEMO2", "rating", "Example Bank cut to Hold, target down from 120 to 95"], [16, "DEMO5.AX", "dividend", "Shares went ex-dividend (1.10 AUD a share): the price usually drops by about that much"], [24, "DEMO6", "insider", "A. Example (chief executive officer) sold 1.2M worth"], [47, "DEMO3.NZ", "results", "Results: EPS 0.61 (+3.20%), expected EPS 0.59"], [130, "DEMO7.NZ", "rating", "Demo Securities raised to Buy, target up from 90 to 110"]];

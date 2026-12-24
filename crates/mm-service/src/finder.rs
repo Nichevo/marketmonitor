@@ -1,7 +1,7 @@
 //! The idea finder (FIND): every company in every downloaded market, tried against a typed
 //! question ("NZX 50, yield > 5, above 200d").
 
-use crate::holdings::unit;
+use mm_core::holdings::unit;
 use crate::markets::{change_of, Share, DEFS, OTHER};
 use crate::Service;
 use chrono::Utc;

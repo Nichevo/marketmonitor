@@ -69,6 +69,10 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **My shares** (`MINE`): paste a holdings table from a spreadsheet to see what your own shares are
   worth, what drove the gain (markets, sectors, the companies, the exchange rate), how they did
   against the S&P 500 and NZX 50, and what is over your limits. Holdings stay in the local database.
+- **My returns** (`RETURNS`, or SINCE BOUGHT on the My shares page): what your shares have earned since
+  you bought them, a year, with dividends and sales counted, next to the same money put into the
+  S&P 500 and the NZX 50 on the same days. Read the trades from a broker's CSV file, paste a table with
+  a date, a ticker and units, or type them. Without an amount, that day's closing price is used.
 - **Ten years in detail** (`DEEP NVDA`, `DEEP ALL`): 15 years or so of accounts, what changed each
   year, sales by division, product and region, and the last ten annual reports, downloaded and read
   one by one by the local model. Each company is shown

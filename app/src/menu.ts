@@ -13,6 +13,7 @@ export const SCREENS: { title: string; items: Screen[] }[] = [
   { title: "Every day", items: [
     { name: "Workspace", what: "Watchlist, chart, news and markets together", cmd: "WORK", key: "F2", words: "home main start movers macro regime" },
     { name: "My shares", what: "Your own holdings: gains, what drove them, and the mix", cmd: "MINE", words: "portfolio holdings mine own units cost currency" },
+    { name: "My returns", what: "What your shares earned since you bought them, dividends counted", cmd: "RETURNS", words: "trades buys sells bought sold performance dividends yearly irr" },
     { name: "Graph wall", what: "A small chart of everything you follow", cmd: "WALL", key: "F3", words: "graphs" },
     { name: "News", what: "Your companies, the markets, this share", cmd: "NEWS", key: "F11", words: "stories headlines newsdesk" },
     { name: "Announcements", what: "What companies told NZX and the ASX", cmd: "ANN", words: "exchange notices price sensitive trading halt disclosure" },

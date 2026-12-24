@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { Announced, AnnounceQuery, AnnounceView, BackupsView, Light, UpkeepView, Restored, ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, ReleaseHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { Announced, AnnounceQuery, AnnounceView, BackupsView, Light, UpkeepView, Restored, ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, ReadTrades, ReturnsView, Trade, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, ReleaseHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -64,6 +64,9 @@ export const api = {
   saveHoldings: (rows: HoldingRow[]) => call<void>("save_holdings", { rows }),
   myShares: (period: string) => call<SharesView>("my_shares", { period }),
   mySharesEvents: (period: string) => call<SharesEvents>("my_shares_events", { period }),
+  readTrades: (text: string) => call<ReadTrades>("read_trades", { text }),
+  saveTrades: (trades: Trade[], add: boolean) => call<number>("save_trades", { trades, add }),
+  myReturns: (symbol: string | null) => call<ReturnsView>("my_returns", { symbol }),
   alertsView: () => call<AlertsView>("alerts_view"),
   addAlert: (text: string) => call<string>("add_alert", { text }),
   changeAlert: (id: number, again: boolean) => call<void>("change_alert", { id, again }),

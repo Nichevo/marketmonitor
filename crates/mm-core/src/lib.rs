@@ -29,6 +29,7 @@ pub mod report;
 pub mod screen;
 pub mod symbols;
 pub mod tape;
+pub mod trades;
 pub mod trend;
 pub mod upkeep;
 pub mod yeardays;

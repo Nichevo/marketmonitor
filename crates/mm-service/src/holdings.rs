@@ -14,7 +14,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use futures::stream::{self, StreamExt};
 use mm_core::calendar::{nz_date, Kind};
 use mm_core::hours::day_start;
-use mm_core::holdings::{causes, mix, path, together, Causes, Closes, Held, Item, Leg, Mix, Row, HOME};
+use mm_core::holdings::{causes, mix, path, together, unit, Causes, Closes, Held, Item, Leg, Mix, Row, HOME};
 use mm_core::market::{period_index, period_starts, start_closes, PERIODS};
 use mm_core::moves::beta;
 use mm_core::symbols::is_valid_symbol;
@@ -24,23 +24,25 @@ use std::collections::{BTreeSet, HashMap};
 const DAY: i64 = 86_400;
 /// Where the holdings are kept, and their latest prices.
 const KEY: &str = "holdings";
-const PRICES: &str = "holdings:prices";
+pub(crate) const PRICES: &str = "holdings:prices";
 /// Prices are asked for again after this long.
 const QUOTES_KEEP: i64 = 60;
+/// Enough for a year and the days before it.
+const LEG_DAYS: i64 = 800;
 const SP500: &str = "^GSPC";
-const NZX50: &str = "^NZ50";
+pub(crate) const NZX50: &str = "^NZ50";
 /// Downloads at once.
-const PARALLEL: usize = 4;
+pub(crate) const PARALLEL: usize = 4;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct Prices {
-    at: i64,
+pub(crate) struct Prices {
+    pub(crate) at: i64,
     starts_at: i64,
     shares: Vec<Share>,
 }
 
 impl Prices {
-    fn get(&self, symbol: &str) -> Option<&Share> {
+    pub(crate) fn get(&self, symbol: &str) -> Option<&Share> {
         self.shares.iter().find(|s| s.q.symbol == symbol && s.q.price.is_some())
     }
 }
@@ -116,17 +118,7 @@ pub struct SharesEvents {
     pub next: Vec<Happened>,
 }
 
-/// A currency's code and how many of Yahoo's units make one: London quotes in pence.
-pub(crate) fn unit(currency: &str) -> (&str, f64) {
-    match currency {
-        "GBp" | "GBX" => ("GBP", 100.0),
-        "ZAc" => ("ZAR", 100.0),
-        "ILA" => ("ILS", 100.0),
-        c => (c, 1.0),
-    }
-}
-
-fn fx_symbol(currency: &str) -> Option<String> {
+pub(crate) fn fx_symbol(currency: &str) -> Option<String> {
     let code = unit(currency).0;
     (code != HOME).then(|| format!("{code}{HOME}=X"))
 }
@@ -227,7 +219,7 @@ impl Service {
         s.put_blob(KEY, Utc::now().timestamp(), &serde_json::to_string(&rows)?)
     }
 
-    fn holdings(&self) -> Option<(i64, Vec<Row>)> {
+    pub(crate) fn holdings(&self) -> Option<(i64, Vec<Row>)> {
         let (at, j) = self.store().blob(KEY).ok().flatten()?;
         Some((at, serde_json::from_str(&j).ok()?))
     }
@@ -243,7 +235,7 @@ impl Service {
     }
 
     /// Prices now and at the start of each period, for shares, their indexes and currencies.
-    async fn holding_prices(&self, held: &[Held]) -> (Prices, Option<String>) {
+    pub(crate) async fn holding_prices(&self, held: &[Held]) -> (Prices, Option<String>) {
         let _one = self.holdings_lock.lock().await;
         let now = Utc::now().timestamp();
         let mut saved: Prices = self.store().blob(PRICES).ok().flatten().and_then(|(_, j)| serde_json::from_str(&j).ok()).unwrap_or_default();
@@ -266,6 +258,8 @@ impl Service {
         let session = self.yahoo_session().await.ok_or_else(|| anyhow!("Yahoo didn't answer"))?;
         let mut want: BTreeSet<String> = [SP500, NZX50, "USDNZD=X"].map(String::from).into();
         want.extend(held.iter().flat_map(|h| [h.ticker.clone(), benchmark_for(&h.ticker).to_string()]));
+        // Shares since sold too: what they are quoted in is needed for their past.
+        want.extend(self.trades().into_iter().map(|t| t.ticker));
         let list: Vec<String> = want.into_iter().collect();
         let mut quotes = match session.share_quotes(&list).await {
             Ok(q) => q,
@@ -308,9 +302,9 @@ impl Service {
         Ok(Prices { at: now, starts_at: if keep { old.starts_at } else { now }, shares })
     }
 
-    /// Daily closes ending with the latest price.
-    fn closes_to_now(&self, prices: &Prices, symbol: &str) -> Closes {
-        let mut c = self.daily_closes(symbol, 800);
+    /// Daily closes of the last `days` days, ending with the latest price.
+    pub(crate) fn closes_to_now(&self, prices: &Prices, symbol: &str, days: i64) -> Closes {
+        let mut c = self.daily_closes(symbol, days);
         if let Some((day, p)) = prices.get(symbol).and_then(|s| Some((day_of(day_start(symbol, s.q.time?)), s.q.price?))) {
             c.retain(|x| x.0 < day);
             c.push((day, p));
@@ -320,7 +314,7 @@ impl Service {
 
     fn leg(&self, prices: &Prices, symbol: &str, units: f64) -> Option<Leg> {
         let currency = prices.get(symbol)?.q.currency.clone().unwrap_or_default();
-        Some(Leg { units: units / unit(&currency).1, closes: self.closes_to_now(prices, symbol), fx: fx_symbol(&currency).map(|f| self.closes_to_now(prices, &f)) })
+        Some(Leg { units: units / unit(&currency).1, closes: self.closes_to_now(prices, symbol, LEG_DAYS), fx: fx_symbol(&currency).map(|f| self.closes_to_now(prices, &f, LEG_DAYS)) })
     }
 
     pub async fn my_shares(&self, period: &str) -> Result<SharesView> {

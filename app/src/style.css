@@ -977,7 +977,16 @@ table.dy-m td, table.dy-m th { padding: 3px 4px; }
 .mi-in p { margin: 6px 0; }
 .mi-in td input { width: 100px; border: 1px solid var(--line); padding: 1px 4px; }
 .mi-in td.num input { text-align: right; }
-@media (max-width: 1200px) { .mi-page .mk-body { display: block; overflow: auto; } .mi-head { flex-wrap: wrap; } .mi-head p { flex-basis: 100%; } .mi-top, .mi-low { grid-template-columns: minmax(0, 1fr); margin-top: 4px; } .mi-top > *, .mi-low > * { height: 340px; } }
+.mi-in td input[type="date"] { width: 130px; }
+.mi-bought .mi-top { grid-template-columns: minmax(400px, 0.5fr) minmax(0, 1fr); }
+.mi-bought .mi-key { gap: 10px; }
+.mi-course .body { position: relative; overflow: hidden !important; }
+.mi-check { padding: 6px; border-top: 1px solid var(--line2); }
+.mi-form td { padding: 3px 10px 3px 0; }
+.mi-form input, .mi-form select { height: 22px; }
+.mi-form td input { width: 150px; }
+.mi-form select { border: 1px solid var(--line); background: var(--panel); }
+@media (max-width: 1200px) { .mi-page .mk-body { display: block; overflow: auto; } .mi-head { flex-wrap: wrap; } .mi-head p { flex-basis: 100%; } .mi-top, .mi-low, .mi-bought .mi-top { grid-template-columns: minmax(0, 1fr); margin-top: 4px; } .mi-top > *, .mi-low > * { height: 340px; } }
 
 /* ── Ten years in detail (DEEP) ─────────────────────── */
 .dp-body { flex: 1; min-height: 0; overflow: auto; }

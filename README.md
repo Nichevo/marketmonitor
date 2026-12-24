@@ -120,6 +120,13 @@ years, 5-minute for 60 days). After that only new bars are fetched. 5-minute bar
 days are folded into hourly bars to keep the file small. Settings → *Delete downloaded prices*
 starts afresh and keeps watchlists, pins, settings and the results of past releases.
 
+### When something doesn't work
+
+The light in the bottom bar turns orange when an outside source keeps failing, a background job
+crashed or the backup failed. Click it (or type `SOURCES`) for when each source last worked and what
+is wrong, what each background job is doing, and the log. A job that crashes is started again by
+itself. The log is in `data\logs`; it holds no share names or amounts.
+
 ### Backups
 
 Once a day a small copy of what can't be downloaded again goes to `data\backups`, or to the folder

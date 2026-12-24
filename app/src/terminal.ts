@@ -24,15 +24,16 @@ import { closeScreens, toggleScreens } from "./menu";
 import { justRestored, keepLayout, renderBackups } from "./backups";
 import { renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
-import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
+import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Light, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
+import { drawLight, renderUpkeep } from "./upkeep";
 import type { TapeItem, WatchInfo } from "./types";
 import { drawNewsTape, drawPrices, styleTapes } from "./tape";
 import { F, loadForecast, mountForecast, newShare, renderAccuracy, renderForecastBox, setScope, showWeek, toggleForecast } from "./ahead";
 import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, setYearBars, sortValue, sorted, yearBars, yearWords } from "./watchcols";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | MarketPage | DigPage;
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | "upkeep" | MarketPage | DigPage;
 
 const S = {
   info: null as AppInfo | null,
@@ -141,7 +142,7 @@ export async function startTerminal(root: HTMLElement) {
     <div class="tape news" title="News from Newsdesk: click a headline to open it"><div class="tape-inner"></div></div>
     <div id="view" style="min-height:0;display:grid"></div>
     <div class="fkeys">${FKEYS.map(([k, n], i) => `<button data-f="${i}"${/^F\d/.test(k) ? "" : ` class="word" title="${esc(n)}"`}><b>${k}</b><span>${n}</span></button>`).join("")}</div>
-    <div class="status">${inTauri ? "" : `<span class="demo">DEMO DATA, NOT REAL PRICES</span>`}<span class="msg"></span><span class="upd"></span><span class="home"></span></div>
+    <div class="status">${inTauri ? "" : `<span class="demo">DEMO DATA, NOT REAL PRICES</span>`}<span class="msg"></span><span class="upd"></span><button class="light"></button><span class="home"></span></div>
   </div>`;
 
   root.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b) => (b.onclick = () => FKEYS[Number(b.dataset.f)][2]()));
@@ -179,6 +180,10 @@ export async function startTerminal(root: HTMLElement) {
   S.pins = await api.pins();
   show("work");
 
+  const light = $<HTMLButtonElement>(".status .light");
+  light.onclick = () => show("upkeep");
+  on<Light>("light", (l) => drawLight(light, l));
+  api.light().then((l) => drawLight(light, l)).catch(() => undefined);
   keepLayout();
   if (justRestored()) showBackups();
   // A new or emptied database beside older backups: say so at once.
@@ -369,7 +374,7 @@ function showBackups() {
 
 function openScreens() {
   closeMenu();
-  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL" };
+  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES" };
   const company = (s: string) => !MARKET.test(resolveSymbol(s, fixedSymbols()));
   const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.view === "deep" && DP.symbol ? DP.symbol : S.symbol;
   // The Economy and list pages keep which view they are on in localStorage.
@@ -421,6 +426,7 @@ function show(v: View) {
     draw(el, { openSymbol, setStatus, show, openCompany, fixed: fixedSymbols() }).catch((e) => setStatus(String(e)));
   }
   else if (v === "eco") { renderEconomy(el, openSymbol, ecoCountry || undefined, ecoView).catch((e) => setStatus(String(e))); ecoCountry = ""; ecoView = undefined; }
+  else if (v === "upkeep") renderUpkeep(el, { setStatus, version: S.info?.version ?? "", openBackups: showBackups }).catch((e) => setStatus(String(e)));
   else renderHelp(el);
   renderTape();
 }
@@ -1242,6 +1248,7 @@ function renderHelp(el: HTMLElement) {
     ["PIN / PIN NVDA 1D", "Pin a chart to the side panel; UNPIN NVDA removes it"],
     ["PANEL", "Open the pinned side panel"],
     ["TICKER", "Choose what the ticker shows, and whether it stays on screen when minimised (Settings)"],
+    ["SOURCES", "Which outside sources work and what went wrong with the others, the background jobs, and the log (also the light in the bottom bar)"],
     ["BACKUP", "The daily copy of your lists, holdings, alerts, settings and layout: make one now, choose its folder, or put one back"],
     ["MENU", "Every screen, grouped by what it's for (also ☰ ALL SCREENS at the top, or Ctrl+K)"],
     ["WALL / SCAN / SET / HELP", "Graph wall, trend scanner, settings, this page"],
@@ -1372,6 +1379,7 @@ async function run(raw: string) {
       case "WALL": case "GRAPHS": return show("wall");
       case "SCAN": case "SCANNER": return show("scan");
       case "SET": case "SETTINGS": case "TICKER": return show("settings");
+      case "SOURCES": case "SOURCE": case "STATUS": case "LOG": case "LOGS": return show("upkeep");
       case "BACKUP": case "BACKUPS": case "RESTORE": return showBackups();
       case "MENU": case "SCREENS": return openScreens();
       case "WORK": case "HOME": return show("work");

@@ -4,6 +4,7 @@
 //! Results and the next dates need Yahoo's "crumb": a token handed out with a cookie. A
 //! [`Session`] gets both once and reuses them.
 
+use crate::seen::{self, noted};
 use crate::yahoo::{chart_url, Interval, Span, HOSTS};
 use crate::{Result, SourceError};
 use chrono::DateTime;
@@ -174,21 +175,24 @@ pub struct Session {
 impl Session {
     /// Gets a cookie and a crumb. The client must keep cookies (see [`cookie_client`]).
     pub async fn connect(client: reqwest::Client) -> Result<Self> {
-        // This answers 404 but sets the cookie.
-        let _ = client.get("https://fc.yahoo.com").send().await;
-        // One of the two often turns callers away for a while when the other does not.
-        let mut r = client.get(format!("{}/v1/test/getcrumb", HOSTS[0])).send().await?;
-        if !r.status().is_success() {
-            r = client.get(format!("{}/v1/test/getcrumb", HOSTS[1])).send().await?;
-        }
-        if !r.status().is_success() {
-            return Err(SourceError::Status { source_name: "Yahoo crumb", status: r.status().as_u16() });
-        }
-        let crumb = r.text().await?.trim().to_string();
-        if crumb.is_empty() || crumb.contains(['<', ' ', '{']) {
-            return Err(SourceError::Parse("no crumb".into()));
-        }
-        Ok(Self { client, crumb })
+        noted(&seen::YAHOO_COMPANIES, async {
+            // This answers 404 but sets the cookie.
+            let _ = client.get("https://fc.yahoo.com").send().await;
+            // One of the two often turns callers away for a while when the other does not.
+            let mut r = client.get(format!("{}/v1/test/getcrumb", HOSTS[0])).send().await?;
+            if !r.status().is_success() {
+                r = client.get(format!("{}/v1/test/getcrumb", HOSTS[1])).send().await?;
+            }
+            if !r.status().is_success() {
+                return Err(SourceError::Status { source_name: "Yahoo crumb", status: r.status().as_u16() });
+            }
+            let crumb = r.text().await?.trim().to_string();
+            if crumb.is_empty() || crumb.contains(['<', ' ', '{']) {
+                return Err(SourceError::Parse("no crumb".into()));
+            }
+            Ok(Self { client, crumb })
+        })
+        .await
     }
 
     pub(crate) fn enc(&self) -> String {
@@ -202,59 +206,71 @@ impl Session {
 
     /// Past and coming results and company events, newest first.
     pub async fn earnings(&self, symbol: &str, size: usize) -> Result<Vec<Event>> {
-        if !is_valid_symbol(symbol) {
-            return Err(SourceError::BadSymbol(symbol.into()));
-        }
-        let url = format!("{}/v1/finance/visualization?crumb={}&lang=en-US&region=US", HOSTS[0], self.enc());
-        let r = self.post(&url, earnings_query(symbol, size)).await?;
-        if !r.status().is_success() {
-            return Err(SourceError::Status { source_name: "Yahoo results", status: r.status().as_u16() });
-        }
-        parse_earnings(&r.text().await?, symbol)
+        noted(&seen::YAHOO_COMPANIES, async {
+            if !is_valid_symbol(symbol) {
+                return Err(SourceError::BadSymbol(symbol.into()));
+            }
+            let url = format!("{}/v1/finance/visualization?crumb={}&lang=en-US&region=US", HOSTS[0], self.enc());
+            let r = self.post(&url, earnings_query(symbol, size)).await?;
+            if !r.status().is_success() {
+                return Err(SourceError::Status { source_name: "Yahoo results", status: r.status().as_u16() });
+            }
+            parse_earnings(&r.text().await?, symbol)
+        })
+        .await
     }
 
     /// The next results and dividend dates, the last four results and report filings.
     pub async fn summary(&self, symbol: &str) -> Result<Vec<Event>> {
-        if !is_valid_symbol(symbol) {
-            return Err(SourceError::BadSymbol(symbol.into()));
-        }
-        let sym = symbol.replace('^', "%5E").replace('=', "%3D");
-        let url = format!("{}/v10/finance/quoteSummary/{sym}?modules={SUMMARY_MODULES}&crumb={}", HOSTS[0], self.enc());
-        let r = self.client.get(url).send().await?;
-        if r.status().as_u16() == 404 {
-            return Ok(vec![]);
-        }
-        if !r.status().is_success() {
-            return Err(SourceError::Status { source_name: "Yahoo summary", status: r.status().as_u16() });
-        }
-        parse_summary(&r.text().await?, symbol)
+        noted(&seen::YAHOO_COMPANIES, async {
+            if !is_valid_symbol(symbol) {
+                return Err(SourceError::BadSymbol(symbol.into()));
+            }
+            let sym = symbol.replace('^', "%5E").replace('=', "%3D");
+            let url = format!("{}/v10/finance/quoteSummary/{sym}?modules={SUMMARY_MODULES}&crumb={}", HOSTS[0], self.enc());
+            let r = self.client.get(url).send().await?;
+            if r.status().as_u16() == 404 {
+                return Ok(vec![]);
+            }
+            if !r.status().is_success() {
+                return Err(SourceError::Status { source_name: "Yahoo summary", status: r.status().as_u16() });
+            }
+            parse_summary(&r.text().await?, symbol)
+        })
+        .await
     }
 }
 
 impl Session {
     /// What the company does, its size, valuation, margins and analysts' view.
     pub async fn profile(&self, symbol: &str) -> Result<crate::profile::Profile> {
-        if !is_valid_symbol(symbol) {
-            return Err(SourceError::BadSymbol(symbol.into()));
-        }
-        let r = self.client.get(crate::profile::profile_url(HOSTS[0], symbol, &self.enc())).send().await?;
-        if !r.status().is_success() {
-            return Err(SourceError::Status { source_name: "Yahoo profile", status: r.status().as_u16() });
-        }
-        crate::profile::parse_profile(&r.text().await?, symbol)
+        noted(&seen::YAHOO_COMPANIES, async {
+            if !is_valid_symbol(symbol) {
+                return Err(SourceError::BadSymbol(symbol.into()));
+            }
+            let r = self.client.get(crate::profile::profile_url(HOSTS[0], symbol, &self.enc())).send().await?;
+            if !r.status().is_success() {
+                return Err(SourceError::Status { source_name: "Yahoo profile", status: r.status().as_u16() });
+            }
+            crate::profile::parse_profile(&r.text().await?, symbol)
+        })
+        .await
     }
 
     /// Figures by year (`annual`) or quarter (`quarterly`) since `from` (Unix seconds).
     pub async fn periods(&self, symbol: &str, prefix: &str, from: i64) -> Result<Vec<crate::profile::Period>> {
-        if !is_valid_symbol(symbol) {
-            return Err(SourceError::BadSymbol(symbol.into()));
-        }
-        let to = chrono::Utc::now().timestamp() + 86_400;
-        let r = self.client.get(crate::profile::timeseries_url(HOSTS[0], symbol, prefix, from, to)).send().await?;
-        if !r.status().is_success() {
-            return Err(SourceError::Status { source_name: "Yahoo figures", status: r.status().as_u16() });
-        }
-        crate::profile::parse_timeseries(&r.text().await?)
+        noted(&seen::YAHOO_COMPANIES, async {
+            if !is_valid_symbol(symbol) {
+                return Err(SourceError::BadSymbol(symbol.into()));
+            }
+            let to = chrono::Utc::now().timestamp() + 86_400;
+            let r = self.client.get(crate::profile::timeseries_url(HOSTS[0], symbol, prefix, from, to)).send().await?;
+            if !r.status().is_success() {
+                return Err(SourceError::Status { source_name: "Yahoo figures", status: r.status().as_u16() });
+            }
+            crate::profile::parse_timeseries(&r.text().await?)
+        })
+        .await
     }
 }
 
@@ -271,12 +287,15 @@ pub fn cookie_client() -> reqwest::Client {
 
 /// Past dividends and splits, from the monthly chart (one small download).
 pub async fn fetch_dividends_splits(client: &reqwest::Client, symbol: &str) -> Result<Vec<Event>> {
-    let url = chart_url(HOSTS[0], symbol, Interval::Mo1, Span::Range("max"))?;
-    let r = client.get(url).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "Yahoo", status: r.status().as_u16() });
-    }
-    parse_chart_events(&r.text().await?, symbol)
+    noted(&seen::YAHOO_COMPANIES, async {
+        let url = chart_url(HOSTS[0], symbol, Interval::Mo1, Span::Range("max"))?;
+        let r = client.get(url).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Yahoo", status: r.status().as_u16() });
+        }
+        parse_chart_events(&r.text().await?, symbol)
+    })
+    .await
 }
 
 #[cfg(test)]

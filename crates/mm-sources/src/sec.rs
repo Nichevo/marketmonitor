@@ -2,6 +2,7 @@
 //! filings list (form type, when it was accepted, and for 8-K reports the item codes that say
 //! what was announced). EDGAR asks programs to name themselves in the User-Agent.
 
+use crate::seen::{self, noted};
 use crate::{Result, SourceError};
 use chrono::NaiveDate;
 use mm_core::accounts::{self, Fact};
@@ -124,7 +125,10 @@ pub fn parse_facts(json: &str) -> Result<(String, Vec<Fact>)> {
 }
 
 pub async fn fetch_facts(client: &reqwest::Client, ua: &str, cik: u64) -> Result<(String, Vec<Fact>)> {
-    parse_facts(&get(client, ua, &facts_url(cik)).await?)
+    noted(&seen::SEC, async {
+        parse_facts(&get(client, ua, &facts_url(cik)).await?)
+    })
+    .await
 }
 
 /// Any page or file on sec.gov. Annual reports run to tens of megabytes, so it gets longer.
@@ -137,19 +141,25 @@ pub(crate) async fn get(client: &reqwest::Client, ua: &str, url: &str) -> Result
 }
 
 pub async fn fetch_tickers(client: &reqwest::Client, ua: &str) -> Result<HashMap<String, u64>> {
-    let r = client.get(TICKERS).header("User-Agent", ua).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "SEC", status: r.status().as_u16() });
-    }
-    parse_tickers(&r.text().await?)
+    noted(&seen::SEC, async {
+        let r = client.get(TICKERS).header("User-Agent", ua).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "SEC", status: r.status().as_u16() });
+        }
+        parse_tickers(&r.text().await?)
+    })
+    .await
 }
 
 pub async fn fetch_filings(client: &reqwest::Client, ua: &str, cik: u64) -> Result<Vec<Filing>> {
-    let r = client.get(submissions_url(cik)).header("User-Agent", ua).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "SEC", status: r.status().as_u16() });
-    }
-    parse_submissions(&r.text().await?)
+    noted(&seen::SEC, async {
+        let r = client.get(submissions_url(cik)).header("User-Agent", ua).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "SEC", status: r.status().as_u16() });
+        }
+        parse_submissions(&r.text().await?)
+    })
+    .await
 }
 
 #[cfg(test)]

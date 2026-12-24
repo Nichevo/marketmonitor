@@ -1,6 +1,7 @@
 //! Ollama, the local model runner on this PC (default http://127.0.0.1:11434). Reports are read
 //! here and never leave the PC.
 
+use crate::seen::{self, noted};
 use crate::{Result, SourceError};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -79,29 +80,35 @@ pub fn parse_chat(text: &str) -> Result<Value> {
 }
 
 pub async fn models(client: &reqwest::Client, base: &str) -> Result<Vec<(String, u64)>> {
-    if !base_ok(base) {
-        return Err(SourceError::BadSymbol(base.into()));
-    }
-    let r = client.get(format!("{}/api/tags", base.trim_end_matches('/'))).timeout(std::time::Duration::from_secs(5)).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "Ollama", status: r.status().as_u16() });
-    }
-    parse_tags(&r.text().await?)
+    noted(&seen::OLLAMA, async {
+        if !base_ok(base) {
+            return Err(SourceError::BadSymbol(base.into()));
+        }
+        let r = client.get(format!("{}/api/tags", base.trim_end_matches('/'))).timeout(std::time::Duration::from_secs(5)).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Ollama", status: r.status().as_u16() });
+        }
+        parse_tags(&r.text().await?)
+    })
+    .await
 }
 
 /// One chat call (can take minutes on a big model).
 pub async fn chat_json(client: &reqwest::Client, base: &str, body: &Value) -> Result<Value> {
-    if !base_ok(base) {
-        return Err(SourceError::BadSymbol(base.into()));
-    }
-    let r = client.post(format!("{}/api/chat", base.trim_end_matches('/'))).timeout(std::time::Duration::from_secs(900)).json(body).send().await?;
-    let status = r.status();
-    let text = r.text().await?;
-    if !status.is_success() {
-        let msg = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_default();
-        return Err(SourceError::Parse(format!("Ollama answered {}: {msg}", status.as_u16())));
-    }
-    parse_chat(&text)
+    noted(&seen::OLLAMA, async {
+        if !base_ok(base) {
+            return Err(SourceError::BadSymbol(base.into()));
+        }
+        let r = client.post(format!("{}/api/chat", base.trim_end_matches('/'))).timeout(std::time::Duration::from_secs(900)).json(body).send().await?;
+        let status = r.status();
+        let text = r.text().await?;
+        if !status.is_success() {
+            let msg = serde_json::from_str::<Value>(&text).ok().and_then(|v| v["error"].as_str().map(String::from)).unwrap_or_default();
+            return Err(SourceError::Parse(format!("Ollama answered {}: {msg}", status.as_u16())));
+        }
+        parse_chat(&text)
+    })
+    .await
 }
 
 /// Asks Ollama to unload a model now (frees the graphics card).

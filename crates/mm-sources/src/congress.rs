@@ -5,6 +5,7 @@
 //!   Reports); electronically filed reports are HTML tables, paper ones are scans and skipped.
 //! - Party and state come from the public congress-legislators list.
 
+use crate::seen::{self, noted};
 use crate::{Result, SourceError};
 use mm_core::congress::{parse_amount, price_symbol, us_date, Side, Trade};
 use regex::Regex;
@@ -141,20 +142,40 @@ pub fn parse_house_ptr(text: &str, f: &HouseFiling) -> Vec<Trade> {
     out
 }
 
+/// The list of members, as it comes, once it is known to be readable.
+pub async fn fetch_legislators(client: &reqwest::Client) -> Result<String> {
+    noted(&seen::LISTS, async {
+        let r = client.get(LEGISLATORS).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Members of Congress", status: r.status().as_u16() });
+        }
+        let text = r.text().await?;
+        parse_legislators(&text)?;
+        Ok(text)
+    })
+    .await
+}
+
 pub async fn fetch_house_index(client: &reqwest::Client, year: i32) -> Result<Vec<HouseFiling>> {
-    let r = client.get(house_index_url(year)).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "House disclosures", status: r.status().as_u16() });
-    }
-    Ok(parse_house_index(&unzip_index(&r.bytes().await?)?))
+    noted(&seen::HOUSE, async {
+        let r = client.get(house_index_url(year)).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "House disclosures", status: r.status().as_u16() });
+        }
+        Ok(parse_house_index(&unzip_index(&r.bytes().await?)?))
+    })
+    .await
 }
 
 pub async fn fetch_house_pdf(client: &reqwest::Client, f: &HouseFiling) -> Result<Vec<u8>> {
-    let r = client.get(house_ptr_url(f.year, &f.doc_id)).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "House disclosures", status: r.status().as_u16() });
-    }
-    Ok(r.bytes().await?.to_vec())
+    noted(&seen::HOUSE, async {
+        let r = client.get(house_ptr_url(f.year, &f.doc_id)).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "House disclosures", status: r.status().as_u16() });
+        }
+        Ok(r.bytes().await?.to_vec())
+    })
+    .await
 }
 
 // ── Senate ───────────────────────────────────────────────────────────────
@@ -274,53 +295,62 @@ pub struct SenateSession {
 
 impl SenateSession {
     pub async fn open() -> Result<Self> {
-        let client = crate::company::cookie_client();
-        let home = format!("{SENATE}/search/home/");
-        let html = client.get(&home).send().await?.text().await?;
-        let token = parse_csrf(&html).ok_or_else(|| SourceError::Parse("Senate search: no form token".into()))?;
-        let r = client.post(&home).header("Referer", &home).form(&[("prohibition_agreement", "1"), ("csrfmiddlewaretoken", token.as_str())]).send().await?;
-        if !r.status().is_success() {
-            return Err(SourceError::Status { source_name: "Senate disclosures", status: r.status().as_u16() });
-        }
-        // After accepting, the search page carries a fresh token.
-        let html = client.get(format!("{SENATE}/search/")).send().await?.text().await?;
-        let csrf = parse_csrf(&html).unwrap_or(token);
-        Ok(Self { client, csrf })
+        noted(&seen::SENATE, async {
+            let client = crate::company::cookie_client();
+            let home = format!("{SENATE}/search/home/");
+            let html = client.get(&home).send().await?.text().await?;
+            let token = parse_csrf(&html).ok_or_else(|| SourceError::Parse("Senate search: no form token".into()))?;
+            let r = client.post(&home).header("Referer", &home).form(&[("prohibition_agreement", "1"), ("csrfmiddlewaretoken", token.as_str())]).send().await?;
+            if !r.status().is_success() {
+                return Err(SourceError::Status { source_name: "Senate disclosures", status: r.status().as_u16() });
+            }
+            // After accepting, the search page carries a fresh token.
+            let html = client.get(format!("{SENATE}/search/")).send().await?.text().await?;
+            let csrf = parse_csrf(&html).unwrap_or(token);
+            Ok(Self { client, csrf })
+        })
+        .await
     }
 
     /// Periodic Transaction Reports filed since `since` (MM/DD/YYYY), newest first.
     pub async fn list(&self, start: usize, length: usize, since: &str) -> Result<(usize, Vec<SenateFiling>)> {
-        let (s, l) = (start.to_string(), length.to_string());
-        let since = format!("{since} 00:00:00");
-        let form = [
-            ("start", s.as_str()),
-            ("length", l.as_str()),
-            ("report_types", "[11]"),
-            ("filer_types", "[]"),
-            ("submitted_start_date", since.as_str()),
-            ("submitted_end_date", ""),
-            ("candidate_state", ""),
-            ("senator_state", ""),
-            ("office_id", ""),
-            ("first_name", ""),
-            ("last_name", ""),
-            ("order[0][column]", "4"),
-            ("order[0][dir]", "desc"),
-            ("csrfmiddlewaretoken", self.csrf.as_str()),
-        ];
-        let r = self.client.post(format!("{SENATE}/search/report/data/")).header("Referer", format!("{SENATE}/search/")).header("X-CSRFToken", &self.csrf).form(&form).send().await?;
-        if !r.status().is_success() {
-            return Err(SourceError::Status { source_name: "Senate disclosures", status: r.status().as_u16() });
-        }
-        parse_senate_list(&r.text().await?)
+        noted(&seen::SENATE, async {
+            let (s, l) = (start.to_string(), length.to_string());
+            let since = format!("{since} 00:00:00");
+            let form = [
+                ("start", s.as_str()),
+                ("length", l.as_str()),
+                ("report_types", "[11]"),
+                ("filer_types", "[]"),
+                ("submitted_start_date", since.as_str()),
+                ("submitted_end_date", ""),
+                ("candidate_state", ""),
+                ("senator_state", ""),
+                ("office_id", ""),
+                ("first_name", ""),
+                ("last_name", ""),
+                ("order[0][column]", "4"),
+                ("order[0][dir]", "desc"),
+                ("csrfmiddlewaretoken", self.csrf.as_str()),
+            ];
+            let r = self.client.post(format!("{SENATE}/search/report/data/")).header("Referer", format!("{SENATE}/search/")).header("X-CSRFToken", &self.csrf).form(&form).send().await?;
+            if !r.status().is_success() {
+                return Err(SourceError::Status { source_name: "Senate disclosures", status: r.status().as_u16() });
+            }
+            parse_senate_list(&r.text().await?)
+        })
+        .await
     }
 
     pub async fn report(&self, f: &SenateFiling) -> Result<Vec<Trade>> {
-        let r = self.client.get(format!("{SENATE}{}", f.path)).header("Referer", format!("{SENATE}/search/")).send().await?;
-        if !r.status().is_success() {
-            return Err(SourceError::Status { source_name: "Senate disclosures", status: r.status().as_u16() });
-        }
-        Ok(parse_senate_ptr(&r.text().await?, f))
+        noted(&seen::SENATE, async {
+            let r = self.client.get(format!("{SENATE}{}", f.path)).header("Referer", format!("{SENATE}/search/")).send().await?;
+            if !r.status().is_success() {
+                return Err(SourceError::Status { source_name: "Senate disclosures", status: r.status().as_u16() });
+            }
+            Ok(parse_senate_ptr(&r.text().await?, f))
+        })
+        .await
     }
 }
 

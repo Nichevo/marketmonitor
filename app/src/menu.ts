@@ -66,6 +66,7 @@ export const SCREENS: { title: string; items: Screen[] }[] = [
     { name: "Pinned panel", what: "Your pinned charts at the side of the screen", cmd: "PANEL", key: "F7", words: "pin side" },
     { name: "Ticker", what: "What scrolls past, and keeping it on screen when minimised", cmd: "TICKER", words: "tape strip indexes settings minimise" },
     { name: "Settings", what: "Prices, alerts, ticker tape, addresses", cmd: "SET", key: "F9", words: "options" },
+    { name: "Sources and log", what: "Which sources work, what failed and when, the background jobs", cmd: "SOURCES", words: "status health error problem crash errors failing" },
     { name: "Backups", what: "The daily copy of your lists, holdings and settings, and putting one back", cmd: "BACKUP", words: "restore save settings" },
     { name: "Help", what: "Every command, and how each page works", cmd: "HELP", key: "F1", words: "commands" },
   ] },

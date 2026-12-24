@@ -14,6 +14,7 @@ pub mod people;
 pub mod profile;
 pub mod releases;
 pub mod sec;
+pub mod seen;
 pub mod sec_reports;
 pub mod worldmodel;
 pub mod stooq;

@@ -3,6 +3,7 @@
 //! weeks ahead and keeps only the latest result of each release. What to show of it, and how, is
 //! in [`mm_core::releases`].
 
+use crate::seen::{self, noted};
 use crate::company::Session;
 use crate::yahoo::HOSTS;
 use crate::{Result, SourceError};
@@ -73,20 +74,23 @@ impl Session {
     /// Every release from `from` up to (not including) `to`. An error when any page fails, so
     /// that a part is never taken for the whole.
     pub async fn releases(&self, from: NaiveDate, to: NaiveDate) -> Result<Vec<Release>> {
-        let mut out = Vec::new();
-        let mut offset = 0;
-        loop {
-            let r = self.post(&format!("{}/v1/finance/visualization?crumb={}&lang=en-US&region=US", HOSTS[0], self.enc()), query(from, to, offset)).await?;
-            if !r.status().is_success() {
-                return Err(SourceError::Status { source_name: "Yahoo calendar", status: r.status().as_u16() });
+        noted(&seen::YAHOO_CALENDAR, async {
+            let mut out = Vec::new();
+            let mut offset = 0;
+            loop {
+                let r = self.post(&format!("{}/v1/finance/visualization?crumb={}&lang=en-US&region=US", HOSTS[0], self.enc()), query(from, to, offset)).await?;
+                if !r.status().is_success() {
+                    return Err(SourceError::Status { source_name: "Yahoo calendar", status: r.status().as_u16() });
+                }
+                let (total, got, list) = parse(&r.text().await?)?;
+                out.extend(list);
+                offset += got;
+                if got == 0 || offset >= total.min(MOST) {
+                    return Ok(out);
+                }
             }
-            let (total, got, list) = parse(&r.text().await?)?;
-            out.extend(list);
-            offset += got;
-            if got == 0 || offset >= total.min(MOST) {
-                return Ok(out);
-            }
-        }
+        })
+        .await
     }
 }
 

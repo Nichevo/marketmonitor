@@ -29,6 +29,7 @@ pub mod screen;
 pub mod symbols;
 pub mod tape;
 pub mod trend;
+pub mod upkeep;
 pub mod yeardays;
 
 pub use bars::Bar;

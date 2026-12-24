@@ -2,6 +2,7 @@
 //! view (`quoteSummary`, needs the crumb [`crate::company::Session`]), and figures by year from
 //! the fundamentals time series (revenue, profit, cash flow, debt, cash, equity, shares).
 
+use crate::seen::{self, noted};
 use crate::{Result, SourceError};
 use chrono::NaiveDate;
 use mm_core::accounts::{year_label, Accounts, Year};
@@ -393,12 +394,15 @@ pub fn parse_accounts(body: &str) -> Result<Accounts> {
 
 /// The last years of accounts Yahoo has. Needs no sign-in.
 pub async fn fetch_accounts(client: &reqwest::Client, symbol: &str, now: i64) -> Result<Accounts> {
-    let r = client.get(accounts_url("https://query1.finance.yahoo.com", symbol, now - 12 * 365 * 86_400, now)).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "Yahoo", status: r.status().as_u16() });
-    }
-    let a = parse_accounts(&r.text().await?)?;
-    if a.years.is_empty() { Err(SourceError::NoData(symbol.into())) } else { Ok(a) }
+    noted(&seen::YAHOO_COMPANIES, async {
+        let r = client.get(accounts_url("https://query1.finance.yahoo.com", symbol, now - 12 * 365 * 86_400, now)).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Yahoo", status: r.status().as_u16() });
+        }
+        let a = parse_accounts(&r.text().await?)?;
+        if a.years.is_empty() { Err(SourceError::NoData(symbol.into())) } else { Ok(a) }
+    })
+    .await
 }
 
 #[cfg(test)]

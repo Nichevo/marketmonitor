@@ -3,6 +3,7 @@
 use crate::paths;
 use crate::reports::{pdf_pages, safe_name};
 use crate::sync::Service;
+use crate::upkeep;
 use anyhow::{bail, Result};
 use chrono::{Local, NaiveDateTime, Utc};
 use mm_core::backups;
@@ -78,6 +79,10 @@ fn made(folder: &Path) -> Vec<(NaiveDateTime, PathBuf)> {
     out
 }
 
+fn saved((at, path): (NaiveDateTime, PathBuf)) -> Saved {
+    Saved { file: path.to_string_lossy().into_owned(), at: at.format("%Y-%m-%dT%H:%M:%S").to_string(), bytes: std::fs::metadata(&path).map_or(0, |m| m.len()), holds: backup::look_in(&path).ok() }
+}
+
 /// The accounts files and the list of rivals: made by hand or read from reports.
 fn small_files(data: &Path) -> Vec<SmallFile> {
     ["related.json", "history", "history/added"]
@@ -122,19 +127,19 @@ impl Service {
         chosen.map_or_else(|| (self.data().join("backups"), true), |d| (PathBuf::from(d), false))
     }
 
+    pub(crate) fn backup_problem(&self) -> Option<String> {
+        self.problems.lock().unwrap_or_else(|e| e.into_inner()).get(PROBLEM).cloned()
+    }
+
+    pub(crate) fn last_backup(&self) -> Option<Saved> {
+        made(&self.backup_folder().0).into_iter().next().map(saved)
+    }
+
     pub fn backups(&self) -> BackupsView {
         let (folder, usual_folder) = self.backup_folder();
-        let list: Vec<Saved> = made(&folder)
-            .into_iter()
-            .map(|(at, path)| Saved {
-                file: path.to_string_lossy().into_owned(),
-                at: at.format("%Y-%m-%dT%H:%M:%S").to_string(),
-                bytes: std::fs::metadata(&path).map_or(0, |m| m.len()),
-                holds: backup::look_in(&path).ok(),
-            })
-            .collect();
+        let list: Vec<Saved> = made(&folder).into_iter().map(saved).collect();
         let now = self.store().contents();
-        let problem = self.problems.lock().unwrap_or_else(|e| e.into_inner()).get(PROBLEM).cloned();
+        let problem = self.backup_problem();
         BackupsView { folder: folder.to_string_lossy().into_owned(), usual_folder, offer: empty(&now) && list.iter().any(|b| b.holds.as_ref().is_some_and(|h| !empty(h))), list, now, problem }
     }
 
@@ -142,8 +147,14 @@ impl Service {
     pub fn back_up(&self) -> Result<PathBuf> {
         let done = self.make_backup();
         match &done {
-            Ok(_) => self.clear_problem(PROBLEM),
-            Err(e) => self.note_problem(PROBLEM, format!("The last backup failed: {e:#}. It will be tried again.")),
+            Ok(_) => {
+                self.clear_problem(PROBLEM);
+                upkeep::info("Backed up");
+            }
+            Err(e) => {
+                upkeep::problem(&format!("The backup failed: {e:#}"));
+                self.note_problem(PROBLEM, format!("The last backup failed: {e:#}. It will be tried again."));
+            }
         }
         done
     }
@@ -201,6 +212,7 @@ impl Service {
             self.back_up()?;
         }
         let left = self.store().restore(file)?;
+        upkeep::info(&format!("Restored the backup {}", file.file_name().unwrap_or_default().to_string_lossy()));
         put_back_files(&self.data(), &left.files)?;
         let mut s = self.store();
         // The backup may come from a PC with other drives.

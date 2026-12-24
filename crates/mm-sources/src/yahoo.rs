@@ -2,6 +2,7 @@
 //! indices (^NZ50), currencies (NZDUSD=X), futures (GC=F) and crypto (BTC-USD). Unofficial: it
 //! can change or refuse without notice, so callers keep what they have and try again later.
 
+use crate::seen::{self, noted};
 use crate::{Result, SourceError};
 use mm_core::symbols::is_valid_symbol;
 use mm_core::Bar;
@@ -258,18 +259,21 @@ pub fn parse_chart(text: &str, range_is_one_day: bool) -> Result<Chart> {
 
 /// Fetches a chart, trying Yahoo's second host if the first refuses.
 pub async fn fetch_chart(client: &reqwest::Client, symbol: &str, interval: Interval, span: Span<'_>) -> Result<Chart> {
-    let one_day = matches!(span, Span::Range("1d"));
-    let mut last = SourceError::NoData(symbol.into());
-    for host in HOSTS {
-        let url = chart_url(host, symbol, interval, span)?;
-        match client.get(&url).send().await {
-            Ok(r) if r.status().is_success() => return parse_chart(&r.text().await?, one_day),
-            Ok(r) if r.status().as_u16() == 404 => return Err(SourceError::NoData(symbol.into())),
-            Ok(r) => last = SourceError::Status { source_name: "Yahoo", status: r.status().as_u16() },
-            Err(e) => last = e.into(),
+    noted(&seen::YAHOO_PRICES, async {
+        let one_day = matches!(span, Span::Range("1d"));
+        let mut last = SourceError::NoData(symbol.into());
+        for host in HOSTS {
+            let url = chart_url(host, symbol, interval, span)?;
+            match client.get(&url).send().await {
+                Ok(r) if r.status().is_success() => return parse_chart(&r.text().await?, one_day),
+                Ok(r) if r.status().as_u16() == 404 => return Err(SourceError::NoData(symbol.into())),
+                Ok(r) => last = SourceError::Status { source_name: "Yahoo", status: r.status().as_u16() },
+                Err(e) => last = e.into(),
+            }
         }
-    }
-    Err(last)
+        Err(last)
+    })
+    .await
 }
 
 /// One match from Yahoo's symbol search.
@@ -309,12 +313,15 @@ pub fn parse_search(text: &str) -> Result<Vec<Found>> {
 }
 
 pub async fn search(client: &reqwest::Client, query: &str) -> Result<Vec<Found>> {
-    let url = search_url(query).ok_or_else(|| SourceError::BadSymbol(query.into()))?;
-    let r = client.get(url).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "Yahoo search", status: r.status().as_u16() });
-    }
-    parse_search(&r.text().await?)
+    noted(&seen::YAHOO_PRICES, async {
+        let url = search_url(query).ok_or_else(|| SourceError::BadSymbol(query.into()))?;
+        let r = client.get(url).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Yahoo search", status: r.status().as_u16() });
+        }
+        parse_search(&r.text().await?)
+    })
+    .await
 }
 
 #[cfg(test)]

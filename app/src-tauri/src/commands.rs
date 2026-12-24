@@ -17,6 +17,7 @@ use mm_sources::newsdesk::Story;
 use mm_service::defaults::{Fixed, MACRO, MARKETS};
 use mm_service::scan::{Movers, ScanRow};
 use mm_service::sync::Analysis;
+use mm_service::upkeep::{log_folder, Light, UpkeepView};
 use mm_service::Need;
 use mm_sources::yahoo::Found;
 use mm_store::{Pin, Quote, Watchlist};
@@ -837,6 +838,26 @@ pub async fn clear_downloads(st: St<'_>) -> Res<()> {
     st.svc.store().clear_downloads().map_err(e)?;
     st.poke.notify_one();
     Ok(())
+}
+
+// ── Sources and log ─────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn upkeep(st: St<'_>) -> Res<UpkeepView> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.upkeep_view()).await.map_err(e)
+}
+
+/// For the light in the status bar; changes arrive as "light" events.
+#[tauri::command]
+pub async fn light(st: St<'_>) -> Res<Light> {
+    Ok(st.svc.light())
+}
+
+/// Opens the log's folder.
+#[tauri::command]
+pub async fn open_logs(st: St<'_>) -> Res<()> {
+    open_in_browser(&log_folder(&st.svc.home).to_string_lossy()).map_err(e)
 }
 
 // ── Backups ─────────────────────────────────────────────────────────────────

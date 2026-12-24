@@ -508,6 +508,21 @@ export interface DeepView {
 export interface DeepRow { symbol: string; name: string; currency: string; years: number; stretch: DeepStretch | null; revenue: (number | null)[]; reports: number; read: number; followed: boolean; related_to: string[]; why: string | null }
 export interface DeepList { rows: DeepRow[]; waiting: number; without: string[]; reading: boolean }
 
+// ── Sources and log ────────────────────────────────────────────────────────
+
+/** Times are seconds since 1970. */
+export interface SourceRow {
+  name: string; what: string; local: boolean; state: "new" | "ok" | "failing";
+  seen: { last_ok: number | null; last_fail: number | null; fails: number; since: number | null; why: string | null };
+}
+export interface JobRow { name: string; what: string; working_since: number | null; last_done: number | null; next: number | null; crashes: number; last_crash: number | null }
+export interface UpkeepView {
+  now: number; sources: SourceRow[]; jobs: JobRow[]; bytes: number; symbols: number; last_backup: Backup | null; backup_problem: string | null;
+  log: { at: string; kind: "info" | "problem"; text: string }[]; log_folder: string;
+}
+/** What is in trouble, for the status bar. */
+export interface Light { failing: string[]; crashed: string[]; backup: boolean }
+
 // ── Backups ────────────────────────────────────────────────────────────────
 
 export interface BackupHolds { watchlists: number; shares: number; holdings: number; alerts: number; forecasts: number; results: number; reports: number }

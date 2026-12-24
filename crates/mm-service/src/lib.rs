@@ -12,6 +12,7 @@
 //! - [`backups`]: a small daily copy of what can't be downloaded again.
 //! - [`mentioned`]: price history for every share any screen names.
 //! - [`tape`]: what the ticker shows and in which order.
+//! - [`upkeep`]: which sources work, the background jobs, and the log.
 //! - [`sync`]: fetches quotes and history and saves them (network).
 
 pub mod after;
@@ -44,6 +45,7 @@ pub mod rules;
 pub mod scan;
 pub mod sync;
 pub mod tape;
+pub mod upkeep;
 pub mod watchinfo;
 pub mod world;
 pub mod yeardays;

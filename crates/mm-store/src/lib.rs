@@ -723,6 +723,11 @@ impl Store {
         Ok(self.con.query_row("SELECT COUNT(*) FROM watchlists", [], |r| r.get::<_, i64>(0))? == 0)
     }
 
+    /// How many symbols have daily prices here.
+    pub fn symbols_with_history(&self) -> Result<usize> {
+        Ok(self.con.query_row("SELECT COUNT(*) FROM history WHERE interval = '1d' AND complete = 1", [], |r| r.get::<_, i64>(0))? as usize)
+    }
+
     /// Clears everything the app downloaded (history and quotes), keeping watchlists, pins and
     /// settings, and the results of past releases: their source lists only the latest.
     pub fn clear_downloads(&mut self) -> Result<()> {

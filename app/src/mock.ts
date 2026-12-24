@@ -2,7 +2,7 @@
 // random walks from a fixed seed. The desktop app never uses this file.
 
 import { COUNTRIES_SHAPES } from "./worldmap";
-import type { Backup, DeepList, DeepUnit, DeepView, Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
+import type { Backup, UpkeepView, DeepList, DeepUnit, DeepView, Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 
 const MARKETS = [
   ["^NZ50", "NZX 50", "Asia-Pacific"], ["^AXJO", "ASX 200", "Asia-Pacific"], ["^N225", "Nikkei 225", "Asia-Pacific"],
@@ -247,6 +247,28 @@ const backups: Backup[] = [0, 1, 2, 3, 4, 5, 6, 11, 18, 25, 56, 87].map((days, i
   return { file: `demo-${days}`, at, bytes: 6_400_000 - days * 41_000, holds: { watchlists: days > 50 ? 2 : 3, shares: 41 - Math.min(20, Math.floor(days / 3)), holdings: days > 20 ? 11 : 12, alerts: days > 4 ? 2 : 3, forecasts: 4380 - days * 40, results: 1510 - days * 9, reports: 96 - Math.floor(days / 4) } };
 });
 
+function demoUpkeep(): UpkeepView {
+  const now = Math.floor(Date.now() / 1000), local = ["Newsdesk", "Worldmodel", "Ollama"];
+  const at = (min: number) => { const d = new Date(Date.now() - min * 60_000); return new Date(d.getTime() - d.getTimezoneOffset() * 60_000).toISOString().slice(0, 19); };
+  const src: [string, string, number, string?, number?][] = [
+    ["Yahoo prices", "Prices and history of shares, indexes, currencies and commodities", 0.1], ["Yahoo companies", "Details, accounts, results dates, analysts, insiders, options", 4], ["Yahoo markets", "Members of indexes, sectors, and private companies", 130],
+    ["Yahoo calendar", "Results of economic releases", 12], ["ForexFactory", "Forecasts for economic releases", 1510, "it says it was asked too often (429)", 95], ["interest.co.nz", "New Zealand releases with their results", 21], ["Nager.Date", "Public holidays", 9200], ["FRED", "Economy figures, where Worldmodel has none", 340],
+    ["IMF", "The outlook for the next years", 0, "no answer in time", 2900], ["SEC", "US companies' accounts, reports and announcements", 38], ["US House", "Share trades of members of the House", 52], ["US Senate", "Share trades of senators", 51], ["ASX", "Annual reports of Australian companies", 1300], ["Company websites", "Annual reports of New Zealand companies", 1290],
+    ["GitHub lists", "Members of the S&P 500 and of Congress", 4100], ["Stooq", "US daily prices, when Yahoo has none", 0], ["Newsdesk", "News stories", 3], ["Worldmodel", "Economy figures and central banks", 9], ["Ollama", "The model that reads company reports", 800, "could not be reached", 70],
+  ];
+  const job = (name: string, what: string, working: number | null, done: number | null, next: number | null, crashes = 0) => ({ name, what, working_since: working == null ? null : now - working * 60, last_done: done == null ? null : now - done * 60, next: next == null ? null : now + next * 60, crashes, last_crash: crashes ? now - 41 * 60 : null });
+  return {
+    now, bytes: 2_994_671_616, symbols: 4211, last_backup: backups[0], backup_problem: null, log_folder: "D:\\Marketmonitor\\data\\logs",
+    sources: src.map(([name, what, ok, why, since]) => ({ name, what, local: local.includes(name), state: why ? "failing" as const : ok ? "ok" as const : "new" as const, seen: { last_ok: ok ? Math.round(now - ok * 60) : null, last_fail: why ? now - 240 : null, fails: why ? 4 : 0, since: since ? now - since * 60 : null, why: why ?? null } })),
+    jobs: [
+      job("quotes", "Latest prices, and alerts on them", null, 0.05, 0.1), job("history", "Price history of the shares you follow", null, 11, 19), job("mentioned", "Price history of every other share a page names", 6, 34, null), job("calendar", "Release dates, holidays and company dates", null, 22, 8), job("releases", "Results of economic releases", null, 12, 4),
+      job("economy", "Economy figures, and company details for watchlist columns", null, 9, 1), job("markets", "Members of markets and sectors, insiders and analysts", null, 15, 15), job("congress", "Share trades of members of Congress", null, 51, 9), job("after", "What happened next: announcements, news and measuring", null, 38, 22, 1),
+      job("accounts", "Ten years of accounts, and new annual reports", null, 27, 33), job("forecasts", "Weekly forecasts", null, 7, 13), job("ticker", "The ticker at the top of the screen", 320, null, null), job("backup", "The daily backup", null, 16, 14),
+    ],
+    log: ([[41, 1, "A background job crashed (What happened next: announcements, news and measuring); it starts again in 30 seconds"], [41, 1, "Crash at after.rs:0: a made-up crash for the demo"], [70, 0, "Ollama: could not be reached (it last worked today, 09:12)"], [95, 1, "ForexFactory: it says it was asked too often (429) (it last worked yesterday, 14:50)"], [300, 0, "US House works again, after 2 hours"], [318, 0, "Backed up"], [320, 0, "MarketMonitor demo started"], [735, 0, "Closed"], [1440, 0, "Backed up"], [2900, 1, "IMF: no answer in time (it has not worked yet)"]] as [number, number, string][]).map(([m, bad, text]) => ({ at: at(m), kind: bad ? "problem" as const : "info" as const, text })),
+  };
+}
+
 const listeners = new Map<string, ((p: unknown) => void)[]>();
 export function on(event: string, fn: (p: unknown) => void) {
   listeners.set(event, [...(listeners.get(event) ?? []), fn]);
@@ -291,6 +313,9 @@ export async function call(cmd: string, a: Record<string, any>): Promise<unknown
     case "order_pins": pins = (a.ids as number[]).map((id) => pins.find((p) => p.id === id)!).filter(Boolean); fire("pins-changed", null); return;
     case "settings": return { ...settings };
     case "set_setting": settings[a.key] = a.value; return;
+    case "upkeep": return demoUpkeep();
+    case "light": return { failing: ["ForexFactory", "IMF"], crashed: ["after"], backup: false };
+    case "open_logs": return;
     case "backups": return { folder: settings.backup_dir || "D:\\Marketmonitor\\data\\backups", usual_folder: !settings.backup_dir, list: structuredClone(backups), now: backups[0].holds, offer: false, problem: null };
     case "keep_ui": return;
     case "back_up_now": { const d = new Date(), p = (n: number) => String(n).padStart(2, "0"); backups.unshift({ ...backups[0], file: `demo-${Date.now()}`, at: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}:00` }); return; }

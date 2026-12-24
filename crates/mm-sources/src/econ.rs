@@ -8,6 +8,7 @@
 //!
 //! All dates become New Zealand dates (holidays keep their own country's date).
 
+use crate::seen::{self, noted};
 use crate::{Result, SourceError};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, NaiveTime, TimeZone};
 use mm_core::calendar::{country_of_currency, nz_date, tz_of, Event, Kind};
@@ -214,18 +215,27 @@ async fn get_text(client: &reqwest::Client, url: &str, name: &'static str) -> Re
 /// One ForexFactory week. Next week's file only appears late in the week: until then it is
 /// an empty list.
 pub async fn fetch_ff(client: &reqwest::Client, url: &str) -> Result<Vec<Event>> {
-    match get_text(client, url, "ForexFactory").await {
-        Err(SourceError::Status { status: 404, .. }) if url == FF_NEXT_WEEK => Ok(vec![]),
-        r => parse_ff(&r?),
-    }
+    noted(&seen::FOREXFACTORY, async {
+        match get_text(client, url, "ForexFactory").await {
+            Err(SourceError::Status { status: 404, .. }) if url == FF_NEXT_WEEK => Ok(vec![]),
+            r => parse_ff(&r?),
+        }
+    })
+    .await
 }
 
 pub async fn fetch_ic(client: &reqwest::Client, week: NaiveDate) -> Result<Vec<Event>> {
-    Ok(parse_ic(&get_text(client, &ic_url(week), "interest.co.nz").await?, week))
+    noted(&seen::INTEREST, async {
+        Ok(parse_ic(&get_text(client, &ic_url(week), "interest.co.nz").await?, week))
+    })
+    .await
 }
 
 pub async fn fetch_holidays(client: &reqwest::Client, year: i32, country: &str) -> Result<Vec<Event>> {
-    parse_nager(&get_text(client, &nager_url(year, country), "Nager.Date").await?, country)
+    noted(&seen::HOLIDAYS, async {
+        parse_nager(&get_text(client, &nager_url(year, country), "Nager.Date").await?, country)
+    })
+    .await
 }
 
 #[cfg(test)]

@@ -54,6 +54,7 @@ pub struct Service {
     /// Yahoo cookie + crumb for company dates, made when first needed.
     pub(crate) session: Mutex<Option<std::sync::Arc<mm_sources::company::Session>>>,
     /// Calendar feeds that failed on their last try.
+    pub(crate) upkeep: crate::upkeep::Upkeep,
     pub(crate) problems: Mutex<std::collections::BTreeMap<String, String>>,
     /// Measured cases for the "what happened next" page, rebuilt in the background.
     pub(crate) after: Mutex<Option<std::sync::Arc<crate::after::Cache>>>,
@@ -217,7 +218,7 @@ impl Service {
     }
 
     pub fn with_store(store: Store, home: PathBuf) -> Self {
-        Self { store: Mutex::new(store), client: mm_sources::client(), home, waiting: Mutex::new(Vec::new()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()), holdings_lock: tokio::sync::Mutex::new(()), downloading: Mutex::new(HashMap::new()), opened: Mutex::new(Vec::new()), weeks: Default::default() }
+        Self { store: Mutex::new(store), client: mm_sources::client(), home, waiting: Mutex::new(Vec::new()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), upkeep: Default::default(), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()), holdings_lock: tokio::sync::Mutex::new(()), downloading: Mutex::new(HashMap::new()), opened: Mutex::new(Vec::new()), weeks: Default::default() }
     }
 
     /// The store, for the window's simple reads and writes. Never hold it across an await.
@@ -449,9 +450,10 @@ impl Service {
     }
 
     async fn stooq_daily(&self, symbol: &str) -> Vec<Bar> {
-        let Some(url) = stooq::daily_url(symbol).filter(|_| !symbol.contains(['.', '^', '='])) else { return vec![] };
-        let Ok(r) = self.client.get(url).send().await else { return vec![] };
-        r.text().await.ok().and_then(|t| stooq::parse_daily(&t).ok()).unwrap_or_default()
+        if symbol.contains(['.', '^', '=']) {
+            return vec![];
+        }
+        stooq::fetch_daily(&self.client, symbol).await.unwrap_or_default()
     }
 
     /// Folds 5-minute bars older than 60 days into hourly ones, a symbol at a time so the

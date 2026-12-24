@@ -122,12 +122,8 @@ impl Service {
         // The members list (party and state), weekly.
         let members_at = self.store().blob("congress:members").ok().flatten().map(|(at, _)| at);
         if members_at.is_none_or(|at| now - at > 7 * 86400) {
-            if let Ok(r) = self.client.get(src::LEGISLATORS).send().await {
-                if let Ok(j) = r.text().await {
-                    if src::parse_legislators(&j).is_ok() {
-                        let _ = self.store().put_blob("congress:members", now, &j);
-                    }
-                }
+            if let Ok(j) = src::fetch_legislators(&self.client).await {
+                let _ = self.store().put_blob("congress:members", now, &j);
             }
         }
 

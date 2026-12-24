@@ -281,7 +281,15 @@ function allSymbols() {
   return [...s];
 }
 
-export async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
+/** With ?slow=700 in the address every answer takes that many milliseconds, for trying what a page
+ *  does when it is left before its answer comes. */
+const slow = Number(new URLSearchParams(location.search).get("slow")) || 0;
+export async function answer(cmd: string, a: Record<string, any>): Promise<unknown> {
+  if (slow) await new Promise((ok) => setTimeout(ok, slow));
+  return call(cmd, a);
+}
+
+async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
   switch (cmd) {
     case "app_info": return { version: "demo", home: "(demo data, not real prices)", markets: MARKETS, macro_board: MACRO };
     case "watchlists": return structuredClone(watch);

@@ -7,7 +7,7 @@ import * as mock from "./mock";
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
-  if (!inTauri) return mock.call(cmd, args) as Promise<T>;
+  if (!inTauri) return mock.answer(cmd, args) as Promise<T>;
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
 }

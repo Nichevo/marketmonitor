@@ -212,7 +212,7 @@ export async function startTerminal(root: HTMLElement) {
   on("after", () => { if (S.view === "after") show("after"); });
   on("congress", () => {
     if (S.view === "cong") show("cong");
-    else if (S.view === "work") loadCongress(S.symbol);
+    else if (S.view === "work") { drawCongressBox(S.symbol); loadCongress(S.symbol); }
   });
   on("calendar", () => {
     if (S.view === "cal") show("cal");
@@ -390,12 +390,21 @@ function openScreens() {
   });
 }
 
+/** An empty page to draw on. Each gets its own, so that an answer that comes after a page was left
+ *  finds the page it was for, out of sight, and not the one that is open by then. */
+function blankPage(): HTMLElement {
+  const el = document.createElement("div");
+  el.className = "view-in";
+  $("#view").replaceChildren(el);
+  return el;
+}
+
 function show(v: View) {
   // The line at the bottom is about the page being left.
   if (v !== S.view) setStatus("");
   S.view = v;
   document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal", "news", "eco", "mkt", "sect", "find", "why", "alerts", "mine"][i] === v));
-  const el = $("#view");
+  const el = blankPage();
   studio?.destroy();
   studio = null;
   destroyG2();
@@ -931,6 +940,7 @@ async function loadSymbol(sym: string, fit: boolean) {
   document.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => r.classList.toggle("sel", r.dataset.s === sym));
   renderQuoteHead();
   setStatus(`Loading ${sym} ${S.range}…`);
+  drawCongressBox(sym);
   try {
     const [chart, an] = await Promise.all([api.chart(sym, S.range), api.analysis(sym).catch(() => null)]);
     if (seq !== loadSeq || !studio) return;
@@ -961,6 +971,7 @@ function eventSpan(range: string): [number, number] {
 let eventsSeq = 0;
 async function loadEvents(sym: string) {
   const seq = ++eventsSeq;
+  loadCongress(sym);
   const [years, days] = eventSpan(S.range);
   const [events, news] = await Promise.all([
     api.chartEvents(sym, years).catch(() => [] as CalEvent[]),
@@ -969,13 +980,16 @@ async function loadEvents(sym: string) {
   if (seq !== eventsSeq || sym !== S.symbol || !studio) return;
   studio.setEvents(events, news.stories);
   renderEventStrip(events, news.stories, news.note);
-  loadCongress(sym);
 }
 
-/** Congress members' trades in this share: marks on the chart and the workspace box. */
-async function loadCongress(sym: string) {
+/** Congress members' trades in the workspace box. It doesn't wait for the chart. */
+function drawCongressBox(sym: string) {
   const box = document.querySelector<HTMLElement>("#p-cong");
   if (box) renderCongressBox(box, sym, { openSymbol, setStatus, full: () => show("cong") });
+}
+
+/** Congress members' trades in this share, marked on the chart. */
+async function loadCongress(sym: string) {
   // Only US-listed shares are in the reports.
   if (/[.^=]/.test(sym) || sym.includes("-USD")) { studio?.setCongress([]); return; }
   const v = await api.congress({ symbol: sym, days: 0, limit: 3000 }).catch(() => null);
@@ -1460,7 +1474,7 @@ async function run(raw: string) {
         studio = null;
         const now = new Date();
         const ym: [number, number] | undefined = m ? [Number(m[1]), Number(m[2])] : mi >= 0 ? [mi + 1 < now.getMonth() + 1 ? now.getFullYear() + 1 : now.getFullYear(), mi + 1] : undefined;
-        return renderCalendar($("#view"), { openSymbol, setStatus }, ym);
+        return renderCalendar(blankPage(), { openSymbol, setStatus }, ym);
       }
       case "REFRESH": case "R": return refreshAll(true);
       case "PANEL": return api.togglePinned();

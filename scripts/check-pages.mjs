@@ -106,6 +106,41 @@ async function walk(page, list, tag, wait) {
   }
 }
 
+/** Goes from page to page before each has its answer: one that comes late must not upset the page
+ *  that is open by then. */
+async function hurry(page, list) {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  // Pages put what went wrong in the status bar, where the next page soon writes over it.
+  await page.exposeFunction("saidWrong", (t) => errors.push(t));
+  await page.evaluate(() => {
+    const bar = document.querySelector(".status .msg");
+    new MutationObserver(() => /(Type|Reference|Range)Error/.test(bar.textContent) && window.saidWrong(bar.textContent)).observe(bar, { childList: true, characterData: true, subtree: true });
+  });
+  let before = "";
+  for (const what of [...list, "HELP"]) {
+    await page.keyboard.press("Escape");
+    let name = what;
+    if (typeof what === "number") {
+      await page.keyboard.press("Control+k");
+      const item = page.locator(".screens .scr").nth(what);
+      name = (await item.locator("b").innerText()).trim();
+      await item.click();
+    } else {
+      await page.fill("#cmd", what);
+      await page.press("#cmd", "Enter");
+    }
+    await page.waitForTimeout(300);
+    if (errors.length) note(`${before} (left early for ${name})`, [...new Set(errors.splice(0))]);
+    before = name;
+  }
+  const top = () => page.evaluate(() => document.querySelector("#view").innerText.slice(0, 200));
+  const help = await top();
+  await page.waitForTimeout(1000);
+  if ((await top()) !== help) errors.push("a page that was left drew over this one");
+  note(`${before} (after hurrying)`, [...new Set(errors)]);
+}
+
 /** Every command the screens call has to exist in the program, and in the demo. */
 function commandsExist() {
   const calls = [...readFileSync(join(root, "app/src/api.ts"), "utf8").matchAll(/call<.*?>\("(\w+)"/g)].map((m) => m[1]);
@@ -120,7 +155,7 @@ async function demo() {
   const dist = join(root, "app/dist"), types = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".woff2": "font/woff2", ".woff": "font/woff" };
   if (!existsSync(join(dist, "index.html"))) throw new Error("app/dist is missing: run npm run build in app first");
   const server = createServer((q, a) => {
-    const file = join(dist, normalize(q.url === "/" ? "/index.html" : q.url.split("?")[0]));
+    const path = q.url.split("?")[0], file = join(dist, normalize(path === "/" ? "/index.html" : path));
     if (!file.startsWith(dist) || !existsSync(file)) return a.writeHead(404).end();
     a.writeHead(200, { "content-type": types[extname(file)] ?? "application/octet-stream" }).end(readFileSync(file));
   });
@@ -146,6 +181,12 @@ async function demo() {
       await walk(page, all.filter((_, i) => i % 3 === k), `${w}x${h}`, 700);
     })());
   }
+  for (let k = 0; k < 2; k++) jobs.push((async () => {
+    const page = await open(1440, 900, "?slow=500");
+    await page.waitForSelector("#cmd");
+    await page.waitForTimeout(2500);
+    await hurry(page, all.filter((_, i) => i % 2 === k));
+  })());
   // The side panel and the ticker are windows of their own.
   for (const [hash, w, h] of [["#pinned", 380, 900], ["#strip", 1440, 60]]) jobs.push((async () => {
     const page = await open(w, h, hash), errors = [];

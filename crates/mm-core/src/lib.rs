@@ -12,6 +12,7 @@ pub mod bars;
 pub mod breadth;
 pub mod brief;
 pub mod calendar;
+pub mod closes;
 pub mod congress;
 pub mod econ;
 pub mod forecast;

@@ -348,16 +348,21 @@ impl Service {
 
     /// Downloads whatever history is missing for one symbol. Returns true when anything new came.
     pub async fn ensure_history(&self, symbol: &str) -> Result<bool> {
-        self.ensure_intervals(symbol, false).await
+        self.ensure_intervals(symbol, None).await
     }
 
     /// Only the daily history (for shares the "what happened next" page measures), topped up
     /// daily.
     pub async fn ensure_daily(&self, symbol: &str) -> Result<bool> {
-        self.ensure_intervals(symbol, true).await
+        self.ensure_daily_after(symbol, DAILY_EVERY).await
     }
 
-    async fn ensure_intervals(&self, symbol: &str, daily_only: bool) -> Result<bool> {
+    /// Only the daily history, topped up when that was last done more than `secs` ago.
+    pub async fn ensure_daily_after(&self, symbol: &str, secs: i64) -> Result<bool> {
+        self.ensure_intervals(symbol, Some(secs)).await
+    }
+
+    async fn ensure_intervals(&self, symbol: &str, daily_only: Option<i64>) -> Result<bool> {
         let lock = self.downloading.lock().unwrap_or_else(|e| e.into_inner()).entry(symbol.to_string()).or_default().clone();
         let got = {
             let _one = lock.lock().await;
@@ -371,18 +376,18 @@ impl Service {
         got
     }
 
-    async fn fetch_intervals(&self, symbol: &str, daily_only: bool) -> Result<bool> {
+    async fn fetch_intervals(&self, symbol: &str, daily_only: Option<i64>) -> Result<bool> {
         let now = Utc::now().timestamp();
         // (interval, first download, refresh after seconds, overlap when topping up, how far
         // back Yahoo keeps it)
         let plan: [(Interval, &str, i64, i64, i64); 4] = [
-            (Interval::D1, "max", if daily_only { DAILY_EVERY } else { 6 * 3600 }, 10 * 86400, i64::MAX),
+            (Interval::D1, "max", daily_only.unwrap_or(6 * 3600), 10 * 86400, i64::MAX),
             (Interval::Mo1, "max", 86400, 62 * 86400, i64::MAX),
             (Interval::H1, "730d", 3600, 2 * 86400, 729 * 86400),
             (Interval::M5, "60d", 1800, 86400, M5_KEPT),
         ];
         let mut changed = false;
-        for (iv, full, stale, overlap, kept) in plan.into_iter().take(if daily_only { 1 } else { 4 }) {
+        for (iv, full, stale, overlap, kept) in plan.into_iter().take(if daily_only.is_some() { 1 } else { 4 }) {
             let code = iv.code();
             let split_key = format!("split:{symbol}:{code}");
             let (fetched, last, split_done) = {

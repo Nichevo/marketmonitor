@@ -1,11 +1,12 @@
 //! Background work: fresh quotes every few seconds for markets that are open (every 15 minutes
-//! for closed ones), history top-ups every 30 minutes, prices for every other share mentioned,
-//! the calendar, and move alerts. Each job starts again by itself if it crashes.
+//! for closed ones), history top-ups every 30 minutes, prices for every other share mentioned and
+//! for other programs that ask, the calendar, and move alerts. Each job starts again by itself if it crashes.
 
 use crate::AppState;
 use chrono::Utc;
 use mm_core::upkeep::wait_after_crash;
 use mm_service::alerts::{Alert, Delivery};
+use mm_service::handouts::{self, Handouts};
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,6 +20,7 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     keep("quotes", &app, &st, quotes_loop);
     keep("history", &app, &st, history_loop);
     keep("mentioned", &app, &st, mentioned_loop);
+    keep("handouts", &app, &st, handouts_loop);
     keep("economy", &app, &st, economy_loop);
     keep("congress", &app, &st, congress_loop);
     keep("announced", &app, &st, announced_loop);
@@ -345,5 +347,18 @@ async fn mentioned_loop(app: AppHandle, st: Arc<AppState>) {
             }
         }
         rest(&st, "mentioned", wait).await;
+    }
+}
+
+/// Prices for other programs on this PC that left a list of what they need. Someone may be waiting
+/// for a price they just asked for, so it looks often.
+async fn handouts_loop(_: AppHandle, st: Arc<AppState>) {
+    let folder = handouts::folder();
+    let mut handed = Handouts::default();
+    loop {
+        rest(&st, "handouts", 15).await;
+        if let Some(folder) = &folder {
+            st.svc.look_at_lists(folder, &mut handed).await;
+        }
     }
 }

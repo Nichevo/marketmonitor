@@ -1,6 +1,7 @@
 //! Outside data sources. Each source has a pure part (building URLs, reading answers), which is
 //! tested on saved answers, and a small async part that fetches.
 
+pub mod announcements;
 pub mod company;
 pub mod congress;
 pub mod econ;
@@ -12,7 +13,9 @@ pub mod newsdesk;
 pub mod ollama;
 pub mod people;
 pub mod profile;
+pub mod releases;
 pub mod sec;
+pub mod seen;
 pub mod sec_reports;
 pub mod worldmodel;
 pub mod stooq;

@@ -15,6 +15,7 @@ export const SCREENS: { title: string; items: Screen[] }[] = [
     { name: "My shares", what: "Your own holdings: gains, what drove them, and the mix", cmd: "MINE", words: "portfolio holdings mine own units cost currency" },
     { name: "Graph wall", what: "A small chart of everything you follow", cmd: "WALL", key: "F3", words: "graphs" },
     { name: "News", what: "Your companies, the markets, this share", cmd: "NEWS", key: "F11", words: "stories headlines newsdesk" },
+    { name: "Announcements", what: "What companies told NZX and the ASX", cmd: "ANN", words: "exchange notices price sensitive trading halt disclosure" },
     { name: "Calendar", what: "Rate decisions, data releases, results, holidays", cmd: "CAL", key: "F10", words: "economic rates dates dividends" },
     { name: "Alerts", what: "What to be told about and how, quiet hours, price levels, past alerts", cmd: "ALERTS", words: "notify notification popup mute pause quiet sound" },
   ] },
@@ -66,6 +67,8 @@ export const SCREENS: { title: string; items: Screen[] }[] = [
     { name: "Pinned panel", what: "Your pinned charts at the side of the screen", cmd: "PANEL", key: "F7", words: "pin side" },
     { name: "Ticker", what: "What scrolls past, and keeping it on screen when minimised", cmd: "TICKER", words: "tape strip indexes settings minimise" },
     { name: "Settings", what: "Prices, alerts, ticker tape, addresses", cmd: "SET", key: "F9", words: "options" },
+    { name: "Sources and log", what: "Which sources work, what failed and when, the background jobs", cmd: "SOURCES", words: "status health error problem crash errors failing" },
+    { name: "Backups", what: "The daily copy of your lists, holdings and settings, and putting one back", cmd: "BACKUP", words: "restore save settings" },
     { name: "Help", what: "Every command, and how each page works", cmd: "HELP", key: "F1", words: "commands" },
   ] },
 ];

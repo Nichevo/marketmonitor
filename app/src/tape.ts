@@ -76,7 +76,7 @@ export function drawPrices(el: HTMLElement, items: TapeItem[], quotes: Map<strin
 export async function drawNewsTape(el: HTMLElement, symbol: string, settings: Settings, quotes: Map<string, Quote>, open: (s: string) => void, force = false) {
   const f = await getFeed(symbol, 3, force);
   let html: string;
-  if (!f || f.note) {
+  if (!f || (f.note && !f.watchlist.length)) {
     html = `<span class="muted">News ticker: ${esc(f?.note ?? "loading")}. News comes from Newsdesk on this PC.</span>`;
   } else {
     const day = Date.now() / 1000 - 36 * 3600;
@@ -87,7 +87,7 @@ export async function drawNewsTape(el: HTMLElement, symbol: string, settings: Se
       return `<span class="who" data-s="${esc(x)}" title="${q ? "Latest price and the day's move. " : ""}Click for the chart"><span class="cc co">${esc(x.replace(/\.(NZ|AX)$/, ""))}</span>${q?.price == null ? "" : `${price(q.price)} ${move(q)}`}</span>`;
     };
     const item = (s: (typeof market)[number], tag: string) =>
-      `<span data-link="${esc(s.link)}">${s.market_moving ? `<span class="star">★</span>` : ""}${s.symbols.length ? s.symbols.slice(0, 2).map(company).join("") : `<span class="tag">${tag}</span>`}${esc(s.title)}</span>`;
+      `<span data-link="${esc(s.link)}">${s.market_moving ? `<span class="star">★</span>` : ""}${s.symbols.length ? s.symbols.slice(0, 2).map(company).join("") : `<span class="tag">${tag}</span>`}${s.exchange ? `<span class="tag">${esc(s.exchange)}</span>` : ""}${esc(s.title)}</span>`;
     html = [...market.map((s) => item(s, "MARKETS")), ...mine.map((s) => item(s, ""))].join("") || `<span class="muted">No news in the last day and a half.</span>`;
   }
   if (!put(el, html)) return;

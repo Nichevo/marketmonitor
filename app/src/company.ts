@@ -5,7 +5,7 @@
 import { api } from "./api";
 import { big, esc, pct, price } from "./fmt";
 import { dayLabel } from "./calendar";
-import type { CalEvent, CompanyPage, CompanyProfile, FigRow, Story } from "./types";
+import type { Announced, CalEvent, CompanyPage, CompanyProfile, FigRow, Story } from "./types";
 import { renderReport, reportsBox } from "./reports";
 import { estimatesTable, scenarioBox } from "./forecast";
 
@@ -163,12 +163,13 @@ export async function renderCompany(el: HTMLElement, symbol: string, ctx: Ctx, r
     ${q?.price != null ? `<div class="co-px">${esc(price(q.price))} <small>${esc(q.currency ?? p.currency ?? "")}</small> <span class="${tone(chg)}">${esc(pct(chg))}</span></div>` : ""}
     <div class="co-quick">${kv("Market value", money(p.market_cap))}${kv("P/E", num(p.pe))}${kv("Yield", pc(p.dividend_yield, 2))}${kv("Revenue growth", `<span class="${tone(p.revenue_growth)}">${pc(p.revenue_growth)}</span>`)}${kv("Net margin", pc(p.profit_margin))}${kv("Next results", page.upcoming.find((e) => e.kind === "results") ? esc(dayLabel(page.upcoming.find((e) => e.kind === "results")!.date)) : "—")}</div></div>
     ${page.note ? `<div class="co-note">${esc(page.note)}</div>` : ""}`;
+  let toldBox = `<h4>ANNOUNCEMENTS</h4><div class="muted">Loading…</div>`;
   let reportId = 0;
   const draw = () => {
     body.innerHTML = `${head}<div class="co-cols">
       <div class="co-col">${valuation(p, page)}</div>
       <div class="co-col co-mid">${reportId ? "" : about(p) + figures(page, quarters) + estimatesTable(p) + `<div class="co-box co-fc"></div>`}</div>
-      <div class="co-col">${dates(page)}${newsBox(news?.stories ? [...news.stories].sort((a, b) => b.at - a.at) : [], news?.note ?? null)}</div></div>`;
+      <div class="co-col">${dates(page)}${/\.(NZ|AX)$/.test(symbol) ? `<div class="co-box co-an">${toldBox}</div>` : ""}${newsBox(news?.stories ? [...news.stories].sort((a, b) => b.at - a.at) : [], news?.note ?? null)}</div></div>`;
     body.querySelectorAll<HTMLButtonElement>(".co-q").forEach((b) => (b.onclick = () => { quarters = b.dataset.q === "1"; localStorage.setItem("mm.co.q", quarters ? "1" : "0"); draw(); }));
     const mid = body.querySelector<HTMLElement>(".co-mid")!;
     if (reportId) renderReport(mid, reportId, () => { reportId = 0; draw(); }, ctx.setStatus).catch((e) => ctx.setStatus(String(e)));
@@ -176,7 +177,21 @@ export async function renderCompany(el: HTMLElement, symbol: string, ctx: Ctx, r
     if (fc) scenarioBox(fc, page, ctx.setStatus);
     reportsBox(body.querySelector<HTMLElement>(".co-reports")!, page.symbol, (id) => { reportId = id; draw(); }, ctx.setStatus).catch(() => undefined);
     body.querySelectorAll<HTMLElement>("[data-web]").forEach((x) => (x.onclick = () => api.openWeb(x.dataset.web!).catch(() => undefined)));
-    body.querySelectorAll<HTMLElement>("[data-url]").forEach((x) => (x.onclick = () => api.openStory(x.dataset.url!).catch(() => ctx.setStatus("Only Newsdesk links open from here"))));
+    openLinks(body, ctx);
   };
   draw();
+  if (!/\.(NZ|AX)$/.test(symbol)) return;
+  const told = await api.shareAnnouncements(symbol, 365).catch(() => []);
+  toldBox = announcedBox(told);
+  const box = body.querySelector<HTMLElement>(".co-an");
+  if (current !== symbol || !box) return;
+  box.innerHTML = toldBox;
+  openLinks(box, ctx);
+}
+
+const openLinks = (el: HTMLElement, ctx: Ctx) => el.querySelectorAll<HTMLElement>("[data-url]").forEach((x) => (x.onclick = () => api.openStory(x.dataset.url!).catch(() => ctx.setStatus("Only Newsdesk links open from here"))));
+
+/** The latest announcements to its exchange, with the share's change that day. */
+function announcedBox(told: Announced[]): string {
+  return `<h4>ANNOUNCEMENTS <span class="muted">to its exchange, past year, without paperwork</span></h4>${told.length ? told.slice(0, 12).map((a) => `<div class="co-ev link" data-url="${esc(a.id)}" title="Read it at ${esc(a.exchange)}"><span class="muted">${esc(new Date(a.at * 1000).toLocaleDateString("en-NZ", { day: "numeric", month: "short" }))}</span> ${a.weight === "sensitive" ? "★ " : ""}${esc(a.title)}${a.change == null ? "" : ` <span class="${tone(a.change)}" title="The share's change that day">${pct(a.change * 100, 1)}</span>`}</div>`).join("") : `<div class="muted">None saved yet. NZX lists only the last two days or so.</div>`}`;
 }

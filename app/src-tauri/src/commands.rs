@@ -2,7 +2,9 @@
 
 use crate::{windows, AppState};
 use mm_core::calendar::Event;
+use mm_service::backups::{BackupsView, Restored};
 use mm_service::alerts::{Alert, Delivery, DockAlert, Prefs};
+use mm_service::announcements::{AnnounceQuery, AnnounceRow, AnnounceView};
 use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
 use mm_service::company::CompanyPage;
@@ -16,11 +18,13 @@ use mm_sources::newsdesk::Story;
 use mm_service::defaults::{Fixed, MACRO, MARKETS};
 use mm_service::scan::{Movers, ScanRow};
 use mm_service::sync::Analysis;
+use mm_service::upkeep::{log_folder, Light, UpkeepView};
 use mm_service::Need;
 use mm_sources::yahoo::Found;
 use mm_store::{Pin, Quote, Watchlist};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use tauri::{AppHandle, Emitter, State};
@@ -198,6 +202,19 @@ pub async fn watch_info(st: St<'_>, symbols: Vec<String>) -> Res<Vec<mm_service:
 #[tauri::command]
 pub async fn congress(st: St<'_>, query: mm_service::congress::CongressQuery) -> Res<mm_service::congress::CongressView> {
     Ok(st.svc.congress(&query))
+}
+
+/// Announcements to NZX and the ASX, for their page.
+#[tauri::command]
+pub async fn announcements(st: St<'_>, query: AnnounceQuery) -> Res<AnnounceView> {
+    st.svc.announcements_view(&query).await.map_err(e)
+}
+
+/// One share's announcements, for its chart and company page. The first time, its past ones are
+/// downloaded.
+#[tauri::command]
+pub async fn share_announcements(st: St<'_>, symbol: String, days: i64) -> Res<Vec<AnnounceRow>> {
+    Ok(st.svc.share_announcements(&symbol, days.clamp(1, 3650)).await)
 }
 
 /// The "what happened next" page: what shares did after each kind of event.
@@ -555,6 +572,12 @@ pub async fn economy(st: St<'_>, country: String) -> Res<EconomyPage> {
 }
 
 /// One indicator's whole history.
+/// Past results of one release on the calendar.
+#[tauri::command]
+pub async fn release_history(st: St<'_>, country: String, title: String) -> Res<mm_service::calendar::ReleaseHistory> {
+    Ok(st.svc.release_history(&country, &title))
+}
+
 #[tauri::command]
 pub async fn econ_history(st: St<'_>, key: String) -> Res<EconHistory> {
     st.svc.econ_history(&key).ok_or_else(|| "no such indicator".to_string())
@@ -594,9 +617,13 @@ pub async fn news_feed(st: St<'_>, symbol: String, days: i64) -> Res<NewsFeed> {
     Ok(st.svc.news_feed(&symbol, days).await)
 }
 
-/// Opens a Newsdesk story in the web browser (only Newsdesk addresses).
+/// Opens a Newsdesk story in the web browser (only Newsdesk addresses), or an announcement at its
+/// exchange, by its number.
 #[tauri::command]
 pub async fn open_story(st: St<'_>, url: String) -> Res<()> {
+    if let Some(page) = mm_sources::announcements::page_of(&url) {
+        return open_in_browser(&page).map_err(e);
+    }
     if !mm_sources::newsdesk::base_ok(&url) {
         return Err("only Newsdesk links open from here".into());
     }
@@ -762,6 +789,7 @@ const SETTINGS: &[(&str, &str)] = &[
     ("members:^NZ50", ""),
     ("limit_company", "10"),
     ("limit_group", "25"),
+    ("backup_dir", ""),
 ];
 
 pub fn default_setting(key: &str) -> Option<&'static str> {
@@ -828,6 +856,71 @@ pub async fn clear_downloads(st: St<'_>) -> Res<()> {
     st.svc.store().clear_downloads().map_err(e)?;
     st.poke.notify_one();
     Ok(())
+}
+
+// ── Sources and log ─────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn upkeep(st: St<'_>) -> Res<UpkeepView> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.upkeep_view()).await.map_err(e)
+}
+
+/// For the light in the status bar; changes arrive as "light" events.
+#[tauri::command]
+pub async fn light(st: St<'_>) -> Res<Light> {
+    Ok(st.svc.light())
+}
+
+/// Opens the log's folder.
+#[tauri::command]
+pub async fn open_logs(st: St<'_>) -> Res<()> {
+    open_in_browser(&log_folder(&st.svc.home).to_string_lossy()).map_err(e)
+}
+
+// ── Backups ─────────────────────────────────────────────────────────────────
+
+#[tauri::command]
+pub async fn backups(st: St<'_>) -> Res<BackupsView> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.backups()).await.map_err(e)
+}
+
+/// The window's layout and choices, for the next backup.
+#[tauri::command]
+pub async fn keep_ui(st: St<'_>, json: String) -> Res<()> {
+    st.svc.keep_ui(&json).map_err(e)
+}
+
+#[tauri::command]
+pub async fn back_up_now(st: St<'_>) -> Res<()> {
+    let svc = st.svc.clone();
+    tauri::async_runtime::spawn_blocking(move || svc.back_up()).await.map_err(e)?.map(|_| ()).map_err(|x| format!("{x:#}"))
+}
+
+/// Puts a backup back. The window then writes its layout back and calls [`reload_windows`].
+#[tauri::command]
+pub async fn restore_backup(app: AppHandle, st: St<'_>, file: String) -> Res<Restored> {
+    let svc = st.svc.clone();
+    let (done, lost) = tauri::async_runtime::spawn_blocking(move || svc.restore(Path::new(&file))).await.map_err(e)?.map_err(|x| format!("{x:#}"))?;
+    if !lost.is_empty() {
+        let (svc, app) = (st.svc.clone(), app.clone());
+        tauri::async_runtime::spawn_blocking(move || {
+            let n = svc.read_lost_reports(&lost);
+            let _ = app.emit("status", format!("Added {n} of {} reports again", lost.len()));
+            let _ = app.emit("deep", ());
+        });
+    }
+    windows::set_pinned_on_top(&app, setting_now(st.inner(), "pinned_on_top") != "0");
+    st.strip.notify_one();
+    st.poke.notify_one();
+    Ok(done)
+}
+
+/// Every window starts afresh, after a restore.
+#[tauri::command]
+pub async fn reload_windows(app: AppHandle) -> Res<()> {
+    app.emit("reload", ()).map_err(e)
 }
 
 #[tauri::command]

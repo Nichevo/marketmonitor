@@ -2,6 +2,7 @@
 //! (from its web page), and sales divided by division, product and region, which are only in the
 //! data file that comes with each report.
 
+use crate::seen::{self, noted};
 use crate::sec::get;
 use crate::{Result, SourceError};
 use chrono::NaiveDate;
@@ -44,17 +45,20 @@ pub fn folder_url(cik: u64, accession: &str) -> String {
 
 /// The last `keep` annual reports, newest first.
 pub async fn fetch_annual(client: &reqwest::Client, ua: &str, cik: u64, keep: usize) -> Result<Vec<AnnualReport>> {
-    let (mut all, older) = parse_annual(&get(client, ua, &crate::sec::submissions_url(cik)).await?)?;
-    for name in older {
-        if all.len() >= keep || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.')) {
-            break;
+    noted(&seen::SEC, async {
+        let (mut all, older) = parse_annual(&get(client, ua, &crate::sec::submissions_url(cik)).await?)?;
+        for name in older {
+            if all.len() >= keep || !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.')) {
+                break;
+            }
+            all.extend(parse_annual(&get(client, ua, &format!("https://data.sec.gov/submissions/{name}")).await?)?.0);
         }
-        all.extend(parse_annual(&get(client, ua, &format!("https://data.sec.gov/submissions/{name}")).await?)?.0);
-    }
-    all.sort_by(|a, b| b.year_end.cmp(&a.year_end).then(a.filed.cmp(&b.filed)));
-    all.dedup_by(|a, b| a.year_end == b.year_end);
-    all.truncate(keep);
-    Ok(all)
+        all.sort_by(|a, b| b.year_end.cmp(&a.year_end).then(a.filed.cmp(&b.filed)));
+        all.dedup_by(|a, b| a.year_end == b.year_end);
+        all.truncate(keep);
+        Ok(all)
+    })
+    .await
 }
 
 /// The data file in a filing's folder listing (`index.json`).
@@ -171,15 +175,21 @@ pub fn parse_parts(xml: &str) -> Result<Vec<PartFact>> {
 
 /// Yearly sales and operating profit by part, from one annual report's data file.
 pub async fn fetch_parts(client: &reqwest::Client, ua: &str, cik: u64, report: &AnnualReport) -> Result<Vec<PartFact>> {
-    let folder = folder_url(cik, &report.accession);
-    let index = get(client, ua, &format!("{folder}/index.json")).await?;
-    let file = data_file(&index).ok_or_else(|| SourceError::NoData(format!("the data file of the report for {}", report.year_end)))?;
-    parse_parts(&get(client, ua, &format!("{folder}/{file}")).await?)
+    noted(&seen::SEC, async {
+        let folder = folder_url(cik, &report.accession);
+        let index = get(client, ua, &format!("{folder}/index.json")).await?;
+        let file = data_file(&index).ok_or_else(|| SourceError::NoData(format!("the data file of the report for {}", report.year_end)))?;
+        parse_parts(&get(client, ua, &format!("{folder}/{file}")).await?)
+    })
+    .await
 }
 
 /// The report's web page.
 pub async fn fetch_report(client: &reqwest::Client, ua: &str, cik: u64, report: &AnnualReport) -> Result<String> {
-    get(client, ua, &format!("{}/{}", folder_url(cik, &report.accession), report.document)).await
+    noted(&seen::SEC, async {
+        get(client, ua, &format!("{}/{}", folder_url(cik, &report.accession), report.document)).await
+    })
+    .await
 }
 
 const BLOCKS: &[&str] = &["p", "div", "tr", "table", "br", "li", "ul", "ol", "h1", "h2", "h3", "h4", "h5", "h6", "hr"];

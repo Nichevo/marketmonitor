@@ -7,6 +7,31 @@ use serde::{Deserialize, Serialize};
 
 pub type Point = (NaiveDate, f64);
 
+/// "0.8%", "-650M", "1.2K", "<0.1" as numbers. The letter behind is dropped: see [`amount`].
+pub fn number(s: &str) -> Option<f64> {
+    let t: String = s.trim().chars().filter(|c| c.is_ascii_digit() || *c == '.' || *c == '-').collect();
+    if t.is_empty() || t == "-" || t == "." {
+        return None;
+    }
+    t.parse().ok()
+}
+
+/// The same with the letter counted: "-650M" and "-$650 mln" are -650,000,000, "0.8%" is 0.8.
+pub fn amount(s: &str) -> Option<f64> {
+    let start = s.find(|c: char| c.is_ascii_digit())?;
+    let rest = &s[start..];
+    let end = rest.find(|c: char| !c.is_ascii_digit() && c != '.' && c != ',').unwrap_or(rest.len());
+    let n: f64 = rest[..end].replace(',', "").parse().ok()?;
+    let by = match rest[end..].trim().to_lowercase().as_str() {
+        "k" => 1e3,
+        "m" | "mln" => 1e6,
+        "b" | "bln" => 1e9,
+        "t" | "trln" => 1e12,
+        _ => 1.0,
+    };
+    Some(if s[..start].contains('-') { -n * by } else { n * by })
+}
+
 /// How a published series becomes the figure shown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -162,6 +187,21 @@ pub fn thin(points: &[Point], max: usize) -> Vec<Point> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn numbers() {
+        assert_eq!(number("0.8%"), Some(0.8));
+        assert_eq!(number("-650M"), Some(-650.0));
+        assert_eq!(number(""), None);
+        assert_eq!(number("-"), None);
+        assert_eq!(amount("-650M"), Some(-650e6));
+        assert_eq!(amount("0.8%"), Some(0.8));
+        assert_eq!(amount("-1.2B"), Some(-1.2e9));
+        assert_eq!(amount("-$1,341 mln"), Some(-1341e6));
+        assert_eq!(amount("+12%"), Some(12.0));
+        assert_eq!(amount("870 m3 (000)"), Some(870.0));
+        assert_eq!(amount("M"), None);
+    }
 
     fn d(y: i32, m: u32, day: u32) -> NaiveDate {
         NaiveDate::from_ymd_opt(y, m, day).unwrap()

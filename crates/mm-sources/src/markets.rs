@@ -2,6 +2,7 @@
 //! hundreds of shares at once, and private companies' estimated prices and funding. All from
 //! Yahoo Finance, except the S&P 500's member list (a public list on GitHub).
 
+use crate::seen::{self, noted};
 use crate::company::Session;
 use crate::yahoo::HOSTS;
 use crate::{Result, SourceError};
@@ -240,22 +241,31 @@ impl Session {
 
     /// An index's members (empty for the indices Yahoo has no list for).
     pub async fn components(&self, index: &str) -> Result<Vec<String>> {
-        parse_components(&self.summary_module(index, "components").await?)
+        noted(&seen::YAHOO_MARKETS, async {
+            parse_components(&self.summary_module(index, "components").await?)
+        })
+        .await
     }
 
     /// The ten biggest holdings of a fund, with weights.
     pub async fn holdings(&self, fund: &str) -> Result<Vec<(String, f64)>> {
-        parse_holdings(&self.summary_module(fund, "topHoldings").await?)
+        noted(&seen::YAHOO_MARKETS, async {
+            parse_holdings(&self.summary_module(fund, "topHoldings").await?)
+        })
+        .await
     }
 
     /// Prices, sizes and valuations for any number of shares.
     pub async fn share_quotes(&self, symbols: &[String]) -> Result<Vec<ShareQuote>> {
-        let mut out = Vec::with_capacity(symbols.len());
-        for part in symbols.chunks(QUOTE_MAX) {
-            let url = format!("{}/v7/finance/quote?symbols={}&fields={QUOTE_FIELDS}&crumb={}", HOSTS[0], joined(part), self.enc());
-            out.extend(parse_quotes(&body(self.client.get(url).send().await?, "Yahoo quotes").await?)?);
-        }
-        Ok(out)
+        noted(&seen::YAHOO_PRICES, async {
+            let mut out = Vec::with_capacity(symbols.len());
+            for part in symbols.chunks(QUOTE_MAX) {
+                let url = format!("{}/v7/finance/quote?symbols={}&fields={QUOTE_FIELDS}&crumb={}", HOSTS[0], joined(part), self.enc());
+                out.extend(parse_quotes(&body(self.client.get(url).send().await?, "Yahoo quotes").await?)?);
+            }
+            Ok(out)
+        })
+        .await
     }
 
     async fn screen(&self, question: String) -> Result<String> {
@@ -265,30 +275,42 @@ impl Session {
 
     /// The `n` largest companies listed on an exchange (Yahoo codes: region "jp", exchange "JPX").
     pub async fn largest(&self, region: &str, exchange: &str, n: usize) -> Result<Vec<String>> {
-        parse_screen_symbols(&self.screen(largest_query(region, exchange, 0, n.min(250))).await?)
+        noted(&seen::YAHOO_MARKETS, async {
+            parse_screen_symbols(&self.screen(largest_query(region, exchange, 0, n.min(250))).await?)
+        })
+        .await
     }
 
     /// Every private company Yahoo prices (about a hundred), most valuable first.
     pub async fn private_companies(&self) -> Result<Vec<PrivateCompany>> {
-        parse_private(&self.screen(private_query()).await?)
+        noted(&seen::YAHOO_MARKETS, async {
+            parse_private(&self.screen(private_query()).await?)
+        })
+        .await
     }
 }
 
 /// Closes for up to [`SPARK_MAX`] symbols: `range` "2y" with `interval` "1d", or "5y" with "1wk".
 pub async fn fetch_spark(client: &reqwest::Client, symbols: &[String], range: &str, interval: &str) -> Result<Closes> {
-    let mut last = SourceError::NoData("closes".into());
-    for host in HOSTS {
-        let url = format!("{host}/v8/finance/spark?symbols={}&range={range}&interval={interval}", joined(&symbols[..symbols.len().min(SPARK_MAX)]));
-        match body(client.get(url).send().await?, "Yahoo closes").await {
-            Ok(t) => return parse_spark(&t),
-            Err(e) => last = e,
+    noted(&seen::YAHOO_PRICES, async {
+        let mut last = SourceError::NoData("closes".into());
+        for host in HOSTS {
+            let url = format!("{host}/v8/finance/spark?symbols={}&range={range}&interval={interval}", joined(&symbols[..symbols.len().min(SPARK_MAX)]));
+            match body(client.get(url).send().await?, "Yahoo closes").await {
+                Ok(t) => return parse_spark(&t),
+                Err(e) => last = e,
+            }
         }
-    }
-    Err(last)
+        Err(last)
+    })
+    .await
 }
 
 pub async fn fetch_sp500(client: &reqwest::Client) -> Result<Vec<String>> {
-    parse_sp500(&body(client.get(SP500_LIST).send().await?, "S&P 500 member list").await?)
+    noted(&seen::LISTS, async {
+        parse_sp500(&body(client.get(SP500_LIST).send().await?, "S&P 500 member list").await?)
+    })
+    .await
 }
 
 #[cfg(test)]

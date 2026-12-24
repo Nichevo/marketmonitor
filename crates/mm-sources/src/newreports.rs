@@ -2,6 +2,7 @@
 //! announcements (which has most larger New Zealand companies too), or on a page of the company's
 //! own that its file in the data folder names.
 
+use crate::seen::{self, noted};
 use crate::{Result, SourceError};
 use chrono::NaiveDate;
 use mm_core::accounts::ReportPlace;
@@ -32,7 +33,8 @@ pub struct Filing {
     pub url: String,
 }
 
-fn plain(html: &str) -> String {
+/// The words of a piece of a web page.
+pub(crate) fn plain(html: &str) -> String {
     let mut out = String::new();
     let mut inside = false;
     for c in html.chars() {
@@ -46,7 +48,7 @@ fn plain(html: &str) -> String {
             _ => {}
         }
     }
-    let out = out.replace("&amp;", "&").replace("&nbsp;", " ").replace("&#39;", "'").replace("&quot;", "\"");
+    let out = out.replace("&amp;", "&").replace("&nbsp;", " ").replace("&#39;", "'").replace("&#x27;", "'").replace("&quot;", "\"").replace("&gt;", ">").replace("&lt;", "<");
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -55,9 +57,14 @@ pub fn asx_url(code: &str, year: i32) -> String {
     format!("{ASX}/asx/v2/statistics/announcements.do?by=asxCode&asxCode={code}&timeframe=Y&year={year}")
 }
 
+/// The company named above its list; nothing when the exchange has none by that code.
+pub(crate) fn company_named(html: &str) -> String {
+    html.split_once("Company announcements for").and_then(|(_, r)| r.split_once("<span")).map(|(n, _)| plain(n)).unwrap_or_default()
+}
+
 /// The company named above the list, and its announcements.
 pub fn parse_asx(html: &str) -> (String, Vec<Filing>) {
-    let name = html.split_once("Company announcements for").and_then(|(_, r)| r.split_once("<span")).map(|(n, _)| plain(n)).unwrap_or_default();
+    let name = company_named(html);
     let rows = html
         .split("<tr")
         .filter_map(|row| {
@@ -161,55 +168,64 @@ async fn get(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-async fn text(client: &reqwest::Client, url: &str) -> Result<String> {
+pub(crate) async fn text(client: &reqwest::Client, url: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&get(client, url).await?).into_owned())
 }
 
 pub async fn fetch_asx(client: &reqwest::Client, code: &str, year: i32) -> Result<(String, Vec<Filing>)> {
-    if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err(SourceError::BadSymbol(code.into()));
-    }
-    Ok(parse_asx(&text(client, &asx_url(code, year)).await?))
+    noted(&seen::ASX, async {
+        if code.is_empty() || !code.chars().all(|c| c.is_ascii_alphanumeric()) {
+            return Err(SourceError::BadSymbol(code.into()));
+        }
+        Ok(parse_asx(&text(client, &asx_url(code, year)).await?))
+    })
+    .await
 }
 
 /// An announcement's PDF, and its address.
 pub async fn fetch_asx_pdf(client: &reqwest::Client, f: &Filing) -> Result<(Vec<u8>, String)> {
-    let page = text(client, &f.url).await?;
-    let url = asx_pdf(&page).ok_or_else(|| SourceError::Parse("the ASX page has no PDF link".into()))?;
-    Ok((get(client, &url).await?, url))
+    noted(&seen::ASX, async {
+        let page = text(client, &f.url).await?;
+        let url = asx_pdf(&page).ok_or_else(|| SourceError::Parse("the ASX page has no PDF link".into()))?;
+        Ok((get(client, &url).await?, url))
+    })
+    .await
 }
 
 /// The year's report at a place of the company's own: its address, and the file (a PDF, or a web
 /// page). `None` when it is not out yet.
 pub async fn fetch_place(client: &reqwest::Client, place: &ReportPlace, year: i32) -> Result<Option<(String, Vec<u8>)>> {
-    let page = filled(&place.page, year);
-    if !page.starts_with("https://") {
-        return Err(SourceError::BadSymbol(page));
-    }
-    let mut url = page.clone();
-    if !place.link.is_empty() {
-        match pick(&links(&text(client, &page).await?, &page), place, year) {
-            Some(u) => url = u,
-            None => return Ok(None),
+    noted(&seen::WEBSITES, async {
+        let page = filled(&place.page, year);
+        if !page.starts_with("https://") {
+            return Err(SourceError::BadSymbol(page));
         }
-    }
-    let body = match get(client, &url).await {
-        Ok(b) => b,
-        Err(e) if e.is_final() => return Ok(None),
-        Err(e) => return Err(e),
-    };
-    if body.starts_with(b"%PDF") {
-        return Ok(Some((url, body)));
-    }
-    // The report's own page: the PDF on it, if there is one.
-    let inside = links(&String::from_utf8_lossy(&body), &url).into_iter().find(|u| is_pdf(u));
-    if let Some(pdf) = inside {
-        let file = get(client, &pdf).await?;
-        if file.starts_with(b"%PDF") {
-            return Ok(Some((pdf, file)));
+        let mut url = page.clone();
+        if !place.link.is_empty() {
+            match pick(&links(&text(client, &page).await?, &page), place, year) {
+                Some(u) => url = u,
+                None => return Ok(None),
+            }
         }
-    }
-    Ok(Some((url, body)))
+        let body = match get(client, &url).await {
+            Ok(b) => b,
+            Err(e) if e.is_final() => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        if body.starts_with(b"%PDF") {
+            return Ok(Some((url, body)));
+        }
+        // The report's own page: the PDF on it, if there is one.
+        let inside = links(&String::from_utf8_lossy(&body), &url).into_iter().find(|u| is_pdf(u));
+        if let Some(pdf) = inside {
+            let file = get(client, &pdf).await?;
+            if file.starts_with(b"%PDF") {
+                return Ok(Some((pdf, file)));
+            }
+        }
+        Ok(Some((url, body)))
+    })
+    .await
 }
 
 #[cfg(test)]

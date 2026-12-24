@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 
 /// The kinds of alert, each with its own way of telling.
-pub const KINDS: [&str; 6] = ["move", "level", "results", "insider", "rating", "sector"];
+pub const KINDS: [&str; 7] = ["move", "level", "announced", "results", "insider", "rating", "sector"];
 /// A Windows pop-up (and in the window), in the window only, on the list only, or not at all.
 pub const HOWS: [&str; 4] = ["popup", "app", "list", "off"];
 
@@ -46,6 +46,9 @@ pub struct Prefs {
     pub direction: String,
     /// Tell again at each further step, or only the first time in a day.
     pub again: bool,
+    /// Announcements to NZX and the ASX: "sensitive" (and trading halts), or "news" for all but
+    /// paperwork.
+    pub announced: String,
     /// Results due within this many days (0 = the day itself).
     pub results_days: u32,
     pub insider_min: f64,
@@ -78,6 +81,7 @@ impl Default for Prefs {
             step_pct: 3.0,
             direction: "both".into(),
             again: false,
+            announced: "sensitive".into(),
             results_days: 1,
             insider_min: 100_000.0,
             ratings: "both".into(),
@@ -116,6 +120,9 @@ impl Prefs {
             if !["both", "up", "down"].contains(&s.as_str()) {
                 *s = "both".into();
             }
+        }
+        if self.announced != "news" {
+            self.announced = d.announced;
         }
         if time(&self.quiet_from).is_none() {
             self.quiet_from = d.quiet_from;

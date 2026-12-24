@@ -12,6 +12,7 @@ use anyhow::{anyhow, Result};
 use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use futures::stream::{self, StreamExt};
 use mm_core::after::{day_num, start_index, Start};
+use mm_core::announce::Weight;
 use mm_core::calendar::{country_of_symbol, nz_date, Event, Kind};
 use mm_core::market::{listed_sector, period_index, period_starts, start_closes, PERIODS};
 use mm_core::hours::{exchange_of, is_open};
@@ -238,7 +239,7 @@ fn trade_worth(t: &InsiderTrade, least: f64) -> Option<Reason> {
 
 /// The likelier a kind is to move a price, the earlier it is listed.
 fn rank(kind: &str) -> usize {
-    ["results", "split", "rating", "dividend", "company", "report", "economy", "insider"].iter().position(|k| *k == kind).unwrap_or(9)
+    ["results", "split", "announced", "rating", "dividend", "company", "report", "economy", "insider"].iter().position(|k| *k == kind).unwrap_or(9)
 }
 
 pub(crate) fn tidy(mut r: Vec<Reason>, most: usize) -> Vec<Reason> {
@@ -366,6 +367,11 @@ impl Service {
         let mut own: Vec<Reason> = events.iter().filter_map(event_reason).collect();
         own.extend(people.ratings.iter().filter_map(rating_reason));
         own.extend(people.trades.iter().filter_map(trade_reason));
+        own.extend(self.saved_announcements(symbol, 400).into_iter().filter(|a| a.weight() > Weight::Routine).map(|a| Reason {
+            date: nz_date(a.at),
+            kind: if a.weight() == Weight::Sensitive { "announced" } else { "company" },
+            text: a.title,
+        }));
         own
     }
 
@@ -392,7 +398,7 @@ impl Service {
         let symbol = self.company_only(typed)?;
         let p = period_index(period);
         let bench = benchmark_for(&symbol);
-        let _ = tokio::join!(self.ensure_daily(&symbol), self.ensure_daily(bench), self.sync_company(&symbol));
+        let _ = tokio::join!(self.ensure_daily(&symbol), self.ensure_daily(bench), self.sync_company(&symbol), self.read_past_announcements(&symbol, 370));
         let (market, note) = match def_for(bench) {
             Some(def) => self.update_market(def).await,
             None => (None, None),

@@ -29,8 +29,10 @@ pub struct AppState {
 
 pub fn run() {
     let home = mm_service::paths::home();
+    mm_service::upkeep::start_log(&home, env!("CARGO_PKG_VERSION"));
     let svc = Arc::new(Service::open(&home).expect("could not open the data folder"));
     svc.first_run_setup().expect("could not set up the first watchlist");
+    svc.recall_sources();
     let state = Arc::new(AppState {
         svc,
         poke: tokio::sync::Notify::new(),
@@ -69,6 +71,8 @@ pub fn run() {
             commands::forecast,
             commands::watch_info,
             commands::congress,
+            commands::announcements,
+            commands::share_announcements,
             commands::after,
             commands::regimes,
             commands::market_names,
@@ -116,6 +120,7 @@ pub fn run() {
             commands::deep_stop,
             commands::deep_list,
             commands::econ_history,
+            commands::release_history,
             commands::chart_events,
             commands::news,
             commands::news_feed,
@@ -135,6 +140,14 @@ pub fn run() {
             commands::quit_app,
             commands::search,
             commands::clear_downloads,
+            commands::upkeep,
+            commands::light,
+            commands::open_logs,
+            commands::backups,
+            commands::keep_ui,
+            commands::back_up_now,
+            commands::restore_backup,
+            commands::reload_windows,
             commands::redownload,
             commands::open_pinned,
             commands::close_pinned,
@@ -154,7 +167,6 @@ pub fn run() {
                     let _ = windows::open_pinned(&handle);
                 });
             }
-            tauri::async_runtime::spawn(strip::run(app.handle().clone(), state.clone()));
             poller::start(app.handle().clone(), state.clone());
             // Only here: a second copy has handed over and gone by now, so it never touches the file.
             std::thread::spawn(move || state.dock.run());
@@ -212,6 +224,7 @@ pub fn run() {
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
                 strip::release();
+                mm_service::upkeep::info("Closed");
                 app.state::<Arc<AppState>>().dock.close();
             }
         });

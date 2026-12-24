@@ -1,6 +1,7 @@
 //! FRED (St. Louis Fed): free CSV downloads of economic series, no key needed. Most non-US
 //! series there are copies of OECD, BIS and IMF figures.
 
+use crate::seen::{self, noted};
 use crate::{Result, SourceError};
 use chrono::NaiveDate;
 
@@ -68,27 +69,30 @@ pub fn parse_api(text: &str) -> Result<Vec<(NaiveDate, f64)>> {
 
 /// Downloads a series: through the API when a key is set, else the CSV.
 pub async fn fetch(client: &reqwest::Client, series: &str, key: Option<&str>) -> Result<Vec<(NaiveDate, f64)>> {
-    if let Some(k) = key.map(str::trim).filter(|k| !k.is_empty()) {
-        let url = api_url(series, k).ok_or_else(|| SourceError::Parse("the FRED API key should be 32 letters and digits".into()))?;
+    noted(&seen::FRED, async {
+        if let Some(k) = key.map(str::trim).filter(|k| !k.is_empty()) {
+            let url = api_url(series, k).ok_or_else(|| SourceError::Parse("the FRED API key should be 32 letters and digits".into()))?;
+            let r = client.get(url).timeout(std::time::Duration::from_secs(30)).send().await?;
+            let status = r.status().as_u16();
+            let text = r.text().await?;
+            let s = parse_api(&text).map_err(|e| if (200..300).contains(&status) { e } else { SourceError::Status { source_name: "FRED API", status } })?;
+            if s.is_empty() {
+                return Err(SourceError::NoData(series.into()));
+            }
+            return Ok(s);
+        }
+        let url = csv_url(series).ok_or_else(|| SourceError::BadSymbol(series.into()))?;
         let r = client.get(url).timeout(std::time::Duration::from_secs(30)).send().await?;
-        let status = r.status().as_u16();
-        let text = r.text().await?;
-        let s = parse_api(&text).map_err(|e| if (200..300).contains(&status) { e } else { SourceError::Status { source_name: "FRED API", status } })?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "FRED", status: r.status().as_u16() });
+        }
+        let s = parse_csv(&r.text().await?)?;
         if s.is_empty() {
             return Err(SourceError::NoData(series.into()));
         }
-        return Ok(s);
-    }
-    let url = csv_url(series).ok_or_else(|| SourceError::BadSymbol(series.into()))?;
-    let r = client.get(url).timeout(std::time::Duration::from_secs(30)).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "FRED", status: r.status().as_u16() });
-    }
-    let s = parse_csv(&r.text().await?)?;
-    if s.is_empty() {
-        return Err(SourceError::NoData(series.into()));
-    }
-    Ok(s)
+        Ok(s)
+    })
+    .await
 }
 
 #[cfg(test)]

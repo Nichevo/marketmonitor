@@ -1,6 +1,7 @@
 //! Newsdesk, the news app on the same PC (local API, default http://127.0.0.1:8020): stories
 //! that name a company, for the chart's news markers. Companies are entities `company:SYMBOL`.
 
+use crate::seen::{self, noted};
 use crate::{Result, SourceError};
 use chrono::{DateTime, NaiveDateTime};
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,9 @@ pub struct Story {
     /// Newsdesk's themes (markets, economy, ...).
     #[serde(default)]
     pub themes: Vec<String>,
+    /// "NZX" or "ASX": not a story but a company's announcement there (its number is the link).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exchange: Option<String>,
 }
 
 /// Only local addresses: the news app runs on this PC or the home network.
@@ -133,6 +137,7 @@ pub fn parse_stories(text: &str) -> Result<Vec<Story>> {
                     Some(serde_json::Value::String(s)) => s.split(',').map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect(),
                     _ => vec![],
                 },
+                exchange: None,
             })
         })
         .collect();
@@ -210,6 +215,7 @@ pub fn parse_search(text: &str, base: &str) -> Result<Vec<Story>> {
             market_moving: false,
             outlet_names: vec![],
             themes: vec![],
+            exchange: None,
         });
     }
     out.sort_by_key(|s| s.at);
@@ -217,21 +223,27 @@ pub fn parse_search(text: &str, base: &str) -> Result<Vec<Story>> {
 }
 
 pub async fn fetch_search(client: &reqwest::Client, base: &str, query: &str, since: &str, limit: usize) -> Result<Vec<Story>> {
-    let url = search_url(base, query, since, limit).ok_or_else(|| SourceError::BadSymbol(query.into()))?;
-    let r = client.get(url).timeout(std::time::Duration::from_secs(8)).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "Newsdesk", status: r.status().as_u16() });
-    }
-    parse_search(&r.text().await?, base)
+    noted(&seen::NEWSDESK, async {
+        let url = search_url(base, query, since, limit).ok_or_else(|| SourceError::BadSymbol(query.into()))?;
+        let r = client.get(url).timeout(std::time::Duration::from_secs(8)).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Newsdesk", status: r.status().as_u16() });
+        }
+        parse_search(&r.text().await?, base)
+    })
+    .await
 }
 
 pub async fn fetch_market(client: &reqwest::Client, base: &str, days: f64) -> Result<Vec<Story>> {
-    let url = market_url(base, days).ok_or_else(|| SourceError::BadSymbol(base.into()))?;
-    let r = client.get(url).timeout(std::time::Duration::from_secs(8)).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "Newsdesk", status: r.status().as_u16() });
-    }
-    parse_stories_from(&r.text().await?, base)
+    noted(&seen::NEWSDESK, async {
+        let url = market_url(base, days).ok_or_else(|| SourceError::BadSymbol(base.into()))?;
+        let r = client.get(url).timeout(std::time::Duration::from_secs(8)).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Newsdesk", status: r.status().as_u16() });
+        }
+        parse_stories_from(&r.text().await?, base)
+    })
+    .await
 }
 
 pub async fn fetch_stories(client: &reqwest::Client, base: &str, symbol: &str, since: &str) -> Result<Vec<Story>> {
@@ -240,16 +252,19 @@ pub async fn fetch_stories(client: &reqwest::Client, base: &str, symbol: &str, s
 
 /// Stories tagged with `kind:symbol`; none when Newsdesk does not follow it.
 pub async fn fetch_entity(client: &reqwest::Client, base: &str, kind: &str, symbol: &str, since: &str) -> Result<Vec<Story>> {
-    let url = entity_url(base, kind, symbol, since, 200).ok_or_else(|| SourceError::BadSymbol(symbol.into()))?;
-    let r = client.get(url).timeout(std::time::Duration::from_secs(5)).send().await?;
-    if r.status().as_u16() == 404 {
-        // The news app does not follow this company.
-        return Ok(vec![]);
-    }
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "Newsdesk", status: r.status().as_u16() });
-    }
-    parse_stories_from(&r.text().await?, base)
+    noted(&seen::NEWSDESK, async {
+        let url = entity_url(base, kind, symbol, since, 200).ok_or_else(|| SourceError::BadSymbol(symbol.into()))?;
+        let r = client.get(url).timeout(std::time::Duration::from_secs(5)).send().await?;
+        if r.status().as_u16() == 404 {
+            // The news app does not follow this company.
+            return Ok(vec![]);
+        }
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Newsdesk", status: r.status().as_u16() });
+        }
+        parse_stories_from(&r.text().await?, base)
+    })
+    .await
 }
 
 #[cfg(test)]

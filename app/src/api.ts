@@ -1,13 +1,13 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { Announced, AnnounceQuery, AnnounceView, BackupsView, Light, UpkeepView, Restored, ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, ReleaseHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
 async function call<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
-  if (!inTauri) return mock.call(cmd, args) as Promise<T>;
+  if (!inTauri) return mock.answer(cmd, args) as Promise<T>;
   const { invoke } = await import("@tauri-apps/api/core");
   return invoke<T>(cmd, args);
 }
@@ -41,6 +41,8 @@ export const api = {
   calendarMonth: (year: number, month: number) => call<CalMonth>("calendar_month", { year, month }),
   company: (symbol: string, refresh = false) => call<CompanyPage>("company", { symbol, refresh }),
   watchInfo: (symbols: string[]) => call<WatchInfo[]>("watch_info", { symbols }),
+  announcements: (query: AnnounceQuery) => call<AnnounceView>("announcements", { query }),
+  shareAnnouncements: (symbol: string, days: number) => call<Announced[]>("share_announcements", { symbol, days }),
   congress: (query: CongressQuery) => call<CongressView>("congress", { query }),
   after: (query: AfterQuery) => call<AfterView>("after", { query }),
   regimes: () => call<RegimeRead[]>("regimes"),
@@ -91,6 +93,7 @@ export const api = {
   economyBanks: (country: string) => call<BanksPage>("economy_banks", { country }),
   economyCompare: () => call<CompareRow[]>("economy_compare"),
   econHistory: (key: string) => call<EconHistory>("econ_history", { key }),
+  releaseHistory: (country: string, title: string) => call<ReleaseHistory>("release_history", { country, title }),
   chartEvents: (symbol: string, years: number) => call<CalEvent[]>("chart_events", { symbol, years }),
   news: (symbol: string, days: number) => call<News>("news", { symbol, days }),
   newsFeed: (symbol: string, days: number) => call<NewsFeed>("news_feed", { symbol, days }),
@@ -120,6 +123,15 @@ export const api = {
   setSetting: (key: string, value: string) => call<void>("set_setting", { key, value }),
   refreshNow: () => call<void>("refresh_now"),
   clearDownloads: () => call<void>("clear_downloads"),
+  upkeep: () => call<UpkeepView>("upkeep"),
+  light: () => call<Light>("light"),
+  openLogs: () => call<void>("open_logs"),
+  backups: () => call<BackupsView>("backups"),
+  /** The window's layout and choices, for the next backup. */
+  keepUi: (json: string) => call<void>("keep_ui", { json }),
+  backUpNow: () => call<void>("back_up_now"),
+  restoreBackup: (file: string) => call<Restored>("restore_backup", { file }),
+  reloadWindows: () => call<void>("reload_windows"),
   redownload: (symbol: string) => call<void>("redownload", { symbol }),
 };
 

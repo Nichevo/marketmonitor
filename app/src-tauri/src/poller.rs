@@ -1,10 +1,12 @@
 //! Background work: fresh quotes every few seconds for markets that are open (every 15 minutes
 //! for closed ones), history top-ups every 30 minutes, prices for every other share mentioned,
-//! the calendar, and move alerts.
+//! the calendar, and move alerts. Each job starts again by itself if it crashes.
 
 use crate::AppState;
 use chrono::Utc;
+use mm_core::upkeep::wait_after_crash;
 use mm_service::alerts::{Alert, Delivery};
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -14,31 +16,82 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     if st.svc.fix_market_names() > 0 {
         let _ = app.emit("watchlists", ());
     }
-    let (a, s) = (app.clone(), st.clone());
-    tauri::async_runtime::spawn(async move { quotes_loop(a, s).await });
-    let (a, s) = (app.clone(), st.clone());
-    tauri::async_runtime::spawn(async move { history_loop(a, s).await });
-    let (a, s) = (app.clone(), st.clone());
-    tauri::async_runtime::spawn(async move { mentioned_loop(a, s).await });
-    let (a, s) = (app.clone(), st.clone());
-    tauri::async_runtime::spawn(async move { economy_loop(a, s).await });
-    let (a, s) = (app.clone(), st.clone());
-    tauri::async_runtime::spawn(async move { congress_loop(a, s).await });
-    let (a, s) = (app.clone(), st.clone());
-    tauri::async_runtime::spawn(async move { markets_loop(a, s).await });
-    let (a, s) = (app.clone(), st.clone());
-    tauri::async_runtime::spawn(async move { after_loop(a, s).await });
-    let (a, s) = (app.clone(), st.clone());
-    tauri::async_runtime::spawn(async move { deep_loop(a, s).await });
-    let (a, s) = (app.clone(), st.clone());
-    tauri::async_runtime::spawn(async move { forecast_loop(a, s).await });
-    tauri::async_runtime::spawn(async move { calendar_loop(app, st).await });
+    keep("quotes", &app, &st, quotes_loop);
+    keep("history", &app, &st, history_loop);
+    keep("mentioned", &app, &st, mentioned_loop);
+    keep("economy", &app, &st, economy_loop);
+    keep("congress", &app, &st, congress_loop);
+    keep("announced", &app, &st, announced_loop);
+    keep("markets", &app, &st, markets_loop);
+    keep("after", &app, &st, after_loop);
+    keep("accounts", &app, &st, deep_loop);
+    keep("forecasts", &app, &st, forecast_loop);
+    keep("releases", &app, &st, release_loop);
+    keep("calendar", &app, &st, calendar_loop);
+    keep("backup", &app, &st, backup_loop);
+    keep("ticker", &app, &st, crate::strip::run);
+    keep("upkeep", &app, &st, upkeep_loop);
+}
+
+/// Runs a job for as long as the app is open. One that crashes is started again, after a wait
+/// that grows if it keeps crashing; the others don't notice.
+fn keep<F, Fut>(job: &'static str, app: &AppHandle, st: &Arc<AppState>, run: F)
+where
+    F: Fn(AppHandle, Arc<AppState>) -> Fut + Send + 'static,
+    Fut: Future<Output = ()> + Send + 'static,
+{
+    let (app, st) = (app.clone(), st.clone());
+    tauri::async_runtime::spawn(async move {
+        let mut wait = None;
+        loop {
+            let began = std::time::Instant::now();
+            st.svc.working(job);
+            // In a task of its own, so that its crash ends only that.
+            let _ = tauri::async_runtime::spawn(run(app.clone(), st.clone())).await;
+            let secs = wait_after_crash(wait, began.elapsed().as_secs());
+            wait = Some(secs);
+            st.svc.crashed(job, secs);
+            tokio::time::sleep(Duration::from_secs(secs)).await;
+        }
+    });
+}
+
+/// Waits before a job's next pass, and says so on the Sources page.
+async fn rest(st: &AppState, job: &'static str, secs: u64) {
+    st.svc.resting(job, secs);
+    tokio::time::sleep(Duration::from_secs(secs)).await;
+    st.svc.working(job);
+}
+
+/// Logs sources that fail or work again, and tells the window's status bar.
+async fn upkeep_loop(app: AppHandle, st: Arc<AppState>) {
+    let mut was = None;
+    loop {
+        rest(&st, "upkeep", 60).await;
+        let _ = st.svc.look_after();
+        let light = st.svc.light();
+        if was.as_ref() != Some(&light) {
+            let _ = app.emit("light", &light);
+            was = Some(light);
+        }
+    }
+}
+
+/// The daily backup: soon after midnight, or once the app is open that day. One that fails (the
+/// folder's drive isn't there) is tried again; Settings says why.
+async fn backup_loop(_: AppHandle, st: Arc<AppState>) {
+    rest(&st, "backup", 4 * 60).await;
+    loop {
+        let s = st.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || s.svc.back_up_if_due()).await;
+        rest(&st, "backup", 30 * 60).await;
+    }
 }
 
 /// The Economy page's figures (Worldmodel, FRED, IMF) and the watchlist's company details: on their own, so a long calendar or
 /// company-dates pass never holds them up. Each source is only fetched when it is due.
 async fn economy_loop(app: AppHandle, st: Arc<AppState>) {
-    tokio::time::sleep(Duration::from_secs(5)).await;
+    rest(&st, "economy", 5).await;
     loop {
         if st.svc.sync_worldmodel().await + st.svc.sync_indicators().await + st.svc.sync_outlook().await > 0 {
             let _ = app.emit("economy", ());
@@ -47,7 +100,7 @@ async fn economy_loop(app: AppHandle, st: Arc<AppState>) {
         if st.svc.sync_sectors().await > 0 {
             let _ = app.emit("watch-info", ());
         }
-        tokio::time::sleep(Duration::from_secs(10 * 60)).await;
+        rest(&st, "economy", 10 * 60).await;
     }
 }
 
@@ -79,26 +132,40 @@ fn raise(app: &AppHandle, st: &AppState, alerts: Vec<Alert>) {
 /// pages open at once. Then watched companies' insiders and analysts, and the alerts that hang
 /// on these.
 async fn markets_loop(app: AppHandle, st: Arc<AppState>) {
-    tokio::time::sleep(Duration::from_secs(45)).await;
+    rest(&st, "markets", 45).await;
     loop {
         st.svc.sync_markets().await;
         st.svc.sync_people().await;
         let alerts = st.svc.slow_alerts().await;
         tell(&app, &st.svc.deliver(alerts), st.svc.alert_prefs().sound);
-        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+        rest(&st, "markets", 30 * 60).await;
+    }
+}
+
+/// What companies tell the New Zealand and Australian exchanges: every ten minutes in their
+/// working day, seldom otherwise. Then the alerts on what is new.
+async fn announced_loop(app: AppHandle, st: Arc<AppState>) {
+    rest(&st, "announced", 15).await;
+    loop {
+        let new = st.svc.sync_announcements().await;
+        if !new.is_empty() {
+            let _ = app.emit("announced", new.len());
+            tell(&app, &st.svc.deliver(st.svc.announcement_alerts(&new)), st.svc.alert_prefs().sound);
+        }
+        rest(&st, "announced", st.svc.announce_wait()).await;
     }
 }
 
 /// US Congress members' trade reports: a pass every minute while there is a backlog (the first
 /// download reads a few thousand reports), then hourly.
 async fn congress_loop(app: AppHandle, st: Arc<AppState>) {
-    tokio::time::sleep(Duration::from_secs(60)).await;
+    rest(&st, "congress", 60).await;
     loop {
         if st.svc.sync_congress().await > 0 {
             let _ = app.emit("congress", ());
         }
         let wait = if st.svc.congress_waiting() > 0 { 60 } else { 3600 };
-        tokio::time::sleep(Duration::from_secs(wait)).await;
+        rest(&st, "congress", wait).await;
     }
 }
 
@@ -106,7 +173,7 @@ async fn congress_loop(app: AppHandle, st: Arc<AppState>) {
 /// shares included), SEC announcements, a history of news stories; then measures everything
 /// again. Every 2 minutes while downloads are waiting, then hourly.
 async fn after_loop(app: AppHandle, st: Arc<AppState>) {
-    tokio::time::sleep(Duration::from_secs(90)).await;
+    rest(&st, "after", 90).await;
     let mut passes = 0u32;
     loop {
         let got = st.svc.sync_after_prices().await + st.svc.sync_sec().await + st.svc.sync_story_history().await;
@@ -120,14 +187,14 @@ async fn after_loop(app: AppHandle, st: Arc<AppState>) {
             }
         }
         let wait = if st.svc.after_waiting_count() > 0 { 120 } else { 3600 };
-        tokio::time::sleep(Duration::from_secs(wait)).await;
+        rest(&st, "after", wait).await;
     }
 }
 
 /// The week's forecasts for every share whose prices are kept (followed ones first), saved before the week starts. Checked every 20
 /// minutes, as each share's prices come in.
 async fn forecast_loop(app: AppHandle, st: Arc<AppState>) {
-    tokio::time::sleep(Duration::from_secs(150)).await;
+    rest(&st, "forecasts", 150).await;
     loop {
         let s = st.clone();
         let all = tauri::async_runtime::spawn_blocking(move || s.svc.forecast_symbols()).await.unwrap_or_default();
@@ -137,14 +204,14 @@ async fn forecast_loop(app: AppHandle, st: Arc<AppState>) {
                 let _ = app.emit("forecasts", ());
             }
         }
-        tokio::time::sleep(Duration::from_secs(20 * 60)).await;
+        rest(&st, "forecasts", 20 * 60).await;
     }
 }
 
 /// Ten years of accounts for watched companies: a few a minute until all are here, then
 /// checked hourly (each is fetched again weekly).
 async fn deep_loop(app: AppHandle, st: Arc<AppState>) {
-    tokio::time::sleep(Duration::from_secs(75)).await;
+    rest(&st, "accounts", 75).await;
     loop {
         let got = st.svc.sync_deep().await;
         if got > 0 {
@@ -164,25 +231,39 @@ async fn deep_loop(app: AppHandle, st: Arc<AppState>) {
             let _ = app.emit("deep", ());
         }
         let wait = if got > 0 && st.svc.deep_waiting() > 0 { 30 } else { 3600 };
-        tokio::time::sleep(Duration::from_secs(wait)).await;
+        rest(&st, "accounts", wait).await;
     }
 }
 
 /// The economic calendar feeds and company dates: checked every 30 minutes, each fetched only
 /// when it is due (ForexFactory every 3 hours, company dates daily...).
 async fn calendar_loop(app: AppHandle, st: Arc<AppState>) {
-    tokio::time::sleep(Duration::from_secs(20)).await;
+    rest(&st, "calendar", 20).await;
     loop {
         let n = st.svc.sync_economy().await + st.svc.sync_companies().await;
         if n > 0 {
             let _ = app.emit("calendar", n);
         }
-        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+        rest(&st, "calendar", 30 * 60).await;
+    }
+}
+
+/// Results of economic releases: on its own, so that they come within minutes even while the
+/// company dates are being fetched.
+async fn release_loop(app: AppHandle, st: Arc<AppState>) {
+    rest(&st, "releases", 12).await;
+    loop {
+        let n = st.svc.sync_releases().await;
+        if n > 0 {
+            let _ = app.emit("calendar", n);
+        }
+        rest(&st, "releases", st.svc.release_wait()).await;
     }
 }
 
 async fn quotes_loop(app: AppHandle, st: Arc<AppState>) {
     loop {
+        st.svc.working("quotes");
         let svc = &st.svc;
         let open_secs = svc.setting_f64("quote_secs", 30.0).max(10.0) as i64;
         let closed_secs = svc.setting_f64("closed_secs", 900.0).max(60.0) as i64;
@@ -195,6 +276,7 @@ async fn quotes_loop(app: AppHandle, st: Arc<AppState>) {
             }
         }
         tell(&app, &svc.waited(), svc.alert_prefs().sound);
+        svc.resting("quotes", 5);
         tokio::select! {
             _ = tokio::time::sleep(Duration::from_secs(5)) => {}
             _ = st.poke.notified() => {
@@ -207,7 +289,7 @@ async fn quotes_loop(app: AppHandle, st: Arc<AppState>) {
 
 async fn history_loop(app: AppHandle, st: Arc<AppState>) {
     // Give the first quotes a head start.
-    tokio::time::sleep(Duration::from_secs(3)).await;
+    rest(&st, "history", 3).await;
     let mut last_tidy = 0i64;
     loop {
         let symbols = st.svc.all_symbols().unwrap_or_default();
@@ -232,7 +314,7 @@ async fn history_loop(app: AppHandle, st: Arc<AppState>) {
             let _ = st.svc.tidy();
             last_tidy = now;
         }
-        tokio::time::sleep(Duration::from_secs(30 * 60)).await;
+        rest(&st, "history", 30 * 60).await;
     }
 }
 
@@ -240,7 +322,7 @@ async fn history_loop(app: AppHandle, st: Arc<AppState>) {
 /// time through takes a few hours; after that it is mostly one request a share a day.
 async fn mentioned_loop(app: AppHandle, st: Arc<AppState>) {
     // After the followed shares and the first market lists.
-    tokio::time::sleep(Duration::from_secs(120)).await;
+    rest(&st, "mentioned", 120).await;
     loop {
         let due = st.svc.mentioned_due(Utc::now().timestamp());
         let mut wait = 10 * 60;
@@ -260,6 +342,6 @@ async fn mentioned_loop(app: AppHandle, st: Arc<AppState>) {
                 }
             }
         }
-        tokio::time::sleep(Duration::from_secs(wait)).await;
+        rest(&st, "mentioned", wait).await;
     }
 }

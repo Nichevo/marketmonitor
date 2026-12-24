@@ -10,4 +10,7 @@
 - Calculations go in `crates/mm-core` (pure functions with tests). Network code goes in
   `crates/mm-sources` with its parsing tested on saved, made-up answers. The Tauri shell stays thin.
 - Before pushing: `cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`,
-  `cd app && npm run build`, `sh scripts/check-private.sh --all`.
+  `cd app && npm run build`, `node scripts/check-pages.mjs` (opens every page of the demo; set
+  `CHROMIUM` to a browser if Chrome isn't installed), `sh scripts/check-private.sh --all`.
+- A new page needs a line in `SCREENS` in `app/src/menu.ts`: the menu and the page check go by it.
+  Style names in `style.css` are shared by every page, so give a new page's a prefix of its own.

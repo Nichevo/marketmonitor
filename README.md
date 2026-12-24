@@ -25,7 +25,9 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Economic calendar** (F10): a month at a glance like a bank's monthly economic calendar.
   Central bank decisions, data releases (forecast, previous and actual), public holidays, and
   results and dividend dates of watchlist companies, for NZ, Australia, the US, Europe, the UK,
-  Japan and China. Dates and times are New Zealand time.
+  Japan and China, and twenty more economies under MORE. Results come within a few minutes, with
+  what the figure before was changed to; click a release for its past results against the
+  forecasts. Dates and times are New Zealand time.
 - **News** (pane under the chart, full page F11): stories from Newsdesk about your watchlist
   companies, Newsdesk's markets and finance topic, and the share on screen. Click a headline to
   open it in Newsdesk.
@@ -116,11 +118,38 @@ Everything lives in one SQLite file, `data\marketmonitor.db`, under:
 Each symbol's full history downloads once (daily and monthly back to the start, hourly for two
 years, 5-minute for 60 days). After that only new bars are fetched. 5-minute bars older than 60
 days are folded into hourly bars to keep the file small. Settings → *Delete downloaded prices*
-starts afresh and keeps watchlists, pins and settings.
+starts afresh and keeps watchlists, pins, settings and the results of past releases.
 
 Every share the screens name (Congress trades, index and sector members, shares in the news) gets
 the same history in the background, then its daily prices every day. The first time takes a few
 hours and a few GB.
+
+### Announcements
+
+`ANN` lists what companies told NZX and the ASX: yours, one share's (`ANN ZZQ.NZ`) or a whole
+exchange's, with the share's change that day. Paperwork (fund values, share counts, directors' and
+large holders' notices) is left out unless you ask for everything. Price-sensitive ones and trading
+halts of the companies you follow are also among the news and on the ticker, marked A on the chart, and
+can set off an alert. Only headlines are kept; a click opens the announcement at its exchange.
+
+### When something doesn't work
+
+The light in the bottom bar turns orange when an outside source keeps failing, a background job
+crashed or the backup failed. Click it (or type `SOURCES`) for when each source last worked and what
+is wrong, what each background job is doing, and the log. A job that crashes is started again by
+itself. The log is in `data\logs`; it holds no share names or amounts.
+
+### Backups
+
+Once a day a small copy of what can't be downloaded again goes to `data\backups`, or to the folder
+chosen in Settings (one on another disk or in Dropbox also survives a broken disk): watchlists, pins,
+holdings, alerts, settings, the window's layout and drawings, weekly forecasts, results of past
+releases, NZX announcements, and what was read from company reports. Prices are left out. They are kept daily for a week,
+weekly for two months, then monthly for a year. Settings → *Backups* makes one at once or puts one
+back; what is there at the time is backed up first. If the database is ever damaged, MarketMonitor sets
+it aside, starts a new one and offers the latest backup.
+
+Each backup is an ordinary SQLite file and holds your holdings and API keys, so keep the folder private.
 
 ### Related companies
 
@@ -163,11 +192,18 @@ set in Settings. Years a source stops giving are kept.
 - Yahoo Finance chart and search endpoints (unofficial, free, may be delayed or change).
   Quotes every 30 s for markets that are open, every 15 min for closed ones.
 - Stooq daily CSV as a fallback for US share history.
-- Calendar: ForexFactory's weekly calendar (every major economy, this week and next, every
+- Calendar: Yahoo's economic calendar (27 economies: results, the figure before and its revision,
+  five weeks ahead; twice a day, and every few minutes while a result is due. It keeps only the
+  latest result of each release, so the app saves them all), ForexFactory's weekly calendar
+  (forecasts for this week and next, every
   3 hours), interest.co.nz (NZ releases with actual figures, back six months), Nager.Date (public
   holidays), central bank meeting dates built in (RBNZ, RBA, Fed, ECB, BoE, BoJ, BoC, through 2027).
 - Company dates: Yahoo (results with expected and reported earnings per share, ex-dividend
   dates, splits, US 10-K/10-Q filings), refreshed daily for watchlist shares.
+- Announcements: NZX's public page of the latest 200 (about two days' worth, so they are saved) and the
+  ASX's lists of today and the working day before, every ten minutes while companies report and
+  seldom otherwise; a company's own past ones from the ASX. For your own reading: both exchanges
+  limit other uses.
 - Index members: Yahoo for most; a public list on GitHub for the S&P 500; lists built into the app for
   the NZX 50 (replaceable in Settings) and Euro Stoxx 50. Yahoo has none for the Nikkei, KOSPI, Taiwan
   and CSI 300, so those pages use the largest companies on the exchange. The biggest weights
@@ -199,7 +235,7 @@ cargo test --workspace
 | --- | --- |
 | `crates/mm-core` | Pure calculations: bars, indicators, trend read, long view, symbols, market hours, calendar merge |
 | `crates/mm-sources` | Yahoo, Stooq, calendar feeds and Newsdesk: URL building and parsing (tested on made-up answers) plus fetching |
-| `crates/mm-store` | The SQLite store: bars, quotes, watchlists, pins, settings |
+| `crates/mm-store` | The SQLite store: bars, quotes, watchlists, pins, settings, and its backups |
 | `crates/mm-service` | Sync (quotes, history top-ups), chart ranges, scanner, alerts |
 | `app/src-tauri` | Desktop shell: window, tray, pinned panel, poller, commands |
 | `app/src` | Screens (TypeScript, lightweight-charts) |

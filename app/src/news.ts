@@ -1,6 +1,6 @@
 // News from Newsdesk: a pane in the workspace (under the chart, beside the trend read) and a
 // full page (F11). Three lists: the share on screen, every watchlist company, and Newsdesk's
-// "Markets and finance" topic. Click a headline to open the story in Newsdesk.
+// "Markets and finance" topic. Price-sensitive announcements to NZX and the ASX are among them. Click a headline to open the story in Newsdesk.
 
 import { api } from "./api";
 import { esc } from "./fmt";
@@ -34,11 +34,11 @@ export async function getFeed(symbol: string, days: number, force = false): Prom
 
 function rows(list: Story[], opts: { showSymbols: boolean; limit: number }): string {
   if (!list.length) return "";
-  return list.slice(0, opts.limit).map((s) => `<div class="nw ${s.market_moving ? "mv" : ""}" data-link="${esc(s.link)}" title="${esc(s.outlet_names.slice(0, 6).join(", "))}">
+  return list.slice(0, opts.limit).map((s) => `<div class="nw ${s.market_moving ? "mv" : ""}" data-link="${esc(s.link)}" title="${esc(s.exchange ? `Announced to ${s.exchange}: click to read it there` : s.outlet_names.slice(0, 6).join(", "))}">
       <span class="ago">${since(s.at)}</span>
-      <span class="hd">${s.market_moving ? `<span class="star" title="Market-moving">★</span>` : ""}${esc(s.title)}</span>
+      <span class="hd">${s.market_moving ? `<span class="star" title="${s.exchange ? "Price sensitive" : "Market-moving"}">★</span>` : ""}${esc(s.title)}</span>
       ${opts.showSymbols && s.symbols.length ? s.symbols.slice(0, 3).map((x) => `<span class="cc co" data-s="${esc(x)}">${esc(x.replace(/\.(NZ|AX)$/, ""))}</span>`).join("") : ""}
-      <span class="muted ol">${s.outlets}</span>
+      <span class="muted ol">${s.exchange ? esc(s.exchange) : s.outlets}</span>
     </div>`).join("");
 }
 
@@ -75,14 +75,15 @@ export async function renderNewsPane(el: HTMLElement, symbol: string, openSymbol
 }
 
 /** The full page (F11): the three lists side by side, with a choice of days. */
-export async function renderNewsView(el: HTMLElement, symbol: string, openSymbol: (s: string) => void) {
+export async function renderNewsView(el: HTMLElement, symbol: string, openSymbol: (s: string) => void, openAnnounced: () => void) {
   const days = Number(localStorage.getItem("mm.newsDays") ?? 3);
   el.innerHTML = `<div class="full"><section class="pane grow"><header><span class="code">F11</span><span class="title">NEWS</span>
       ${[1, 3, 7, 30].map((d) => `<button class="tool nd ${d === days ? "on" : ""}" data-d="${d}">${d === 1 ? "24H" : d + "D"}</button>`).join("")}
-      <button class="tool" id="nw-refresh">REFRESH</button><span class="sp"></span><span class="muted">from Newsdesk · click a headline to open the story · click a ticker to chart it · ★ market-moving · number = outlets</span></header>
+      <button class="tool" id="nw-refresh">REFRESH</button><button class="tool" id="nw-ann" title="What companies told NZX and the ASX (ANN)">ANNOUNCEMENTS</button><span class="sp"></span><span class="muted">click a headline to open it, a ticker to chart it · ★ market-moving · number = outlets · NZX, ASX = announced there</span></header>
       <div class="news-cols"><div><h4>YOUR WATCHLIST</h4><div class="nl" data-k="watchlist"></div></div><div><h4>MARKETS AND FINANCE</h4><div class="nl" data-k="market"></div></div><div><h4>${esc(symbol)}</h4><div class="nl" data-k="this"></div></div></div>
     </section></div>`;
-  el.querySelectorAll<HTMLButtonElement>(".nd").forEach((b) => (b.onclick = () => { localStorage.setItem("mm.newsDays", b.dataset.d!); renderNewsView(el, symbol, openSymbol); }));
+  el.querySelectorAll<HTMLButtonElement>(".nd").forEach((b) => (b.onclick = () => { localStorage.setItem("mm.newsDays", b.dataset.d!); renderNewsView(el, symbol, openSymbol, openAnnounced); }));
+  el.querySelector<HTMLButtonElement>("#nw-ann")!.onclick = openAnnounced;
   el.querySelector<HTMLButtonElement>("#nw-refresh")!.onclick = () => fill(true);
   const fill = async (force: boolean) => {
     const f = await getFeed(symbol, days, force);

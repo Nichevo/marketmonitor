@@ -2,6 +2,7 @@
 //! (port 8000, no key) gives monthly and quarterly figures by country from the OECD, BIS, IMF and
 //! FRED, so the Economy page does not depend on FRED's web site.
 
+use crate::seen::{self, noted};
 use crate::{Result, SourceError};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
@@ -58,12 +59,15 @@ pub fn parse_series_many(body: &str) -> Result<Figures> {
 }
 
 pub async fn series_many(client: &reqwest::Client, base: &str, indicators: &[&str], entities: &[&str], start: i32) -> Result<Figures> {
-    let u = series_many_url(base, indicators, entities, start).ok_or_else(|| SourceError::BadSymbol("worldmodel address".into()))?;
-    let r = client.get(u).timeout(std::time::Duration::from_secs(60)).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "Worldmodel", status: r.status().as_u16() });
-    }
-    parse_series_many(&r.text().await?)
+    noted(&seen::WORLDMODEL, async {
+        let u = series_many_url(base, indicators, entities, start).ok_or_else(|| SourceError::BadSymbol("worldmodel address".into()))?;
+        let r = client.get(u).timeout(std::time::Duration::from_secs(60)).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Worldmodel", status: r.status().as_u16() });
+        }
+        parse_series_many(&r.text().await?)
+    })
+    .await
 }
 
 /// A release on Worldmodel's calendar, with what it expects.
@@ -121,12 +125,15 @@ pub fn parse_expected(body: &str) -> Result<Vec<Expected>> {
 }
 
 pub async fn expected(client: &reqwest::Client, base: &str, places: &[&str]) -> Result<Vec<Expected>> {
-    let u = expected_url(base, places).ok_or_else(|| SourceError::BadSymbol("worldmodel address".into()))?;
-    let r = client.get(u).timeout(std::time::Duration::from_secs(60)).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "Worldmodel", status: r.status().as_u16() });
-    }
-    parse_expected(&r.text().await?)
+    noted(&seen::WORLDMODEL, async {
+        let u = expected_url(base, places).ok_or_else(|| SourceError::BadSymbol("worldmodel address".into()))?;
+        let r = client.get(u).timeout(std::time::Duration::from_secs(60)).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Worldmodel", status: r.status().as_u16() });
+        }
+        parse_expected(&r.text().await?)
+    })
+    .await
 }
 
 /// Every central bank Worldmodel follows (BIS monthly rates).
@@ -174,14 +181,17 @@ pub fn parse_central_banks(body: &str) -> Result<WorldBanks> {
 }
 
 pub async fn central_banks(client: &reqwest::Client, base: &str) -> Result<WorldBanks> {
-    if !base_ok(base) {
-        return Err(SourceError::BadSymbol("worldmodel address".into()));
-    }
-    let r = client.get(format!("{}/api/v1/economy/central-banks", base.trim_end_matches('/'))).timeout(std::time::Duration::from_secs(60)).send().await?;
-    if !r.status().is_success() {
-        return Err(SourceError::Status { source_name: "Worldmodel", status: r.status().as_u16() });
-    }
-    parse_central_banks(&r.text().await?)
+    noted(&seen::WORLDMODEL, async {
+        if !base_ok(base) {
+            return Err(SourceError::BadSymbol("worldmodel address".into()));
+        }
+        let r = client.get(format!("{}/api/v1/economy/central-banks", base.trim_end_matches('/'))).timeout(std::time::Duration::from_secs(60)).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Worldmodel", status: r.status().as_u16() });
+        }
+        parse_central_banks(&r.text().await?)
+    })
+    .await
 }
 
 #[cfg(test)]

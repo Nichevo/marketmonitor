@@ -154,7 +154,18 @@ export interface CalEvent {
   symbol: string | null;
   source: string;
   confirmed: boolean;
+  /** What the figure before was first published as, when it has been changed since. */
+  revised?: string | null;
+  /** What a figure is for: "Nov", "Q3". */
+  period?: string | null;
 }
+
+export interface PastRelease {
+  date: string; at: number | null; period: string | null; actual: string | null; forecast: string | null; previous: string | null;
+  /** What the figure was changed to by the next release. */
+  later: string | null;
+}
+export interface ReleaseHistory { country: string; title: string; past: PastRelease[]; long: EconHistory | null }
 
 export interface CalDay { date: string; in_month: boolean; events: CalEvent[] }
 export interface CalMonth { year: number; month: number; weeks: CalDay[][]; names: Record<string, string>; problems: string[] }
@@ -170,7 +181,16 @@ export interface Story {
   market_moving: boolean;
   outlet_names: string[];
   link: string;
+  /** "NZX" or "ASX": a company's announcement there, not a story. */
+  exchange?: string;
 }
+export type Weight = "routine" | "news" | "sensitive";
+export interface Announced {
+  id: string; symbol: string; at: number; title: string; sort: string; sensitive: boolean;
+  exchange: string; about: string; weight: Weight; name: string | null; followed: boolean; change: number | null;
+}
+export interface AnnounceQuery { scope: string; symbol?: string; least?: Weight; days: number; words: string }
+export interface AnnounceView { symbol: string | null; rows: Announced[]; matched: number; nzx_read: number | null; asx_read: number | null; nzx_since: number | null; note: string | null }
 export interface News { stories: Story[]; note: string | null }
 export interface NewsFeed { symbol: string; this: Story[]; watchlist: Story[]; market: Story[]; note: string | null; base: string }
 
@@ -466,7 +486,7 @@ export interface MoveView {
 export interface AlertRule { id: number; symbol: string; over: boolean; level: number; note: string; made: number; fired: number | null; name: string | null; price: number | null; away: number | null }
 /** The choices on the ALERT page. `lists` null = all watchlists; `own` = a share's own step, 0 when muted. */
 export interface AlertPrefs {
-  how: Record<string, string>; step_pct: number; direction: string; again: boolean; results_days: number; insider_min: number; ratings: string; sector_gap: number; sector_markets: string;
+  how: Record<string, string>; announced: string; step_pct: number; direction: string; again: boolean; results_days: number; insider_min: number; ratings: string; sector_gap: number; sector_markets: string;
   lists: number[] | null; held: boolean; own: Record<string, number>; quiet: boolean; quiet_from: string; quiet_to: string; quiet_weekend: boolean; levels_through: boolean; most: number; sound: boolean;
 }
 export interface AlertsView {
@@ -496,3 +516,26 @@ export interface DeepView {
 }
 export interface DeepRow { symbol: string; name: string; currency: string; years: number; stretch: DeepStretch | null; revenue: (number | null)[]; reports: number; read: number; followed: boolean; related_to: string[]; why: string | null }
 export interface DeepList { rows: DeepRow[]; waiting: number; without: string[]; reading: boolean }
+
+// ── Sources and log ────────────────────────────────────────────────────────
+
+/** Times are seconds since 1970. */
+export interface SourceRow {
+  name: string; what: string; local: boolean; state: "new" | "ok" | "failing";
+  seen: { last_ok: number | null; last_fail: number | null; fails: number; since: number | null; why: string | null };
+}
+export interface JobRow { name: string; what: string; working_since: number | null; last_done: number | null; next: number | null; crashes: number; last_crash: number | null }
+export interface UpkeepView {
+  now: number; sources: SourceRow[]; jobs: JobRow[]; bytes: number; symbols: number; last_backup: Backup | null; backup_problem: string | null;
+  log: { at: string; kind: "info" | "problem"; text: string }[]; log_folder: string;
+}
+/** What is in trouble, for the status bar. */
+export interface Light { failing: string[]; crashed: string[]; backup: boolean }
+
+// ── Backups ────────────────────────────────────────────────────────────────
+
+export interface BackupHolds { watchlists: number; shares: number; holdings: number; alerts: number; forecasts: number; results: number; reports: number }
+/** `at` is in this PC's own time. */
+export interface Backup { file: string; at: string; bytes: number; holds: BackupHolds | null }
+export interface BackupsView { folder: string; usual_folder: boolean; list: Backup[]; now: BackupHolds; offer: boolean; problem: string | null }
+export interface Restored { ui: string | null; reports: number; gone: number }

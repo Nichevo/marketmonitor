@@ -1,6 +1,7 @@
 //! What insiders and analysts did (directors' and officers' share trades, rating and target
 //! changes), and option prices. All from Yahoo Finance; fullest for US companies.
 
+use crate::seen::{self, noted};
 use crate::company::Session;
 use crate::yahoo::HOSTS;
 use crate::{Result, SourceError};
@@ -185,20 +186,26 @@ impl Session {
 
     /// Insider trades and analysts' changes for a company.
     pub async fn people(&self, symbol: &str) -> Result<People> {
-        if !is_valid_symbol(symbol) {
-            return Err(SourceError::BadSymbol(symbol.into()));
-        }
-        let url = format!("{}/v10/finance/quoteSummary/{symbol}?modules=insiderTransactions,upgradeDowngradeHistory,recommendationTrend&crumb={}", HOSTS[0], self.enc());
-        parse_people(&self.page(url, "Yahoo insiders and analysts").await?)
+        noted(&seen::YAHOO_COMPANIES, async {
+            if !is_valid_symbol(symbol) {
+                return Err(SourceError::BadSymbol(symbol.into()));
+            }
+            let url = format!("{}/v10/finance/quoteSummary/{symbol}?modules=insiderTransactions,upgradeDowngradeHistory,recommendationTrend&crumb={}", HOSTS[0], self.enc());
+            parse_people(&self.page(url, "Yahoo insiders and analysts").await?)
+        })
+        .await
     }
 
     /// Option prices for one expiry (the nearest when None). No expiries: no options at Yahoo.
     pub async fn chain(&self, symbol: &str, expiry: Option<i64>) -> Result<Chain> {
-        if !is_valid_symbol(symbol) {
-            return Err(SourceError::BadSymbol(symbol.into()));
-        }
-        let date = expiry.map(|e| format!("date={e}&")).unwrap_or_default();
-        parse_chain(&self.page(format!("{}/v7/finance/options/{symbol}?{date}crumb={}", HOSTS[0], self.enc()), "Yahoo options").await?)
+        noted(&seen::YAHOO_COMPANIES, async {
+            if !is_valid_symbol(symbol) {
+                return Err(SourceError::BadSymbol(symbol.into()));
+            }
+            let date = expiry.map(|e| format!("date={e}&")).unwrap_or_default();
+            parse_chain(&self.page(format!("{}/v7/finance/options/{symbol}?{date}crumb={}", HOSTS[0], self.enc()), "Yahoo options").await?)
+        })
+        .await
     }
 }
 

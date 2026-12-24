@@ -515,9 +515,9 @@ mod tests {
         svc.store().put_bars("ZZZQ", "1d", &mk(0.5)).unwrap();
         svc.store().put_bars("^GSPC", "1d", &mk(0.1)).unwrap();
         let date = chrono::DateTime::from_timestamp(20050 * 86400, 0).unwrap().date_naive();
-        let ev = mm_core::calendar::Event { date, at: None, country: "US".into(), title: "Results".into(), kind: Kind::Results, impact: 2, actual: Some("1.10 (+10.0%)".into()), forecast: Some("1.00".into()), previous: None, symbol: Some("ZZZQ".into()), source: "yahoo".into(), confirmed: true };
+        let ev = mm_core::calendar::Event { date, at: None, country: "US".into(), title: "Results".into(), kind: Kind::Results, impact: 2, actual: Some("1.10 (+10.0%)".into()), forecast: Some("1.00".into()), previous: None, symbol: Some("ZZZQ".into()), source: "yahoo".into(), confirmed: true, revised: None, period: None };
         svc.store().put_events(&[ev]).unwrap();
-        let story = mm_sources::newsdesk::Story { symbols: vec![], id: "s1".into(), title: "Zedcorp to acquire a made-up rival".into(), at: 20060 * 86400, articles: 3, outlets: 2, score: None, market_moving: true, outlet_names: vec![], link: String::new(), themes: vec![] };
+        let story = mm_sources::newsdesk::Story { symbols: vec![], id: "s1".into(), title: "Zedcorp to acquire a made-up rival".into(), at: 20060 * 86400, articles: 3, outlets: 2, score: None, market_moving: true, outlet_names: vec![], link: String::new(), themes: vec![], exchange: None };
         svc.save_stories("ZZZQ", &[story]);
         let (tx, rx) = std::sync::mpsc::channel();
         let s2 = svc.clone();

@@ -1,5 +1,6 @@
 //! Stooq's free daily price CSV, a fallback for US shares when Yahoo refuses.
 
+use crate::seen::{self, noted};
 use crate::{Result, SourceError};
 use mm_core::Bar;
 
@@ -43,6 +44,23 @@ fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
     let doy = (153 * (m + if m > 2 { -3 } else { 9 }) + 2) / 5 + d - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     era * 146097 + doe - 719468
+}
+
+/// Years of daily prices. An answer without any means it doesn't know the share.
+pub async fn fetch_daily(client: &reqwest::Client, symbol: &str) -> Result<Vec<Bar>> {
+    noted(&seen::STOOQ, async {
+        let url = daily_url(symbol).ok_or_else(|| SourceError::BadSymbol(symbol.into()))?;
+        let r = client.get(url).send().await?;
+        if !r.status().is_success() {
+            return Err(SourceError::Status { source_name: "Stooq", status: r.status().as_u16() });
+        }
+        let text = r.text().await?;
+        if text.trim_start().starts_with("No data") {
+            return Err(SourceError::NoData(symbol.into()));
+        }
+        parse_daily(&text)
+    })
+    .await
 }
 
 #[cfg(test)]

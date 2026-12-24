@@ -4,6 +4,7 @@ use crate::{windows, AppState};
 use mm_core::calendar::Event;
 use mm_service::backups::{BackupsView, Restored};
 use mm_service::alerts::{Alert, Delivery, DockAlert, Prefs};
+use mm_service::announcements::{AnnounceQuery, AnnounceRow, AnnounceView};
 use mm_service::calendar::{Month, NewsFeed};
 use mm_service::charts::{ChartData, Range};
 use mm_service::company::CompanyPage;
@@ -201,6 +202,19 @@ pub async fn watch_info(st: St<'_>, symbols: Vec<String>) -> Res<Vec<mm_service:
 #[tauri::command]
 pub async fn congress(st: St<'_>, query: mm_service::congress::CongressQuery) -> Res<mm_service::congress::CongressView> {
     Ok(st.svc.congress(&query))
+}
+
+/// Announcements to NZX and the ASX, for their page.
+#[tauri::command]
+pub async fn announcements(st: St<'_>, query: AnnounceQuery) -> Res<AnnounceView> {
+    st.svc.announcements_view(&query).await.map_err(e)
+}
+
+/// One share's announcements, for its chart and company page. The first time, its past ones are
+/// downloaded.
+#[tauri::command]
+pub async fn share_announcements(st: St<'_>, symbol: String, days: i64) -> Res<Vec<AnnounceRow>> {
+    Ok(st.svc.share_announcements(&symbol, days.clamp(1, 3650)).await)
 }
 
 /// The "what happened next" page: what shares did after each kind of event.
@@ -603,9 +617,13 @@ pub async fn news_feed(st: St<'_>, symbol: String, days: i64) -> Res<NewsFeed> {
     Ok(st.svc.news_feed(&symbol, days).await)
 }
 
-/// Opens a Newsdesk story in the web browser (only Newsdesk addresses).
+/// Opens a Newsdesk story in the web browser (only Newsdesk addresses), or an announcement at its
+/// exchange, by its number.
 #[tauri::command]
 pub async fn open_story(st: St<'_>, url: String) -> Res<()> {
+    if let Some(page) = mm_sources::announcements::page_of(&url) {
+        return open_in_browser(&page).map_err(e);
+    }
     if !mm_sources::newsdesk::base_ok(&url) {
         return Err("only Newsdesk links open from here".into());
     }

@@ -33,7 +33,8 @@ pub struct Filing {
     pub url: String,
 }
 
-fn plain(html: &str) -> String {
+/// The words of a piece of a web page.
+pub(crate) fn plain(html: &str) -> String {
     let mut out = String::new();
     let mut inside = false;
     for c in html.chars() {
@@ -47,7 +48,7 @@ fn plain(html: &str) -> String {
             _ => {}
         }
     }
-    let out = out.replace("&amp;", "&").replace("&nbsp;", " ").replace("&#39;", "'").replace("&quot;", "\"");
+    let out = out.replace("&amp;", "&").replace("&nbsp;", " ").replace("&#39;", "'").replace("&#x27;", "'").replace("&quot;", "\"").replace("&gt;", ">").replace("&lt;", "<");
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -56,9 +57,14 @@ pub fn asx_url(code: &str, year: i32) -> String {
     format!("{ASX}/asx/v2/statistics/announcements.do?by=asxCode&asxCode={code}&timeframe=Y&year={year}")
 }
 
+/// The company named above its list; nothing when the exchange has none by that code.
+pub(crate) fn company_named(html: &str) -> String {
+    html.split_once("Company announcements for").and_then(|(_, r)| r.split_once("<span")).map(|(n, _)| plain(n)).unwrap_or_default()
+}
+
 /// The company named above the list, and its announcements.
 pub fn parse_asx(html: &str) -> (String, Vec<Filing>) {
-    let name = html.split_once("Company announcements for").and_then(|(_, r)| r.split_once("<span")).map(|(n, _)| plain(n)).unwrap_or_default();
+    let name = company_named(html);
     let rows = html
         .split("<tr")
         .filter_map(|row| {
@@ -162,7 +168,7 @@ async fn get(client: &reqwest::Client, url: &str) -> Result<Vec<u8>> {
     Ok(out)
 }
 
-async fn text(client: &reqwest::Client, url: &str) -> Result<String> {
+pub(crate) async fn text(client: &reqwest::Client, url: &str) -> Result<String> {
     Ok(String::from_utf8_lossy(&get(client, url).await?).into_owned())
 }
 

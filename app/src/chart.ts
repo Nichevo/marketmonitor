@@ -7,7 +7,7 @@ import {
   type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type MouseEventParams, type SeriesType, type Time, type UTCTimestamp,
 } from "lightweight-charts";
 import { F, METHODS, Shade } from "./ahead";
-import type { Analysis, CalEvent, ChartData, ChartForecast, CongressTrade, Story } from "./types";
+import type { Analysis, Announced, CalEvent, ChartData, ChartForecast, CongressTrade, Story } from "./types";
 import { amountRange, esc, pct, price } from "./fmt";
 
 const C = {
@@ -76,10 +76,11 @@ export class Studio {
   private analysis: Analysis | null = null;
   private events: CalEvent[] = [];
   private news: Story[] = [];
+  private told: Announced[] = [];
   /** Bar index → what happened on that bar, for the legend. */
   /** Height of each indicator pane (RSI, MACD) as a share of the price pane's. */
   private indRatio = Number(localStorage.getItem("mm.indRatio")) || 0.2;
-  private onBar = new Map<number, { ev: CalEvent[]; news: Story[]; cg: CongressTrade[] }>();
+  private onBar = new Map<number, { ev: CalEvent[]; news: Story[]; cg: CongressTrade[]; an: Announced[] }>();
   private cong: CongressTrade[] = [];
   private fc: ChartForecast | null = null;
   /** Bars the forecast adds after the last one, for the view. */
@@ -294,6 +295,13 @@ export class Studio {
     this.render(true);
   }
 
+  /** Announcements to NZX or the ASX. The price-sensitive ones are marked A; the rest only show
+   *  while pointing at their bar. */
+  setAnnounced(told: Announced[]) {
+    this.told = told;
+    this.render(true);
+  }
+
   /** US Congress members' trades in this share, marked ▲C (bought) and ▼C (sold). */
   setCongress(trades: CongressTrade[]) {
     this.cong = trades;
@@ -333,7 +341,7 @@ export class Studio {
     const long = this.data ? ["5Y", "10Y", "20Y", "MAX"].includes(this.data.range) : false;
     const slot = (i: number) => {
       let s = this.onBar.get(i);
-      if (!s) { s = { ev: [], news: [], cg: [] }; this.onBar.set(i, s); }
+      if (!s) { s = { ev: [], news: [], cg: [], an: [] }; this.onBar.set(i, s); }
       return s;
     };
     if (this.ov.ev) {
@@ -341,6 +349,10 @@ export class Studio {
         const i = e.at != null && this.intraday() ? this.barFor(e.at, false) : this.barFor(dateTime(e.date), true);
         if (i == null) continue;
         slot(i).ev.push(e);
+      }
+      for (const a of this.told) {
+        const i = this.barFor(a.at, false);
+        if (i != null) slot(i).an.push(a);
       }
     }
     if (this.ov.news) {
@@ -372,6 +384,9 @@ export class Studio {
       }
       if (econ.length) {
         out.push({ time, position: "belowBar", color: econ.some((e) => e.kind === "rates") ? C.amber : C.muted, shape: "circle", text: long ? "" : codes.filter((c) => econ.some((e) => evCode(e) === c)).join(" "), size: 0.6 });
+      }
+      if (s.an.some((a) => a.weight === "sensitive")) {
+        out.push({ time, position: "aboveBar", color: C.teal, shape: "square", text: long ? "" : "A", size: long ? 0.4 : 0.6 });
       }
       if (s.news.length) {
         const big = s.news.some((n) => n.market_moving) || s.news.length >= 3;
@@ -618,6 +633,8 @@ export class Studio {
     const extra = what
       ? [
           ...what.ev.map((e) => `<div class="evl">${esc(e.symbol ? "" : e.country + " ")}${esc(e.title)}${e.actual ? ` <b>${esc(e.actual)}</b>` : ""}${e.forecast ? ` <span class="muted">f ${esc(e.forecast)}</span>` : ""}</div>`),
+          ...[...what.an].sort((a, b) => Number(b.weight === "sensitive") - Number(a.weight === "sensitive")).slice(0, 5).map((a) => `<div class="evl">${a.weight === "sensitive" ? "★ " : ""}${esc(a.title)} <span class="muted">${esc(a.exchange)}</span></div>`),
+          what.an.length > 5 ? `<div class="evl muted">+${what.an.length - 5} more announcements</div>` : "",
           ...what.news.slice(0, 4).map((n) => `<div class="nwl">▪ ${esc(n.title)} <span class="muted">${n.outlets} outlet${n.outlets === 1 ? "" : "s"}</span></div>`),
           what.news.length > 4 ? `<div class="nwl muted">+${what.news.length - 4} more stories</div>` : "",
           ...what.cg.slice(0, 5).map((c) => `<div class="cgl"><span class="${c.side === "buy" ? "up" : c.side === "sell" ? "down" : ""}">${c.side === "buy" ? "▲ bought" : c.side === "sell" ? "▼ sold" : "◆ exchanged"}</span> ${esc(c.member)}${c.party ? ` (${esc(c.party)})` : ""} ${esc(amountRange(c.low, c.high))}${c.owner && c.owner !== "Self" ? ` <span class="muted">${esc(c.owner.toLowerCase())}</span>` : ""}</div>`),

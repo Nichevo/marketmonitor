@@ -47,7 +47,7 @@ const opens = (el: HTMLElement, hooks: DigHooks) => el.querySelectorAll<HTMLElem
 // ── Why ──────────────────────────────────────────────────────────────────
 
 const KIND: Record<string, [string, string]> = {
-  results: ["RESULTS", "#1e3a8a"], rating: ["ANALYST", "#6d28d9"], dividend: ["DIVIDEND", "#6b7280"], split: ["SPLIT", "#6b7280"], company: ["COMPANY", "#0f766e"],
+  results: ["RESULTS", "#1e3a8a"], rating: ["ANALYST", "#6d28d9"], announced: ["ANNOUNCED", "#0f766e"], dividend: ["DIVIDEND", "#6b7280"], split: ["SPLIT", "#6b7280"], company: ["COMPANY", "#0f766e"],
   report: ["REPORT", "#6b7280"], insider: ["INSIDER", "#b45309"], economy: ["ECONOMY", "#0f766e"],
 };
 export const KIND_CHIP = (k: string) => `<span class="hl-tag" style="background:${KIND[k]?.[1] ?? "#6b7280"}">${KIND[k]?.[0] ?? esc(k.toUpperCase())}</span>`;
@@ -283,7 +283,7 @@ export async function renderMove(el: HTMLElement, hooks: DigHooks) {
 
 // ── Alerts ───────────────────────────────────────────────────────────────
 
-const KINDS: Record<string, string> = { move: "MOVE", level: "PRICE", results: "RESULTS", insider: "INSIDER", rating: "RATING", people: "PEOPLE", sector: "SECTOR" };
+const KINDS: Record<string, string> = { move: "MOVE", level: "PRICE", announced: "ANNOUNCED", results: "RESULTS", insider: "INSIDER", rating: "RATING", people: "PEOPLE", sector: "SECTOR" };
 const HOWS: [string, string][] = [["popup", "Windows pop-up"], ["app", "In the app, no pop-up"], ["list", "Just add to the list"], ["off", "Off"]];
 let typed = "";
 /** Words to start the next alert with (ALERT NVDA). */
@@ -302,7 +302,7 @@ export async function renderAlerts(el: HTMLElement, hooks: DigHooks) {
       ${pane("WH", "WHEN AND HOW", "", "", "mk-fit")}
       ${pane("OW", "SHARES WITH THEIR OWN SETTING", "right-click any share to add one", "", "mk-fit")}
       ${pane("LG", "ALERTS SO FAR", `<button class="tool dg-clear">CLEAR</button>`, "")}</div></div>
-    <div class="cg-foot muted">Price levels and moves are checked each time prices refresh (Settings, F9), so a level crossed and uncrossed between two refreshes can be missed; only a price from the current trading day counts. Those two also put a red dot on Window Dock until this window is next opened, unless they are off or only added to the list. The rest are checked every half hour. MarketMonitor has to be running; closing the window keeps it in the tray. Windows' own Do not disturb can also hide pop-ups.</div></div>`;
+    <div class="cg-foot muted">Price levels and moves are checked each time prices refresh (Settings, F9), so a level crossed and uncrossed between two refreshes can be missed; only a price from the current trading day counts. Those two also put a red dot on Window Dock until this window is next opened, unless they are off or only added to the list. Announcements are read every ten minutes while companies report, the rest is checked every half hour. MarketMonitor has to be running; closing the window keeps it in the tray. Windows' own Do not disturb can also hide pop-ups.</div></div>`;
   typed = "";
   const [tl, lv, wh, ow, lg] = [...el.querySelectorAll<HTMLElement>(".pane > .body")];
   const input = el.querySelector<HTMLInputElement>(".dg-new")!, pause = el.querySelector<HTMLElement>(".dg-pause")!;
@@ -342,6 +342,7 @@ export async function renderAlerts(el: HTMLElement, hooks: DigHooks) {
     tl.innerHTML = `<table class="t dg-kinds"><tbody>
       ${kind("move", "Moves in a day", `${pick("direction", p.direction, [["both", "up or down"], ["up", "up only"], ["down", "down only"]])} by ${num("step_pct", p.step_pct, 0.5, 100)} % <label title="At 3%: again at 6%, 9% and so on. Off: once a day for each share."><input type="checkbox" data-p="again" ${p.again ? "checked" : ""}> and again at each further step</label>`)}
       ${kind("level", "Price levels", `<span class="muted">the ones set below</span>`)}
+      ${kind("announced", "NZX and ASX announcements", pick("announced", p.announced, [["sensitive", "price sensitive, and trading halts"], ["news", "all but paperwork"]]))}
       ${kind("results", "Results due", `within ${num("results_days", p.results_days, 1, 30)} days <span class="muted">0 = on the day</span>`)}
       ${kind("insider", "Insiders buying", `${num("insider_min", p.insider_min, 50000, 1e12)} or more <span class="muted">in the share's currency</span>`)}
       ${kind("rating", "Analysts changing a rating", pick("ratings", p.ratings, [["both", "raised or cut"], ["up", "raised only"], ["down", "cut only"]]))}

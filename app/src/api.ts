@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { BackupsView, Light, UpkeepView, Restored, ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, ReleaseHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { Announced, AnnounceQuery, AnnounceView, BackupsView, Light, UpkeepView, Restored, ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, ReleaseHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -41,6 +41,8 @@ export const api = {
   calendarMonth: (year: number, month: number) => call<CalMonth>("calendar_month", { year, month }),
   company: (symbol: string, refresh = false) => call<CompanyPage>("company", { symbol, refresh }),
   watchInfo: (symbols: string[]) => call<WatchInfo[]>("watch_info", { symbols }),
+  announcements: (query: AnnounceQuery) => call<AnnounceView>("announcements", { query }),
+  shareAnnouncements: (symbol: string, days: number) => call<Announced[]>("share_announcements", { symbol, days }),
   congress: (query: CongressQuery) => call<CongressView>("congress", { query }),
   after: (query: AfterQuery) => call<AfterView>("after", { query }),
   regimes: () => call<RegimeRead[]>("regimes"),

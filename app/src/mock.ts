@@ -253,7 +253,7 @@ function demoUpkeep(): UpkeepView {
   const src: [string, string, number, string?, number?][] = [
     ["Yahoo prices", "Prices and history of shares, indexes, currencies and commodities", 0.1], ["Yahoo companies", "Details, accounts, results dates, analysts, insiders, options", 4], ["Yahoo markets", "Members of indexes, sectors, and private companies", 130],
     ["Yahoo calendar", "Results of economic releases", 12], ["ForexFactory", "Forecasts for economic releases", 1510, "it says it was asked too often (429)", 95], ["interest.co.nz", "New Zealand releases with their results", 21], ["Nager.Date", "Public holidays", 9200], ["FRED", "Economy figures, where Worldmodel has none", 340],
-    ["IMF", "The outlook for the next years", 0, "no answer in time", 2900], ["SEC", "US companies' accounts, reports and announcements", 38], ["US House", "Share trades of members of the House", 52], ["US Senate", "Share trades of senators", 51], ["ASX", "Annual reports of Australian companies", 1300], ["Company websites", "Annual reports of New Zealand companies", 1290],
+    ["IMF", "The outlook for the next years", 0, "no answer in time", 2900], ["SEC", "US companies' accounts, reports and announcements", 38], ["US House", "Share trades of members of the House", 52], ["US Senate", "Share trades of senators", 51], ["NZX", "Announcements by New Zealand companies", 4], ["ASX", "Announcements and annual reports of Australian companies", 7], ["Company websites", "Annual reports of New Zealand companies", 1290],
     ["GitHub lists", "Members of the S&P 500 and of Congress", 4100], ["Stooq", "US daily prices, when Yahoo has none", 0], ["Newsdesk", "News stories", 3], ["Worldmodel", "Economy figures and central banks", 9], ["Ollama", "The model that reads company reports", 800, "could not be reached", 70],
   ];
   const job = (name: string, what: string, working: number | null, done: number | null, next: number | null, crashes = 0) => ({ name, what, working_since: working == null ? null : now - working * 60, last_done: done == null ? null : now - done * 60, next: next == null ? null : now + next * 60, crashes, last_crash: crashes ? now - 41 * 60 : null });
@@ -262,7 +262,7 @@ function demoUpkeep(): UpkeepView {
     sources: src.map(([name, what, ok, why, since]) => ({ name, what, local: local.includes(name), state: why ? "failing" as const : ok ? "ok" as const : "new" as const, seen: { last_ok: ok ? Math.round(now - ok * 60) : null, last_fail: why ? now - 240 : null, fails: why ? 4 : 0, since: since ? now - since * 60 : null, why: why ?? null } })),
     jobs: [
       job("quotes", "Latest prices, and alerts on them", null, 0.05, 0.1), job("history", "Price history of the shares you follow", null, 11, 19), job("mentioned", "Price history of every other share a page names", 6, 34, null), job("calendar", "Release dates, holidays and company dates", null, 22, 8), job("releases", "Results of economic releases", null, 12, 4),
-      job("economy", "Economy figures, and company details for watchlist columns", null, 9, 1), job("markets", "Members of markets and sectors, insiders and analysts", null, 15, 15), job("congress", "Share trades of members of Congress", null, 51, 9), job("after", "What happened next: announcements, news and measuring", null, 38, 22, 1),
+      job("announced", "Announcements to NZX and the ASX", null, 4, 6), job("economy", "Economy figures, and company details for watchlist columns", null, 9, 1), job("markets", "Members of markets and sectors, insiders and analysts", null, 15, 15), job("congress", "Share trades of members of Congress", null, 51, 9), job("after", "What happened next: announcements, news and measuring", null, 38, 22, 1),
       job("accounts", "Ten years of accounts, and new annual reports", null, 27, 33), job("forecasts", "Weekly forecasts", null, 7, 13), job("ticker", "The ticker at the top of the screen", 320, null, null), job("backup", "The daily backup", null, 16, 14),
     ],
     log: ([[41, 1, "A background job crashed (What happened next: announcements, news and measuring); it starts again in 30 seconds"], [41, 1, "Crash at after.rs:0: a made-up crash for the demo"], [70, 0, "Ollama: could not be reached (it last worked today, 09:12)"], [95, 1, "ForexFactory: it says it was asked too often (429) (it last worked yesterday, 14:50)"], [300, 0, "US House works again, after 2 hours"], [318, 0, "Backed up"], [320, 0, "MarketMonitor demo started"], [735, 0, "Closed"], [1440, 0, "Backed up"], [2900, 1, "IMF: no answer in time (it has not worked yet)"]] as [number, number, string][]).map(([m, bad, text]) => ({ at: at(m), kind: bad ? "problem" as const : "info" as const, text })),
@@ -336,6 +336,13 @@ async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "company": return demoCompany(a.symbol);
     case "forecast": return demoForecast(a.inputs);
     case "watch_info": return (a.symbols as string[]).map(demoInfo);
+    case "announcements": {
+      const { scope, symbol, least, days, words } = a.query, order = ["routine", "news", "sensitive"], mine = [...new Set(watch.flatMap((w) => w.items.map((i) => i.symbol)))];
+      const one = symbol ? (/\./.test(symbol) ? symbol : `${symbol}.NZ`) : null, all = one ? [one] : scope === "mine" ? mine : [...mine, ...Array.from({ length: 12 }, (_, i) => `EX${String.fromCharCode(65 + i)}.${i % 2 ? "AX" : "NZ"}`)];
+      const rows = [...new Set(all)].flatMap((s) => demoAnnounced(s, days)).filter((x) => (one || scope === "mine" || x.exchange === scope) && order.indexOf(x.weight) >= order.indexOf(least ?? "routine") && (words ?? "").toLowerCase().split(/\s+/).every((w: string) => `${x.symbol} ${x.title} ${x.about}`.toLowerCase().includes(w))).sort((x, y) => y.at - x.at);
+      return { symbol: one, rows: rows.slice(0, 500), matched: rows.length, nzx_read: NOW - 240, asx_read: NOW - 400, nzx_since: NOW - 20 * 86400, note: null };
+    }
+    case "share_announcements": return demoAnnounced(a.symbol, a.days).filter((x) => x.weight !== "routine");
     case "congress": return demoCongress(a.query ?? {});
     case "chart_forecast": return demoAhead(a.symbol, a.range, a.ahead, a.analysts, a.options);
     case "weekly_forecast": return demoWeekly(a.symbol, a.range, a.week);
@@ -522,12 +529,27 @@ function demoNews(sym: string, days: number): Story[] {
   }).sort((a, b) => a.at - b.at);
 }
 
+const DEMO_TOLD: [string, string, boolean][] = [
+  ["Half year results", "results", true], ["Widget contract won", "news", true], ["Trading halt", "halt", false], ["New chief financial officer appointed", "people", false], ["Notice of annual meeting", "meeting", false],
+  ["Dividend/Distribution", "dividend", false], ["Sale of the example warehouse", "deal", true], ["Site visit presentation", "news", false], ["Ongoing Disclosure Notice", "holders", false], ["Change in substantial holding", "holders", false],
+  ["Application for quotation of securities", "shares", false], ["Net asset value", "fund", false],
+];
+function demoAnnounced(sym: string, days: number): import("./types").Announced[] {
+  if (!/\.(NZ|AX)$/.test(sym)) return [];
+  const exchange = sym.endsWith(".NZ") ? "NZX" : "ASX", r = rng(hash(sym + "told")), followed = watch.some((w) => w.items.some((i) => i.symbol === sym));
+  return Array.from({ length: 40 }, (_, i) => {
+    const [title, about, sensitive] = DEMO_TOLD[Math.floor(r() * DEMO_TOLD.length)], at = NOW - Math.floor(((i + r()) / 40) ** 2 * 370 * 86400), weight = sensitive || about === "halt" ? "sensitive" : ["holders", "shares", "fund"].includes(about) ? "routine" : "news";
+    return { id: `${exchange.toLowerCase()}:${hash(sym) % 90000}${i}`, symbol: sym, at, title: `Demo: ${title}`, sort: "", sensitive, exchange, about, weight: weight as import("./types").Weight, name: quote(sym).name ?? null, followed, change: r() > 0.1 ? (r() - 0.5) * (weight === "sensitive" ? 0.12 : 0.03) : null };
+  }).filter((x) => x.at >= NOW - days * 86400);
+}
+const demoTold = (sym: string, days: number, all: boolean): Story[] => demoAnnounced(sym, days).filter((x) => x.weight === "sensitive" || (all && x.weight === "news")).map((x) => ({ symbols: [sym], id: x.id, title: x.title, at: x.at, articles: 0, outlets: 0, score: null, market_moving: x.weight === "sensitive", outlet_names: [], link: x.id, exchange: x.exchange }));
+
 function demoFeed(sym: string, days: number) {
   const watched = watch.flatMap((w) => w.items.map((i) => i.symbol)).filter(Boolean);
-  const all = [...new Set(watched)].flatMap((s) => demoNews(s, days).slice(-4)).sort((a, b) => b.at - a.at);
+  const all = [...new Set(watched)].flatMap((s) => [...demoNews(s, days).slice(-4), ...demoTold(s, days, false)]).sort((a, b) => b.at - a.at);
   const r = rng(hash("market" + days));
   const market = Array.from({ length: 25 }, (_, i) => ({ symbols: [], id: "m" + i, title: `Demo markets story ${i + 1}: shares, rates and currencies`, at: NOW - Math.floor(r() * days * 86400), articles: 3 + Math.floor(r() * 30), outlets: 2 + Math.floor(r() * 20), score: 90 - i * 3, market_moving: i < 4, outlet_names: ["Demo Paper"], link: "" }));
-  return { symbol: sym, this: demoNews(sym, days).reverse(), watchlist: all, market, note: null, base: "" };
+  return { symbol: sym, this: [...demoNews(sym, days), ...demoTold(sym, days, true)].sort((x, y) => y.at - x.at), watchlist: all, market, note: null, base: "" };
 }
 
 // ── Economy (made-up figures) ──────────────────────────────────────────────
@@ -1356,7 +1378,7 @@ const demoAlerts: { rules: { id: number; symbol: string; over: boolean; level: n
   ],
 };
 let demoPrefs: import("./types").AlertPrefs = {
-  how: { rating: "list", sector: "app" }, step_pct: 3, direction: "both", again: false, results_days: 1, insider_min: 100000, ratings: "both", sector_gap: 2, sector_markets: "NZX 50, S&P 500",
+  how: { rating: "list", sector: "app" }, announced: "sensitive", step_pct: 3, direction: "both", again: false, results_days: 1, insider_min: 100000, ratings: "both", sector_gap: 2, sector_markets: "NZX 50, S&P 500",
   lists: null, held: false, own: { DEMO2: 8, DEMO7: 0 }, quiet: true, quiet_from: "22:00", quiet_to: "07:00", quiet_weekend: false, levels_through: true, most: 3, sound: false,
 };
 let demoPaused = 0;

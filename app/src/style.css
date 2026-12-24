@@ -1074,3 +1074,14 @@ table.t td.fa-best { box-shadow: inset 0 0 0 1.5px var(--navy); font-weight: 700
 .fa-bar .fa-pick { flex: 1 1 auto; max-width: 260px; margin-right: auto; }
 .fa-pick { max-width: 220px; min-width: 60px; font: inherit; border: 1px solid var(--line); background: #fff; }
 .fa-bar .tool { flex: none; white-space: nowrap; }
+
+/* Announcements (ANN) */
+.an-page .an-list { flex: 1; min-height: 0; }
+.an-table td.an-title { white-space: normal; line-height: 1.45; }
+.an-table .star { color: var(--amber); margin-right: 3px; }
+.an-table td.name { max-width: 210px; }
+.an-table .hl-tag { font-size: 10px; }
+.an-table .an-sym { cursor: pointer; }
+.an-table .an-mine { color: var(--navy); font-size: 9px; }
+.an-table .an-day td { background: var(--head); font-weight: 700; padding-top: 4px; }
+.an-table .an-small .an-title { color: var(--muted); }

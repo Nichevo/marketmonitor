@@ -297,7 +297,7 @@ impl Service {
     }
 
     /// The shares that count for alerts: on the chosen watchlists, held if asked for, not muted.
-    fn alert_scope(&self, p: &Prefs) -> BTreeSet<String> {
+    pub(crate) fn alert_scope(&self, p: &Prefs) -> BTreeSet<String> {
         let mut out: BTreeSet<String> = match &p.lists {
             None => self.store().watched_symbols().unwrap_or_default().into_iter().collect(),
             Some(ids) => self.store().watchlists().unwrap_or_default().into_iter().filter(|w| ids.contains(&w.id)).flat_map(|w| w.items).map(|i| i.symbol).filter(|s| !s.is_empty()).collect(),
@@ -314,7 +314,7 @@ impl Service {
     }
 
     /// Keeps alerts for the list.
-    fn log_alerts(&self, alerts: &[Alert]) {
+    pub(crate) fn log_alerts(&self, alerts: &[Alert]) {
         if alerts.is_empty() {
             return;
         }

@@ -27,6 +27,9 @@ pub struct Story {
     /// Newsdesk's themes (markets, economy, ...).
     #[serde(default)]
     pub themes: Vec<String>,
+    /// "NZX" or "ASX": not a story but a company's announcement there (its number is the link).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exchange: Option<String>,
 }
 
 /// Only local addresses: the news app runs on this PC or the home network.
@@ -134,6 +137,7 @@ pub fn parse_stories(text: &str) -> Result<Vec<Story>> {
                     Some(serde_json::Value::String(s)) => s.split(',').map(str::trim).filter(|x| !x.is_empty()).map(String::from).collect(),
                     _ => vec![],
                 },
+                exchange: None,
             })
         })
         .collect();
@@ -211,6 +215,7 @@ pub fn parse_search(text: &str, base: &str) -> Result<Vec<Story>> {
             market_moving: false,
             outlet_names: vec![],
             themes: vec![],
+            exchange: None,
         });
     }
     out.sort_by_key(|s| s.at);

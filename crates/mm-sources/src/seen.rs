@@ -31,7 +31,8 @@ pub const IMF: Source = source("IMF", "The outlook for the next years", false, f
 pub const SEC: Source = source("SEC", "US companies' accounts, reports and announcements", true, false);
 pub const HOUSE: Source = source("US House", "Share trades of members of the House", true, false);
 pub const SENATE: Source = source("US Senate", "Share trades of senators", true, false);
-pub const ASX: Source = source("ASX", "Annual reports of Australian companies", true, false);
+pub const NZX: Source = source("NZX", "Announcements by New Zealand companies", false, false);
+pub const ASX: Source = source("ASX", "Announcements and annual reports of Australian companies", true, false);
 pub const WEBSITES: Source = source("Company websites", "Annual reports of New Zealand companies", true, false);
 pub const LISTS: Source = source("GitHub lists", "Members of the S&P 500 and of Congress", false, false);
 pub const STOOQ: Source = source("Stooq", "US daily prices, when Yahoo has none", true, false);
@@ -39,8 +40,8 @@ pub const NEWSDESK: Source = source("Newsdesk", "News stories", true, true);
 pub const WORLDMODEL: Source = source("Worldmodel", "Economy figures and central banks", true, true);
 pub const OLLAMA: Source = source("Ollama", "The model that reads company reports", true, true);
 
-pub const ALL: [&Source; 19] = [
-    &YAHOO_PRICES, &YAHOO_COMPANIES, &YAHOO_MARKETS, &YAHOO_CALENDAR, &FOREXFACTORY, &INTEREST, &HOLIDAYS, &FRED, &IMF, &SEC, &HOUSE, &SENATE, &ASX, &WEBSITES, &LISTS, &STOOQ, &NEWSDESK,
+pub const ALL: [&Source; 20] = [
+    &YAHOO_PRICES, &YAHOO_COMPANIES, &YAHOO_MARKETS, &YAHOO_CALENDAR, &FOREXFACTORY, &INTEREST, &HOLIDAYS, &FRED, &IMF, &SEC, &HOUSE, &SENATE, &NZX, &ASX, &WEBSITES, &LISTS, &STOOQ, &NEWSDESK,
     &WORLDMODEL, &OLLAMA,
 ];
 

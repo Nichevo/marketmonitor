@@ -21,6 +21,7 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     keep("mentioned", &app, &st, mentioned_loop);
     keep("economy", &app, &st, economy_loop);
     keep("congress", &app, &st, congress_loop);
+    keep("announced", &app, &st, announced_loop);
     keep("markets", &app, &st, markets_loop);
     keep("after", &app, &st, after_loop);
     keep("accounts", &app, &st, deep_loop);
@@ -138,6 +139,20 @@ async fn markets_loop(app: AppHandle, st: Arc<AppState>) {
         let alerts = st.svc.slow_alerts().await;
         tell(&app, &st.svc.deliver(alerts), st.svc.alert_prefs().sound);
         rest(&st, "markets", 30 * 60).await;
+    }
+}
+
+/// What companies tell the New Zealand and Australian exchanges: every ten minutes in their
+/// working day, seldom otherwise. Then the alerts on what is new.
+async fn announced_loop(app: AppHandle, st: Arc<AppState>) {
+    rest(&st, "announced", 15).await;
+    loop {
+        let new = st.svc.sync_announcements().await;
+        if !new.is_empty() {
+            let _ = app.emit("announced", new.len());
+            tell(&app, &st.svc.deliver(st.svc.announcement_alerts(&new)), st.svc.alert_prefs().sound);
+        }
+        rest(&st, "announced", st.svc.announce_wait()).await;
     }
 }
 

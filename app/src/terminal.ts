@@ -7,6 +7,7 @@ import { DEFAULT_OVERLAYS, Studio, type Overlays, type Style } from "./chart";
 import { renderCalendar } from "./calendar";
 import { destroyEconomy, renderEconomy } from "./economy";
 import { renderCompany } from "./company";
+import { announcedFor, refreshAnnounced, renderAnnounced } from "./announced";
 import { renderCongress, renderCongressBox } from "./congress";
 import { renderAfter } from "./after";
 import { M, PERIODS, save as saveMarket, pickMarket, range52, renderMarketPage, renderSectorPage, type MarketPage } from "./markets";
@@ -24,7 +25,7 @@ import { closeScreens, toggleScreens } from "./menu";
 import { justRestored, keepLayout, renderBackups } from "./backups";
 import { renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, tone } from "./fmt";
-import type { Alert, Analysis, AppInfo, CalEvent, Fixed, Found, Light, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
+import type { Alert, Analysis, Announced, AppInfo, CalEvent, Fixed, Found, Light, Movers, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
 import { drawLight, renderUpkeep } from "./upkeep";
 import type { TapeItem, WatchInfo } from "./types";
@@ -33,7 +34,7 @@ import { F, loadForecast, mountForecast, newShare, renderAccuracy, renderForecas
 import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, setYearBars, sortValue, sorted, yearBars, yearWords } from "./watchcols";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | "upkeep" | MarketPage | DigPage;
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | "upkeep" | "ann" | MarketPage | DigPage;
 
 const S = {
   info: null as AppInfo | null,
@@ -210,6 +211,10 @@ export async function startTerminal(root: HTMLElement) {
   on("watch-info", async () => { await loadWatchInfo(); renderWatchlist(); });
   on("forecasts", () => { if (S.view === "acc") show("acc"); else if (S.view === "work") loadForecastBox(); });
   on("after", () => { if (S.view === "after") show("after"); });
+  on("announced", () => {
+    if (S.view === "ann") refreshAnnounced();
+    else if (S.view === "work") { loadAnnounced(S.symbol); const np = document.querySelector<HTMLElement>("#p-news"); if (np) renderNewsPane(np, S.symbol, openSymbol, true); }
+  });
   on("congress", () => {
     if (S.view === "cong") show("cong");
     else if (S.view === "work") { drawCongressBox(S.symbol); loadCongress(S.symbol); }
@@ -374,7 +379,7 @@ function showBackups() {
 
 function openScreens() {
   closeMenu();
-  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES" };
+  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN" };
   const company = (s: string) => !MARKET.test(resolveSymbol(s, fixedSymbols()));
   const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.view === "deep" && DP.symbol ? DP.symbol : S.symbol;
   // The Economy and list pages keep which view they are on in localStorage.
@@ -414,9 +419,10 @@ function show(v: View) {
   else if (v === "scan") renderScanView(el);
   else if (v === "settings") renderSettings(el);
   else if (v === "cal") renderCalendar(el, { openSymbol, setStatus });
-  else if (v === "news") renderNewsView(el, S.symbol, openSymbol);
+  else if (v === "news") renderNewsView(el, S.symbol, openSymbol, () => show("ann"));
   else if (v === "co") renderCompany(el, coSymbol || S.symbol, { openSymbol, setStatus, openDeep }).catch((e) => setStatus(String(e)));
   else if (v === "cong") { renderCongress(el, { openSymbol, setStatus }, congArg).catch((e) => setStatus(String(e))); congArg = ""; }
+  else if (v === "ann") renderAnnounced(el, { openSymbol, setStatus, quote: (s) => S.quotes.get(s) }).catch((e) => setStatus(String(e)));
   else if (v === "mine") renderMine(el, { openSymbol, setStatus, openWhy: (s, p) => { D.period = p; localStorage.setItem("mm.dig.period", p); openDig(s, "why"); } }).catch((e) => setStatus(String(e)));
   else if (v === "acc") renderAccuracy(el, { openSymbol, setStatus, showWeek: showSavedWeek }).catch((e) => setStatus(String(e)));
   else if (v === "deep") renderDeep(el, { openSymbol, setStatus, openCompany, fixed: fixedSymbols() }).catch((e) => setStatus(String(e)));
@@ -971,6 +977,7 @@ function eventSpan(range: string): [number, number] {
 let eventsSeq = 0;
 async function loadEvents(sym: string) {
   const seq = ++eventsSeq;
+  loadAnnounced(sym);
   loadCongress(sym);
   const [years, days] = eventSpan(S.range);
   const [events, news] = await Promise.all([
@@ -980,6 +987,13 @@ async function loadEvents(sym: string) {
   if (seq !== eventsSeq || sym !== S.symbol || !studio) return;
   studio.setEvents(events, news.stories);
   renderEventStrip(events, news.stories, news.note);
+}
+
+/** What the company told NZX or the ASX: marks on the chart. */
+async function loadAnnounced(sym: string) {
+  if (!/\.(NZ|AX)$/.test(sym)) { studio?.setAnnounced([]); return; }
+  const told = await api.shareAnnouncements(sym, eventSpan(S.range)[1]).catch(() => [] as Announced[]);
+  if (sym === S.symbol) studio?.setAnnounced(told);
 }
 
 /** Congress members' trades in the workspace box. It doesn't wait for the chart. */
@@ -1271,6 +1285,7 @@ function renderHelp(el: HTMLElement) {
     ["CAL / CAL MAR / CAL 2027-03", "Economic calendar for a month (F10)"],
     ["ECON / ECON US / ECON UK", "Economy page for a country (F12): NZ US AU EU UK JP CN CA"],
     ["ECON BRIEF / FIGURES / COMPARE / BANKS", "Economy page in one of its views"],
+    ["ANN / ANN FPH.NZ / ANN ASX", "What companies told NZX and the ASX: yours, one share's, or a whole exchange's"],
     ["CONG / CONG NVDA / CONG smith", "US Congress members' share trades: all, one share, or one member"],
     ["MKT / MKT S&P 500", "The companies in a market: weight, change over a period, and how much each added to the index's move"],
     ["SECT / SECT NZX 50", "Sectors: totals up or down over a period, the companies in each, and private companies beside them"],
@@ -1313,6 +1328,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>Forecasts.</b> FORECAST on the chart studio draws where a share might go, on any chart; switch each method on or off. AHEAD sets how far: up to a week on 1D and a month on 5D and 1M. 1D on AUTO shows only the likely range for the rest of the day, as the methods say nothing useful about one day. LIKELY RANGE says how far, not which way: the price should end inside the lighter band four times in five. TREND carries on the recent pace, GROWTH the long-run one, PULL BACK goes back to the last year's average, LOOK-ALIKES shows what followed the past stretches most like this one, AVERAGE is the average of those four, ANALYSTS heads for their price target and OPTIONS shows the move option prices expect (US shares). HOW GOOD? tries each on the share's own past, against simply saying the price won't move. NEW is worked out from the latest price; WEEKLY is the forecast of the week, saved before it began and never changed, with what happened over it. The FORECASTS box and the ACCURACY page keep the score for one share, the watchlist, a market's members or everything, measured after the week's first day, third day or at its end: ● was saved ahead, ○ was worked out afterwards from the prices known then. Past patterns, not advice.</p>
     <p><b>Calendar (F10).</b> A month at a glance: central bank decisions (highlighted), data releases with forecast, previous and actual figures, public holidays (hatched), and results and dividend dates for the companies in your watchlists. Times and dates are New Zealand time, so US releases show on the NZ morning they land. Results come within a few minutes of each release, with the forecast beside them; "was" marks a figure that has been changed since it was first published. Filter by economy and impact: MORE has another twenty economies, from Germany to Brazil, showing their high-impact releases only unless you untick that. Click a day for the details, a release for its past results and forecasts (with the long history where the Economy page has it), or double-click a company to chart it.</p>
     <p><b>Company (DES).</b> Press CO on the chart, right-click a share, or type <code>DES NVDA</code>. What the company does, its staff and leaders; size and value (market value, P/E, yield, price to book, beta, 52-week range); analysts' view and target; who owns it; figures by year or quarter (revenue, margins, profit, free cash flow, cash, debt, equity, shares) with growth; next results and ex-dividend dates, recent results against forecast, dividends, reports filed, and its Newsdesk stories. Details come from Yahoo Finance, saved for a day (REFRESH downloads again).</p>
+    <p><b>Announcements (ANN).</b> What companies told NZX and the ASX: your own companies', or everyone's on one exchange, with the share's change that day. ★ is what the exchange marked price sensitive, and trading halts. The lists are read every ten minutes while companies report; the ASX's only when you follow a share there. Price-sensitive ones from your companies are also among the news and on the news ticker, and marked A on the chart (EVENTS); the ALERT page can tell you about them. NZX keeps only about two days on its list, so earlier ones from companies listed in both countries come from the ASX.</p>
     <p><b>Congress trades (CONG).</b> Share trades by US House and Senate members, from the Periodic Transaction Reports they must file within 45 days under the STOCK Act. Bought and sold by month, the members and shares with the most trading, and every trade; click a member or share to filter, double-click a trade for its chart. The CG box on the workspace shows the latest trades in your watchlist shares, the share on screen, or everyone; CONGRESS on the chart marks them (▲C bought, ▼C sold). Amounts are only disclosed as ranges, so totals use the middle of each range. Reports come from the House Clerk and Senate eFD sites (paper filings are scans and can't be read); the first download takes a few hours, then new reports are checked every few hours. Set <code>congress</code> to <code>off</code> in Settings to stop it.</p>
     <p><b>Market models.</b> All worked out on this PC from saved daily prices. The REGIME box reads each market as calm, normal or stressed with a hidden Markov model fitted on about ten years of daily moves (markets set in Settings), with the last year as a coloured strip. Watchlist columns VOL (how jumpy a share is now, EWMA) and STRETCH (how far the price sits from its own six-month mean in usual spreads, Ornstein-Uhlenbeck; * when it has been trending rather than pulled back), and VS MKT 1M / 1Y (lead over the market in percentage points); COLS has Risk and Vs market presets. The chart's KALMAN line is a smooth trend with less lag than a moving average; VS MKT draws the S&amp;P 500 (or the home market) starting at the share's price at the left edge, so above the line means ahead of the market since then. VS lists every share against the market; CORR shows correlations now, a year ago and usually; MIX suggests mixes. Suggestions from past prices, not advice; prices only, no dividends.</p>
     <p><b>Markets (MKT) and sectors (SECT).</b> Pick a market and a period from a day to five years. MKT lists every company in the index with its weight, change and the percentage points it added to or took off the index, and what pushed the market up or pulled it down most, as bars that build up to the index's move (by company or by sector) or as a list; click a sector to narrow the list. SECT adds up each sector: its move, what its companies are worth and gained or lost, risers and fallers, best and worst; click a sector for its companies, with private companies in the same line of business underneath. The bottom grid compares sectors across markets. Also: MKT on the chart studio, or right-click an index. Index makers don't publish full weights for free, so the biggest companies' weights come from index funds and the rest are estimated from company size. Private companies' prices are Yahoo's estimates from private share sales and funding rounds: about a hundred companies, mostly in the US, none in New Zealand.</p>
@@ -1398,6 +1414,7 @@ async function run(raw: string) {
       case "MENU": case "SCREENS": return openScreens();
       case "WORK": case "HOME": return show("work");
       case "NEWS": case "N": return show("news");
+      case "ANN": case "ANNOUNCEMENTS": case "ANNOUNCED": announcedFor(arg, (s) => resolveSymbol(s, fixedSymbols())); return show("ann");
       case "CONG": case "CONGRESS": case "POL": congArg = arg.trim(); return show("cong");
       case "MKT": case "MARKET": case "MARKETS": case "MEMBERS": return U.trim() ? openMarket(arg.trim()) : show("mkt");
       case "SECT": case "SECTOR": case "SECTORS": case "PRIVATE": return U.trim() ? openMarket(arg.trim(), "sect") : show("sect");

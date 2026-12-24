@@ -71,6 +71,8 @@ pub fn run() {
             commands::forecast,
             commands::watch_info,
             commands::congress,
+            commands::announcements,
+            commands::share_announcements,
             commands::after,
             commands::regimes,
             commands::market_names,

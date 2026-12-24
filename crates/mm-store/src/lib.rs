@@ -4,6 +4,7 @@
 pub mod backup;
 
 use anyhow::Result;
+use mm_core::announce::Announcement;
 use mm_core::calendar::Event;
 use mm_core::Bar;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -145,6 +146,10 @@ impl Store {
              CREATE INDEX IF NOT EXISTS congress_traded ON congress(traded);
              CREATE TABLE IF NOT EXISTS stories(symbol TEXT NOT NULL, id TEXT NOT NULL, at INTEGER NOT NULL, json TEXT NOT NULL,
                 PRIMARY KEY(symbol, id)) WITHOUT ROWID;
+             CREATE TABLE IF NOT EXISTS announcements(id TEXT NOT NULL, symbol TEXT NOT NULL, at INTEGER NOT NULL, json TEXT NOT NULL,
+                PRIMARY KEY(id, symbol)) WITHOUT ROWID;
+             CREATE INDEX IF NOT EXISTS announcements_symbol ON announcements(symbol, at);
+             CREATE INDEX IF NOT EXISTS announcements_at ON announcements(at);
              CREATE TABLE IF NOT EXISTS weekly_forecasts(symbol TEXT NOT NULL, week INTEGER NOT NULL, made_at INTEGER NOT NULL,
                 ahead INTEGER NOT NULL, json TEXT NOT NULL, PRIMARY KEY(symbol, week)) WITHOUT ROWID;",
         )?;
@@ -584,6 +589,60 @@ impl Store {
         Ok(r)
     }
 
+    // ── Announcements to the exchanges ─────────────────────────────────────
+
+    /// Saves announcements and returns those not here before.
+    pub fn add_announcements(&mut self, all: &[Announcement]) -> Result<Vec<Announcement>> {
+        let tx = self.con.transaction()?;
+        let mut new = Vec::new();
+        {
+            let mut st = tx.prepare_cached("INSERT OR IGNORE INTO announcements(id, symbol, at, json) VALUES(?1, ?2, ?3, ?4)")?;
+            for a in all {
+                if st.execute(params![a.id, a.symbol, a.at, serde_json::to_string(a)?])? > 0 {
+                    new.push(a.clone());
+                }
+            }
+        }
+        tx.commit()?;
+        Ok(new)
+    }
+
+    /// Announcements since a time, newest first: one share's, or everyone's on an exchange ("NZX"
+    /// or "ASX") or on both ("").
+    pub fn announcements(&self, symbol: Option<&str>, exchange: &str, since: i64) -> Result<Vec<Announcement>> {
+        let sql = |by: &str| format!("SELECT json FROM announcements WHERE {by} AND at >= ?2 ORDER BY at DESC, id DESC");
+        let read = |sql: &str, one: &str| -> Result<Vec<Announcement>> {
+            let mut st = self.con.prepare_cached(sql)?;
+            let rows = st.query_map(params![one, since], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+            Ok(rows.iter().filter_map(|j| serde_json::from_str(j).ok()).collect())
+        };
+        match symbol {
+            Some(s) => read(&sql("symbol = ?1"), s),
+            None => read(&sql("id LIKE ?1"), &format!("{}%", exchange.to_lowercase())),
+        }
+    }
+
+    /// The time of the first announcement kept from an exchange.
+    pub fn first_announcement(&self, exchange: &str) -> Result<Option<i64>> {
+        Ok(self.con.query_row("SELECT MIN(at) FROM announcements WHERE id LIKE ?1", [format!("{}%", exchange.to_lowercase())], |r| r.get(0))?)
+    }
+
+    /// Forgets announcements from before a time that `keep` doesn't want.
+    pub fn tidy_announcements(&mut self, before: i64, keep: impl Fn(&Announcement) -> bool) -> Result<usize> {
+        let old: Vec<Announcement> = {
+            let mut st = self.con.prepare("SELECT json FROM announcements WHERE at < ?1")?;
+            let rows = st.query_map([before], |r| r.get::<_, String>(0))?.collect::<std::result::Result<Vec<_>, _>>()?;
+            rows.iter().filter_map(|j| serde_json::from_str(j).ok()).collect()
+        };
+        let tx = self.con.transaction()?;
+        let mut n = 0;
+        for a in old.iter().filter(|a| !keep(a)) {
+            n += tx.execute("DELETE FROM announcements WHERE id = ?1 AND symbol = ?2", params![a.id, a.symbol])?;
+        }
+        tx.commit()?;
+        Ok(n)
+    }
+
     pub fn congress_count(&self) -> Result<usize> {
         Ok(self.con.query_row("SELECT COUNT(*) FROM congress", [], |r| r.get::<_, i64>(0))? as usize)
     }
@@ -743,6 +802,21 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn announcements_are_kept_once() {
+        let mut s = Store::open_in_memory().unwrap();
+        let a = |id: &str, symbol: &str, at: i64| Announcement { id: id.into(), symbol: symbol.into(), at, title: "Widgets".into(), sort: String::new(), sensitive: false };
+        assert_eq!(s.add_announcements(&[a("nzx:1", "ZZQ.NZ", 100), a("asx:2", "ZZR.AX", 200), a("asx:2", "ZZS.AX", 200)]).unwrap().len(), 3);
+        assert_eq!(s.add_announcements(&[a("nzx:1", "ZZQ.NZ", 100), a("nzx:3", "ZZQ.NZ", 300)]).unwrap(), [a("nzx:3", "ZZQ.NZ", 300)]);
+        let ids = |v: Vec<Announcement>| v.into_iter().map(|x| x.id).collect::<Vec<_>>();
+        assert_eq!(ids(s.announcements(Some("ZZQ.NZ"), "", 0).unwrap()), ["nzx:3", "nzx:1"]);
+        assert_eq!(ids(s.announcements(None, "ASX", 0).unwrap()), ["asx:2", "asx:2"]);
+        assert_eq!(ids(s.announcements(None, "", 150).unwrap()), ["nzx:3", "asx:2", "asx:2"]);
+        assert_eq!((s.first_announcement("NZX").unwrap(), s.first_announcement("LSE").unwrap()), (Some(100), None));
+        assert_eq!(s.tidy_announcements(250, |x| x.symbol == "ZZQ.NZ").unwrap(), 2);
+        assert_eq!(s.announcements(None, "", 0).unwrap().len(), 2);
+    }
 
     fn bar(t: i64, c: f64) -> Bar {
         Bar::new(t, c, c, c, c, 10.0)

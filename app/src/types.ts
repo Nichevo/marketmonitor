@@ -181,7 +181,16 @@ export interface Story {
   market_moving: boolean;
   outlet_names: string[];
   link: string;
+  /** "NZX" or "ASX": a company's announcement there, not a story. */
+  exchange?: string;
 }
+export type Weight = "routine" | "news" | "sensitive";
+export interface Announced {
+  id: string; symbol: string; at: number; title: string; sort: string; sensitive: boolean;
+  exchange: string; about: string; weight: Weight; name: string | null; followed: boolean; change: number | null;
+}
+export interface AnnounceQuery { scope: string; symbol?: string; least?: Weight; days: number; words: string }
+export interface AnnounceView { symbol: string | null; rows: Announced[]; matched: number; nzx_read: number | null; asx_read: number | null; nzx_since: number | null; note: string | null }
 export interface News { stories: Story[]; note: string | null }
 export interface NewsFeed { symbol: string; this: Story[]; watchlist: Story[]; market: Story[]; note: string | null; base: string }
 
@@ -477,7 +486,7 @@ export interface MoveView {
 export interface AlertRule { id: number; symbol: string; over: boolean; level: number; note: string; made: number; fired: number | null; name: string | null; price: number | null; away: number | null }
 /** The choices on the ALERT page. `lists` null = all watchlists; `own` = a share's own step, 0 when muted. */
 export interface AlertPrefs {
-  how: Record<string, string>; step_pct: number; direction: string; again: boolean; results_days: number; insider_min: number; ratings: string; sector_gap: number; sector_markets: string;
+  how: Record<string, string>; announced: string; step_pct: number; direction: string; again: boolean; results_days: number; insider_min: number; ratings: string; sector_gap: number; sector_markets: string;
   lists: number[] | null; held: boolean; own: Record<string, number>; quiet: boolean; quiet_from: string; quiet_to: string; quiet_weekend: boolean; levels_through: boolean; most: number; sound: boolean;
 }
 export interface AlertsView {

@@ -90,7 +90,7 @@ async function drawNews(force = false) {
   document.querySelectorAll<HTMLButtonElement>(".pn").forEach((b) => b.classList.toggle("on", b.dataset.n === tab));
   if (hidden) return;
   const f = await getFeed("", 3, force);
-  if (!f || f.note) {
+  if (!f || (f.note && !f[tab].length)) {
     list.innerHTML = `<div class="empty">${esc(f?.note ?? "Loading news…")}</div>`;
     fit();
     return;

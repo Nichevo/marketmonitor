@@ -407,11 +407,19 @@ impl Service {
     /// Newsdesk's markets topic, over the last `days` days. Newest first, except the markets
     /// list, which is most important first.
     pub async fn news_feed(&self, symbol: &str, days: i64) -> NewsFeed {
+        let days = days.clamp(1, 60);
+        // What companies told the exchanges goes among the stories, Newsdesk running or not.
+        let with = |mut stories: Vec<Story>, more: Vec<Story>| {
+            stories.extend(more);
+            stories.sort_by_key(|s| std::cmp::Reverse(s.at));
+            stories
+        };
+        let (own, mine) = (self.announced_stories(Some(symbol), days), self.announced_stories(None, days));
         let base = match self.newsdesk_base() {
             Ok(b) => b,
-            Err(note) => return NewsFeed { note: Some(note), ..Default::default() },
+            Err(note) => return NewsFeed { note: Some(note), symbol: symbol.to_string(), this: own, watchlist: mine, ..Default::default() },
         };
-        let since = format!("{}d", days.clamp(1, 60));
+        let since = format!("{days}d");
         let watched = self.store().watched_symbols().unwrap_or_default();
         let wanted: Vec<String> = watched.iter().filter(|s| has_company_dates(s)).cloned().collect();
         let client = &self.client;
@@ -449,7 +457,7 @@ impl Service {
         watchlist.sort_by_key(|s| std::cmp::Reverse(s.at));
         let mut this: Vec<Story> = watchlist.iter().filter(|s| s.symbols.iter().any(|x| x == symbol)).cloned().collect();
         if this.is_empty() && !symbol.is_empty() && (!has_company_dates(symbol) || !watched.iter().any(|w| w == symbol)) {
-            if let Ok(mut l) = self.symbol_news(&base, symbol, days.clamp(1, 60)).await {
+            if let Ok(mut l) = self.symbol_news(&base, symbol, days).await {
                 l.sort_by_key(|s| std::cmp::Reverse(s.at));
                 l.truncate(60);
                 this = l;
@@ -470,8 +478,9 @@ impl Service {
                 vec![]
             }
         };
+        let mut watchlist = with(watchlist, mine);
         watchlist.truncate(150);
-        NewsFeed { symbol: symbol.to_string(), this, watchlist, market, note, base }
+        NewsFeed { symbol: symbol.to_string(), this: with(this, own), watchlist, market, note, base }
     }
 
     /// News stories about a symbol from Newsdesk, over the last `days` days.

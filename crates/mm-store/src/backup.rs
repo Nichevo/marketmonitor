@@ -1,6 +1,6 @@
 //! Backups: a small copy of what can't be downloaded again. Watchlists, pinned charts, settings,
-//! holdings, alerts, the window's layout, saved forecasts, results of past releases, news kept for
-//! "what happened next", and what was read from company reports. Prices are left out: they are
+//! holdings, alerts, the window's layout, saved forecasts, results of past releases, NZX
+//! announcements, news kept for "what happened next", and what was read from company reports. Prices are left out: they are
 //! nearly all of the 3 GB, and they download again.
 
 use crate::Store;
@@ -16,6 +16,10 @@ const READ: &str = "(key LIKE 'deep%' OR key LIKE 'newreports%' OR key LIKE 'old
 
 /// A release with its result. Its source lists only the latest, so older ones can't be had again.
 const RESULT: &str = "(symbol = '' AND json_extract(json, '$.actual') IS NOT NULL)";
+
+/// NZX's list goes back about two days, so what was read from it can't be had again. The
+/// Australian exchange has a list of its own for every company and year.
+const ANNOUNCED: &str = "id LIKE 'nzx:%'";
 
 /// What a backup holds, for the list in Settings.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -96,6 +100,7 @@ fn copy(con: &Connection, files: &[SmallFile], to: &Path) -> Result<Contents> {
          CREATE TABLE bk.weekly_forecasts AS SELECT * FROM main.weekly_forecasts;
          CREATE TABLE bk.events AS SELECT * FROM main.events WHERE {RESULT};
          CREATE TABLE bk.stories AS SELECT * FROM main.stories;
+         CREATE TABLE bk.announcements AS SELECT * FROM main.announcements WHERE {ANNOUNCED};
          CREATE TABLE bk.reports AS SELECT id, symbol, title, file, added_at, summary, model, read_at, year FROM main.reports;
          CREATE TABLE bk.files(name TEXT, body BLOB);
          CREATE TABLE bk.backup(version INTEGER, holds TEXT);"
@@ -143,7 +148,7 @@ impl Store {
     }
 
     /// Puts a backup back: watchlists, pins, settings, holdings, alerts and layout as they were
-    /// then; forecasts, results, stories and report readings are added to what is here. Prices stay.
+    /// then; forecasts, results, announcements, stories and report readings are added to what is here. Prices stay.
     /// Returns the reports whose text has to be read again from their files, and the small files.
     pub fn restore(&mut self, from: &Path) -> Result<Left> {
         // Read it first: a damaged file must not get as far as emptying a table.
@@ -173,8 +178,12 @@ impl Store {
              ON CONFLICT(key) DO UPDATE SET at = excluded.at, json = excluded.json WHERE excluded.at > blobs.at",
             [],
         )?;
-        for t in ["weekly_forecasts", "events", "stories"] {
+        for t in ["weekly_forecasts", "events", "stories", "announcements"] {
             let c = shared(t)?;
+            // A backup from before the table was added.
+            if c.is_empty() {
+                continue;
+            }
             tx.execute(&format!("INSERT OR IGNORE INTO main.{t}({c}) SELECT {c} FROM bk.{t}"), [])?;
         }
         // A release still waiting for its result here has it in the backup.
@@ -270,6 +279,8 @@ mod tests {
         s.put_blob("mk:^GSPC", 5, "{}").unwrap();
         s.add_weekly("ZZZQ", &[Weekly { week: 4, made_at: 1, ahead: true, json: "a".into() }]).unwrap();
         s.put_events(&[event(3, Some("0.4%")), event(4, None)]).unwrap();
+        let said = |id: &str| mm_core::announce::Announcement { id: id.into(), symbol: "ZZZQ.NZ".into(), at: 1, title: "Widgets".into(), sort: String::new(), sensitive: false };
+        s.add_announcements(&[said("nzx:1"), said("asx:2")]).unwrap();
         s.put_bars("ZZZQ", "1d", &[mm_core::Bar::new(1, 1.0, 1.0, 1.0, 1.0, 1.0)]).unwrap();
         let r = s.add_report("ZZZQ", "FY2031", "r/1.pdf", 10, r#"["page"]"#).unwrap();
         s.set_report_summary(r, "{}", "m", 20).unwrap();
@@ -296,6 +307,7 @@ mod tests {
         assert!(new.blob("holdings").unwrap().is_some() && new.blob("deep:ZZZQ").unwrap().is_some());
         assert!(new.blob("mk:^GSPC").unwrap().is_none());
         assert_eq!(new.weekly("ZZZQ").unwrap().len(), 1);
+        assert_eq!(new.announcements(None, "", 0).unwrap().iter().map(|a| a.id.as_str()).collect::<Vec<_>>(), ["nzx:1"]);
         assert!(new.bars("ZZZQ", "1d", None).unwrap().is_empty());
         // The report's text is read again from its file.
         assert_eq!((lost.len(), lost[0].file.as_str(), lost[0].summary.as_deref()), (1, "r/1.pdf", Some("{}")));

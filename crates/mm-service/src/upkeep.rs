@@ -146,12 +146,13 @@ pub struct Upkeep {
 }
 
 /// The background jobs, in the order shown.
-pub const JOBS: [(&str, &str); 13] = [
+pub const JOBS: [(&str, &str); 14] = [
     ("quotes", "Latest prices, and alerts on them"),
     ("history", "Price history of the shares you follow"),
     ("mentioned", "Price history of every other share a page names"),
     ("calendar", "Release dates, holidays and company dates"),
     ("releases", "Results of economic releases"),
+    ("announced", "Announcements to NZX and the ASX"),
     ("economy", "Economy figures, and company details for watchlist columns"),
     ("markets", "Members of markets and sectors, insiders and analysts"),
     ("congress", "Share trades of members of Congress"),

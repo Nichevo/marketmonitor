@@ -119,7 +119,7 @@ pub fn change_on(closes: &[(i64, f64)], first_day: i64) -> Option<f64> {
     let i = closes.partition_point(|c| c.0 < first_day);
     let (day, close) = *closes.get(i)?;
     let (_, before) = *closes.get(i.checked_sub(1)?)?;
-    (day - first_day <= 7 && before > 0.0).then(|| close / before - 1.0)
+    (day - first_day <= 7 && before > 0.0).then_some(close / before - 1.0)
 }
 
 /// Leaves out what a company with shares on both exchanges told both of them: on a day NZX has

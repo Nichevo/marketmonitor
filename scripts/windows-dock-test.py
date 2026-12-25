@@ -1,4 +1,4 @@
-"""Checks what MarketMonitor tells Window Dock on a real Windows desktop: its alerts file, starting
+"""Checks what MarketMonitor tells Window Dock on a real Windows desktop: its file of alerts and prices, starting
 the program twice, and quitting. Uses empty folders of its own.
 
 Usage: python scripts/windows-dock-test.py path/to/marketmonitor.exe   (needs Node 22 for its WebSocket)
@@ -8,6 +8,7 @@ Run as administrator, WebView2 ignores the debugging variable set below: build.y
 import ctypes
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -51,21 +52,21 @@ def until(fn, secs):
 
 # Calls one of the app's own commands from its main window, as a button there does.
 CALL = """
-const [port, cmd] = process.argv.slice(1);
+const [port, cmd, args] = process.argv.slice(1);
 const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
 const page = pages.find((p) => p.type === "page" && !p.url.includes("#"));
 if (!page) throw new Error("no main window among " + pages.map((p) => p.url));
 const ws = new WebSocket(page.webSocketDebuggerUrl);
 await new Promise((ok, no) => { ws.onopen = ok; ws.onerror = no; });
-ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: `window.__TAURI_INTERNALS__.invoke("${cmd}").then(() => "done")`, awaitPromise: cmd !== "quit_app", returnByValue: true } }));
+ws.send(JSON.stringify({ id: 1, method: "Runtime.evaluate", params: { expression: `window.__TAURI_INTERNALS__.invoke("${cmd}", ${args}).then(() => "done")`, awaitPromise: cmd !== "quit_app", returnByValue: true } }));
 const said = await new Promise((ok) => { ws.onmessage = (m) => ok(m.data); ws.onclose = () => ok("closed"); });
 console.log(said);
 process.exit(0);
 """
 
 
-def call(cmd):
-    r = subprocess.run(["node", "--input-type=module", "-e", CALL, PORT, cmd], capture_output=True, text=True, timeout=30)
+def call(cmd, **args):
+    r = subprocess.run(["node", "--input-type=module", "-e", CALL, PORT, cmd, json.dumps(args)], capture_output=True, text=True, timeout=30)
     if r.returncode or "exceptionDetails" in r.stdout:
         print("      ", cmd, r.stdout.strip(), r.stderr.strip()[-600:], flush=True)
 
@@ -86,6 +87,19 @@ def read():
             return json.load(f)
     except OSError:
         return None
+
+
+def labels():
+    return [n["label"] for n in (read() or {}).get("numbers", [])]
+
+
+def seed(symbol, price, before):
+    """Saves a made-up quote, so nothing here hangs on Yahoo answering."""
+    c = sqlite3.connect(os.path.join(home, "data", "marketmonitor.db"), timeout=20)
+    q = {"symbol": symbol, "name": "Example Company", "currency": "USD", "price": price, "prev_close": before, "market_time": int(time.time()), "updated_at": int(time.time())}
+    c.execute("INSERT OR REPLACE INTO quotes(symbol, json) VALUES(?, ?)", (symbol, json.dumps({k: None for k in ("exchange", "day_high", "day_low", "volume", "error")} | q)))
+    c.commit()
+    c.close()
 
 
 def alerts():
@@ -144,6 +158,28 @@ try:
     check("it is written again within 20 seconds", bool(until(lambda: os.stat(feed).st_mtime_ns != was, 20)))
 
     # Closing the window puts it in the tray.
+    print("-- prices")
+    FOUR = ["NZ50", "ASX", "S&P", "NDQ"]
+    live = until(lambda: labels() == FOUR, 30)
+    print("       the four indexes came from " + ("Yahoo" if live else "made-up quotes, as Yahoo gave none"), flush=True)
+    for s in [] if live else ["^NZ50", "^AXJO", "^GSPC", "^IXIC"]:
+        seed(s, 101, 100)
+    seed("ZZZQTEST.NZ", 105.2, 100)
+    check("the four indexes are there, in order", bool(until(lambda: labels() == FOUR, 15)), labels())
+    call("dock_show", symbol="ZZZQTEST.NZ", on=True)
+    check("one that is ticked comes within a few seconds", bool(until(lambda: labels() == FOUR + ["ZZZQ"], 8)), labels())
+    n = ((read() or {}).get("numbers") or [{}])[-1]
+    check("it reads as it should", (n.get("name"), n.get("value"), n.get("level")) == ("Example Company", "+5.2%", "up") and n.get("detail", "").startswith("105.20 USD, up 5.20"), n)
+    check("the alerts are still there", len(alerts()) == 2, len(alerts()))
+    call("dock_show", symbol="ZZZQTEST.NZ", on=False)
+    check("unticked, it goes", bool(until(lambda: labels() == FOUR, 8)), labels())
+    call("set_setting", key="dock_prices", value="^IXIC,^NZ50")
+    check("they follow the order chosen", bool(until(lambda: labels() == ["NDQ", "NZ50"], 8)), labels())
+    call("set_setting", key="dock_prices_on", value="0")
+    check("the switch takes all of them off", bool(until(lambda: labels() == [], 8)), labels())
+    call("set_setting", key="dock_prices_on", value="1")
+    check("and brings them back", bool(until(lambda: labels() == ["NDQ", "NZ50"], 8)), labels())
+
     for how, away in [("minimised", lambda: u.ShowWindow(main, SW_MINIMIZE)), ("in the tray", lambda: u.PostMessageW(main, WM_CLOSE, 0, 0))]:
         print(f"-- started again while {how}")
         away()

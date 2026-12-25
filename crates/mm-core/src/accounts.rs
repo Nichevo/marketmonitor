@@ -542,7 +542,7 @@ fn over_revenue(a: &Accounts, k: &str, i: usize) -> Option<f64> {
 
 fn grew(a: &Accounts, k: &str, i: usize) -> Option<f64> {
     let (p, c) = (a.get(k, i.checked_sub(1)?)?, a.get(k, i)?);
-    (p > 0.0 && next_year(a, i)).then(|| c / p - 1.0)
+    (p > 0.0 && next_year(a, i)).then_some(c / p - 1.0)
 }
 
 /// Does year `i` follow straight on from the one before it? (There can be gaps.)
@@ -563,7 +563,7 @@ fn return_on_capital(a: &Accounts, i: usize) -> Option<f64> {
     let op = a.get("operating_profit", i)?;
     let capital = a.get("equity", i)? + a.get("debt", i).unwrap_or(0.0);
     let after_tax = op * (1.0 - tax_rate(a, i).unwrap_or(0.21).clamp(0.0, 0.35));
-    (capital > 0.0).then(|| after_tax / capital)
+    (capital > 0.0).then_some(after_tax / capital)
 }
 
 fn days(a: &Accounts, k: &str, of: &str, i: usize) -> Option<f64> {

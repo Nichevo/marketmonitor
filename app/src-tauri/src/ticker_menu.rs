@@ -1,5 +1,6 @@
 //! The ticker's right-click menu, in the window and on the strip. A Windows menu rather than one
-//! drawn in the page, because the strip is too thin to hold one.
+//! drawn in the page, because the strip is too thin to hold one. Also the pinned panel's menu for
+//! one symbol.
 
 use crate::{commands, strip, windows, AppState};
 use std::sync::atomic::Ordering;
@@ -39,10 +40,27 @@ fn setting_of(id: &str) -> Option<(&str, &str)> {
     id.strip_prefix("tick:")?.split_once('=')
 }
 
-pub fn show(win: &WebviewWindow, st: &Arc<AppState>, showing: &Showing) -> tauri::Result<()> {
+/// "dock:1=NVDA" puts a symbol on Window Dock, "dock:0=NVDA" takes it off.
+fn dock_of(id: &str) -> Option<(bool, &str)> {
+    let (on, symbol) = id.strip_prefix("dock:")?.split_once('=')?;
+    Some((on == "1", symbol))
+}
+
+pub fn show(win: &WebviewWindow, st: &Arc<AppState>, showing: &Showing, symbol: Option<&str>) -> tauri::Result<()> {
     let app = win.app_handle();
     let menu = Menu::new(app)?;
     let line = || PredefinedMenuItem::separator(app);
+    if let Some(s) = symbol.filter(|s| !s.is_empty()) {
+        let on = st.svc.dock_chosen().iter().any(|x| x == s);
+        // A single & in a menu marks the next letter for the keyboard.
+        menu.append(&CheckMenuItem::with_id(app, format!("dock:{}={s}", if on { "0" } else { "1" }), format!("Show {} on Window Dock", s.replace('&', "&&")), true, on, None::<&str>)?)?;
+        menu.append(&line()?)?;
+    }
+    if win.label() == "pinned" {
+        menu.append(&MenuItem::with_id(app, "ticker:settings", "Prices on Window Dock…", true, None::<&str>)?)?;
+        *showing.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(menu.clone());
+        return win.popup_menu(&menu);
+    }
     let docked = commands::setting_now(st, "float_dock") == "1";
     let usable = |key: &str| !(docked && NOT_DOCKED.contains(&key));
     for (key, head, choices) in PICKS {
@@ -76,6 +94,16 @@ pub fn clicked(app: &AppHandle, st: &Arc<AppState>, id: &str) {
             let _ = app.emit_to("main", "open-settings", ());
         }
         _ => {
+            if let Some((on, symbol)) = dock_of(id).map(|(on, s)| (on, s.to_string())) {
+                let (app, st) = (app.clone(), st.clone());
+                tauri::async_runtime::spawn(async move {
+                    let said = st.svc.dock_show(&symbol, on).unwrap_or_else(|e| e.to_string());
+                    st.show_prices();
+                    let _ = app.emit("settings-changed", ());
+                    let _ = app.emit("status", said);
+                });
+                return;
+            }
             let Some((key, value)) = setting_of(id).map(|(k, v)| (k.to_string(), v.to_string())) else { return };
             // Off the window thread, which must never wait for the store.
             let (app, st) = (app.clone(), st.clone());
@@ -107,5 +135,8 @@ mod tests {
         }
         assert_eq!(setting_of("tick:tape_speed=very slow"), Some(("tape_speed", "very slow")));
         assert_eq!(setting_of("quit"), None);
+        assert_eq!(dock_of("dock:1=ZZZQ=X"), Some((true, "ZZZQ=X")));
+        assert_eq!(dock_of("dock:0=^ZZZQ"), Some((false, "^ZZZQ")));
+        assert_eq!(dock_of("tick:a=b"), None);
     }
 }

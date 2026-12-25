@@ -98,7 +98,7 @@ impl Quote {
             return None;
         }
         let (p, c) = (self.price?, self.prev_close?);
-        (c != 0.0).then(|| (p / c - 1.0) * 100.0)
+        (c != 0.0).then_some((p / c - 1.0) * 100.0)
     }
 }
 

@@ -61,7 +61,7 @@ fn share(members: &[Member], t: i64, days: usize, test: impl Fn(f64, &[(i64, f64
         n += 1;
         yes += usize::from(test(m.bars[i - 1].1, &m.bars[i - days..i]));
     }
-    (n > 0 && n * 2 >= members.len()).then(|| yes as f64 / n as f64)
+    (n > 0 && n * 2 >= members.len()).then_some(yes as f64 / n as f64)
 }
 
 /// A path starting at 100 from each week's return, the members weighing `weight` at that week's

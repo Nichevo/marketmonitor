@@ -105,7 +105,7 @@ fn standing<'a>(m: impl Iterator<Item = &'a crate::markets::Share>) -> (Option<f
         highs += usize::from(q.high52.is_some_and(|h| p >= h * (1.0 - NEAR)));
         lows += usize::from(q.low52.is_some_and(|l| p <= l * (1.0 + NEAR)));
     }
-    let part = |(n, of): (usize, usize)| (of > 0).then(|| n as f64 / of as f64);
+    let part = |(n, of): (usize, usize)| (of > 0).then_some(n as f64 / of as f64);
     (part(a50), part(a200), highs, lows)
 }
 

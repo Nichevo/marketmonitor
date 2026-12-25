@@ -8,6 +8,7 @@
 //! - [`scan`]: the trend scanner and movers (pure, tested).
 //! - [`calendar`]: the economic and company calendar and chart event markers.
 //! - [`alerts`]: which moves are worth a notification (pure, tested).
+//! - [`dock`], [`dockprices`]: the file Window Dock reads, and the prices in it.
 //! - [`markets`]: what makes up an index, by company and sector, and private companies.
 //! - [`deep`]: ten years of a company's accounts and its annual reports.
 //! - [`backups`]: a small daily copy of what can't be downloaded again.
@@ -25,6 +26,7 @@ pub mod announcements;
 pub mod around;
 pub mod athome;
 pub mod dock;
+pub mod dockprices;
 pub mod backups;
 pub mod calendar;
 pub mod charts;

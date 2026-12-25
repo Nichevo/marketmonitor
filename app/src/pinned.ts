@@ -77,6 +77,12 @@ export async function startPinned(root: HTMLElement) {
     drawMovers();
   };
   drawMovers();
+  root.oncontextmenu = (e) => {
+    const sym = (e.target as HTMLElement).closest<HTMLElement>("[data-s]")?.dataset.s;
+    if (!sym) return;
+    e.preventDefault();
+    api.tickerMenu(sym).catch(() => undefined);
+  };
   setInterval(draw, 60_000);
 }
 
@@ -138,7 +144,7 @@ function fillMovers(height: number) {
   moverKey = `${u},${d}`;
   const row = (q: Quote) => {
     const c = change(q);
-    return `<tr><td class="sym">${esc(q.symbol.replace(/\.(NZ|AX)$/, ""))}</td><td class="name">${esc(q.name ?? "")}</td><td class="num">${price(q.price)}</td><td class="num ${tone(c)}">${pct(c)}</td></tr>`;
+    return `<tr data-s="${esc(q.symbol)}"><td class="sym">${esc(q.symbol.replace(/\.(NZ|AX)$/, ""))}</td><td class="name">${esc(q.name ?? "")}</td><td class="num">${price(q.price)}</td><td class="num ${tone(c)}">${pct(c)}</td></tr>`;
   };
   list.innerHTML = `<table class="t"><tbody>${m.up.slice(0, u).map(row).join("")}${u && d ? `<tr class="grp"><td colspan="4"></td></tr>` : ""}${m.down.slice(0, d).map(row).join("")}</tbody></table>`;
 }
@@ -363,7 +369,7 @@ function renderCharts() {
     const pts: [number, number][] = c ? c.bars.map((b) => [b.t, b.c]) : [];
     const base = p.range === "1D" ? q?.prev_close ?? null : c?.bars[0]?.o ?? null;
     const chg = p.range === "1D" ? change(q) : c?.change_pct ?? null;
-    return `<div class="pin" data-id="${p.id}">
+    return `<div class="pin" data-id="${p.id}" data-s="${esc(p.symbol)}">
       <div class="row"><b>${esc(labels[p.symbol] ?? q?.name ?? p.symbol)}</b><span class="grow">${esc(p.symbol)}</span>
         <b>${price(q?.price)}</b><span class="${tone(chg)}">${pct(chg)}</span>
         <button class="x" data-up title="Move up">▲</button><button class="x" data-rm title="Unpin">✕</button></div>

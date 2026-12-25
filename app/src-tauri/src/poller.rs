@@ -297,7 +297,7 @@ async fn quotes_loop(app: AppHandle, st: Arc<AppState>) {
         let svc = &st.svc;
         let open_secs = svc.setting_f64("quote_secs", 30.0).max(10.0) as i64;
         let closed_secs = svc.setting_f64("closed_secs", 900.0).max(60.0) as i64;
-        if let Ok(all) = svc.all_symbols() {
+        if let Ok(all) = svc.quote_symbols() {
             let due = svc.due(&all, Utc::now(), open_secs, closed_secs);
             if !due.is_empty() {
                 let quotes = svc.refresh(&due).await;
@@ -305,6 +305,8 @@ async fn quotes_loop(app: AppHandle, st: Arc<AppState>) {
                 raise(&app, &st, svc.price_alerts(&quotes));
             }
         }
+        // Each time round, as a market shutting changes what is said too.
+        st.show_prices();
         tell(&app, &svc.waited(), svc.alert_prefs().sound);
         svc.resting("quotes", 5);
         tokio::select! {

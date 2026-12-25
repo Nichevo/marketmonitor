@@ -67,7 +67,7 @@ pub fn transform(points: &[Point], make: Make) -> Vec<Point> {
                     let target = d - Duration::days(365);
                     let i = points.partition_point(|p| p.0 <= target + Duration::days(slack));
                     let (pd, pv) = *points.get(i.checked_sub(1)?)?;
-                    ((pd - target).num_days().abs() <= slack && pv != 0.0).then(|| (d, (v / pv - 1.0) * 100.0))
+                    ((pd - target).num_days().abs() <= slack && pv != 0.0).then_some((d, (v / pv - 1.0) * 100.0))
                 })
                 .collect()
         }

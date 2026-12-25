@@ -32,7 +32,10 @@ export const api = {
   quotes: () => call<Quote[]>("quotes"),
   tape: () => call<TapeItem[]>("tape"),
   openMain: (symbol?: string) => call<void>("open_main", { symbol: symbol ?? null }),
-  tickerMenu: () => call<void>("ticker_menu"),
+  /** On a symbol, the menu can also put it on Window Dock. */
+  tickerMenu: (symbol?: string) => call<void>("ticker_menu", { symbol: symbol ?? null }),
+  /** Puts a symbol among the prices on Window Dock, or takes it off. */
+  dockShow: (symbol: string, on: boolean) => call<string>("dock_show", { symbol, on }),
   hideStrip: () => call<void>("hide_strip"),
   /** `home`: in NZ dollars, where that can be done. */
   chart: (symbol: string, range: string, home = false) => call<ChartData>("chart", { symbol, range, home }),

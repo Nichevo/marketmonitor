@@ -40,7 +40,7 @@ pub fn expected_move(price: f64, calls: &[Quote], puts: &[Quote]) -> Option<f64>
         return None;
     }
     let ahead = cost - (strike - price).abs() * 0.5;
-    (ahead > 0.0).then(|| ahead / price)
+    (ahead > 0.0).then_some(ahead / price)
 }
 
 /// The part of the expected move that comes from the results themselves, given the expected

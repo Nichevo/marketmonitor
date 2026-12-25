@@ -1,5 +1,5 @@
 // The ticker strip: a thin window along the top of the screen while the main window is
-// minimised, or all the time if chosen in Settings, or any size another program gives it. Click a price or a company to come back to its chart; right-click for its settings; ✕ hides it until next time.
+// minimised, or all the time if chosen in Settings, or any size another program gives it. Click a price or a company to come back to its chart; right-click for its settings and to put a price on Window Dock; ✕ hides it until next time.
 
 import { api, on } from "./api";
 import { esc } from "./fmt";
@@ -20,7 +20,7 @@ export async function startStrip(root: HTMLElement) {
   box.querySelector<HTMLButtonElement>(".shut")!.onclick = () => api.hideStrip();
 
   // Its settings, anywhere on it.
-  box.oncontextmenu = (e) => { e.preventDefault(); api.tickerMenu().catch(() => undefined); };
+  box.oncontextmenu = (e) => { e.preventDefault(); api.tickerMenu((e.target as HTMLElement).closest<HTMLElement>("[data-s]")?.dataset.s).catch(() => undefined); };
 
   const info = await api.appInfo();
   const labels = new Map([...info.markets, ...info.macro_board].map((f) => [f.symbol, f.label]));

@@ -28,6 +28,13 @@ pub struct AppState {
     pub dock: Feed,
 }
 
+impl AppState {
+    /// Gives Window Dock the chosen prices as they are now.
+    pub fn show_prices(&self) {
+        self.dock.show(self.svc.dock_numbers(chrono::Utc::now()));
+    }
+}
+
 pub fn run() {
     let context = tauri::generate_context!();
     let version = context.package_info().version.to_string();
@@ -172,6 +179,7 @@ pub fn run() {
             commands::open_main,
             commands::hide_strip,
             commands::ticker_menu,
+            commands::dock_show,
         ])
         .setup(move |app| {
             windows::build_tray(app.handle())?;
@@ -185,6 +193,8 @@ pub fn run() {
                     let _ = windows::open_pinned(&handle);
                 });
             }
+            // Those saved last time, until the first fresh ones come.
+            state.show_prices();
             poller::start(app.handle().clone(), state.clone());
             // Only here: a second copy has handed over and gone by now, so it never touches the file.
             std::thread::spawn(move || state.dock.run());

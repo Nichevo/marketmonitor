@@ -5,6 +5,7 @@ use crate::{windows, AppState};
 use mm_core::calendar::Event;
 use mm_service::backups::{BackupsView, Restored};
 use mm_service::updates::UpdateView;
+use mm_service::dockprices;
 use mm_service::alerts::{Alert, Delivery, DockAlert, Prefs};
 use mm_service::announcements::{AnnounceQuery, AnnounceRow, AnnounceView};
 use mm_service::shorts::{ShareShort, ShortQuery, ShortView};
@@ -783,10 +784,19 @@ pub async fn open_main(app: AppHandle, symbol: Option<String>) -> Res<()> {
     Ok(())
 }
 
-/// The ticker's right-click menu, at the mouse.
+/// Puts a symbol among the prices on Window Dock, or takes it off.
 #[tauri::command]
-pub async fn ticker_menu(window: tauri::WebviewWindow, st: St<'_>, showing: tauri::State<'_, crate::ticker_menu::Showing>) -> Res<()> {
-    crate::ticker_menu::show(&window, st.inner(), &showing).map_err(e)
+pub async fn dock_show(app: AppHandle, st: St<'_>, symbol: String, on: bool) -> Res<String> {
+    let said = st.svc.dock_show(&symbol, on).map_err(e)?;
+    st.show_prices();
+    let _ = app.emit("settings-changed", ());
+    Ok(said)
+}
+
+/// The ticker's right-click menu, at the mouse. On a symbol, it can go on Window Dock.
+#[tauri::command]
+pub async fn ticker_menu(window: tauri::WebviewWindow, st: St<'_>, showing: tauri::State<'_, crate::ticker_menu::Showing>, symbol: Option<String>) -> Res<()> {
+    crate::ticker_menu::show(&window, st.inner(), &showing, symbol.as_deref()).map_err(e)
 }
 
 /// Closes the ticker strip until the main window is next minimised.
@@ -844,6 +854,8 @@ const SETTINGS: &[(&str, &str)] = &[
     ("members:^NZ50", ""),
     ("limit_company", "10"),
     ("limit_group", "25"),
+    (dockprices::CHOSEN, dockprices::DEFAULT),
+    (dockprices::ON, "1"),
     ("backup_dir", ""),
     ("update_check", "1"),
 ];
@@ -876,6 +888,9 @@ pub fn change_setting(app: &AppHandle, st: &Arc<AppState>, key: &str, value: &st
     st.svc.store().set_setting(key, value).map_err(e)?;
     if key == "pinned_on_top" {
         windows::set_pinned_on_top(app, value != "0");
+    }
+    if key == dockprices::CHOSEN || key == dockprices::ON {
+        st.show_prices();
     }
     if key.starts_with("float_") || key == "tape_size" {
         st.strip.notify_one();

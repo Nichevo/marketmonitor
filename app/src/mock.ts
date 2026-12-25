@@ -35,7 +35,7 @@ let pins: Pin[] = [
   { id: 3, kind: "chart", symbol: "NZDUSD=X", range: "5D" },
   { id: 4, kind: "chart", symbol: "DEMO1", range: "1M" },
 ];
-const settings: Record<string, string> = { quote_secs: "30", closed_secs: "900", close_to_tray: "1", pinned_on_top: "1", chart_style: "candles", layout: "", tape_size: "medium", tape_speed: "slow", news_tape: "1", pinned_movers: "1" };
+const settings: Record<string, string> = { quote_secs: "30", closed_secs: "900", close_to_tray: "1", pinned_on_top: "1", chart_style: "candles", layout: "", tape_size: "medium", tape_speed: "slow", news_tape: "1", pinned_movers: "1", dock_prices: "^NZ50,^AXJO,^GSPC,^IXIC", dock_prices_on: "1" };
 
 function rng(seed: number) {
   let s = seed >>> 0;
@@ -374,6 +374,13 @@ async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "remove_pin": pins = pins.filter((p) => p.id !== a.id); fire("pins-changed", null); return;
     case "order_pins": pins = (a.ids as number[]).map((id) => pins.find((p) => p.id === id)!).filter(Boolean); fire("pins-changed", null); return;
     case "settings": return { ...settings };
+    case "dock_show": {
+      const list = settings.dock_prices.split(",").filter((s) => s && s !== a.symbol);
+      if (a.on && list.length >= 6) throw "Window Dock has room for 6. Take one off first: right-click it, or in Settings (F9)";
+      settings.dock_prices = [...list, ...(a.on ? [a.symbol] : [])].join(",");
+      fire("settings-changed", null);
+      return `${a.symbol} ${a.on ? "shows on" : "is off"} Window Dock`;
+    }
     case "set_setting": settings[a.key] = a.value; return;
     case "upkeep": return demoUpkeep();
     case "light": return { failing: ["ForexFactory", "IMF"], crashed: ["after"], backup: false };

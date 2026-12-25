@@ -1,19 +1,22 @@
-//! The price alerts Window Dock shows as a red dot: one small JSON file, rewritten when the
-//! alerts change and every [`BEAT`] so the dock can tell the app is alive, and deleted on quitting.
+//! What Window Dock shows of MarketMonitor: price alerts as a red dot, and a few chosen prices.
+//! One small JSON file, rewritten when they change and every [`BEAT`] so the dock can tell the app is alive, and deleted on quitting.
 //!
 //! The file is written on a thread of its own, so a slow disk or a reader holding the file never
 //! holds up prices or the screens.
 
 use crate::alerts::DockAlert;
+use crate::dockprices::Number;
 use chrono::Utc;
 use serde::Serialize;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Condvar, Mutex, MutexGuard};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Window Dock looks for a new file at least every 20 seconds.
 const BEAT: Duration = Duration::from_secs(15);
+/// The least time between writes for new prices. An alert doesn't wait.
+const GAP: Duration = Duration::from_secs(5);
 /// After a failed write (the dock was reading the file).
 const RETRY: Duration = Duration::from_secs(1);
 const MOST: usize = 10;
@@ -25,6 +28,7 @@ struct File<'a> {
     app: &'static str,
     pid: u32,
     open: &'a str,
+    numbers: Vec<Number>,
     alerts: Vec<DockAlert>,
 }
 
@@ -32,6 +36,9 @@ struct File<'a> {
 struct State {
     /// Newest first, with when each came.
     alerts: Vec<(i64, DockAlert)>,
+    numbers: Vec<Number>,
+    /// Prices to write once [`GAP`] is over.
+    moved: bool,
     changed: bool,
     closed: bool,
 }
@@ -85,6 +92,16 @@ impl Feed {
         });
     }
 
+    /// Shows these prices from now on.
+    pub fn show(&self, numbers: Vec<Number>) {
+        let mut s = lock(&self.state);
+        if s.numbers != numbers {
+            s.numbers = numbers;
+            s.moved = true;
+            self.wake.notify_all();
+        }
+    }
+
     /// The main window was opened: nothing is unseen any more.
     pub fn seen(&self) {
         if !lock(&self.state).alerts.is_empty() {
@@ -96,16 +113,17 @@ impl Feed {
     fn write(&self, now: i64) -> io::Result<()> {
         let Some(path) = &self.path else { return Ok(()) };
         let _one = lock(&self.io);
-        let alerts = {
+        let (alerts, numbers) = {
             let mut s = lock(&self.state);
             if s.closed {
                 return Ok(());
             }
             s.changed = false;
+            s.moved = false;
             s.alerts.retain(|(at, _)| now - at < KEEP_SECS);
-            s.alerts.iter().map(|(_, a)| a.clone()).collect()
+            (s.alerts.iter().map(|(_, a)| a.clone()).collect(), s.numbers.clone())
         };
-        let json = serde_json::to_vec_pretty(&File { app: "MarketMonitor", pid: std::process::id(), open: &self.open, alerts })?;
+        let json = serde_json::to_vec_pretty(&File { app: "MarketMonitor", pid: std::process::id(), open: &self.open, numbers, alerts })?;
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir)?;
         }
@@ -120,11 +138,18 @@ impl Feed {
             return;
         }
         loop {
-            let wait = if self.write(Utc::now().timestamp()).is_ok() { BEAT } else { RETRY };
-            let s = lock(&self.state);
-            let (s, _) = self.wake.wait_timeout_while(s, wait, |s| !s.changed && !s.closed).unwrap_or_else(|e| e.into_inner());
-            if s.closed {
-                return;
+            let written = self.write(Utc::now().timestamp()).is_ok();
+            let at = Instant::now();
+            let mut s = lock(&self.state);
+            loop {
+                if s.closed {
+                    return;
+                }
+                let left = if !written { RETRY } else if s.moved { GAP } else { BEAT }.saturating_sub(at.elapsed());
+                if s.changed || left.is_zero() {
+                    break;
+                }
+                s = self.wake.wait_timeout(s, left).unwrap_or_else(|e| e.into_inner()).0;
             }
         }
     }
@@ -176,7 +201,7 @@ mod tests {
         let (f, path) = feed("shape");
         let now = Utc::now().timestamp();
         f.write(now).unwrap();
-        assert_eq!(read(&path), serde_json::json!({ "app": "MarketMonitor", "pid": std::process::id(), "open": "C:\\Some where\\marketmonitor.exe", "alerts": [] }));
+        assert_eq!(read(&path), serde_json::json!({ "app": "MarketMonitor", "pid": std::process::id(), "open": "C:\\Some where\\marketmonitor.exe", "numbers": [], "alerts": [] }));
         f.add(vec![a("ZZZQ")]);
         f.write(now).unwrap();
         assert_eq!(read(&path)["alerts"][0], serde_json::json!({ "id": "ZZZQ", "title": "ZZZQ up 5.2% today", "detail": "Now 105.20, was 100.00 at the last close." }));
@@ -225,6 +250,30 @@ mod tests {
         // A write that was already on its way doesn't bring it back.
         f.write(0).unwrap();
         assert!(!path.exists());
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn prices_wait_their_turn_and_alerts_do_not() {
+        let (f, path) = feed("prices");
+        let n = |v: &str| vec![Number { label: "ZZZQ".into(), name: "Example".into(), value: v.into(), level: None, detail: "105.20 USD".into() }];
+        let f = Arc::new(f);
+        f.show(n("0.0%"));
+        let g = f.clone();
+        let t = std::thread::spawn(move || g.run());
+        let value = || read(&path)["numbers"][0]["value"].as_str().unwrap().to_string();
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(read(&path)["numbers"][0], serde_json::json!({ "label": "ZZZQ", "name": "Example", "value": "0.0%", "detail": "105.20 USD" }));
+        f.show(n("+1.0%"));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(value(), "0.0%");
+        std::thread::sleep(GAP);
+        assert_eq!(value(), "+1.0%");
+        f.add(vec![a("ZZZQ")]);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!((ids(&read(&path)).len(), value().as_str()), (1, "+1.0%"));
+        f.close();
+        t.join().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
     }
 

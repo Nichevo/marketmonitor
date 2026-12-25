@@ -1,11 +1,12 @@
 //! Prices for other programs on this PC. A program leaves a list of symbols in the folder
 //! `%LOCALAPPDATA%\MarketMonitor prices` as `<name>.wanted.json`, and finds the closes of the past
-//! year and the newest price of each beside it in `<name>.prices.json`. Nothing else is read from
-//! the list, so a program can't say how many of something somebody has.
+//! year and the newest price of each beside it in `<name>.prices.json`. For a symbol with a day in
+//! `since`, all closes from then on are in `<name>.past.json`, which only changes with a new close.
+//! Nothing else is read from the list, so a program can't say how many of something somebody has.
 
 use crate::mentioned::not_there;
 use crate::Service;
-use chrono::{DateTime, SecondsFormat, Utc};
+use chrono::{DateTime, NaiveDate, SecondsFormat, Utc};
 use mm_core::closes::{closes, is_behind};
 use mm_core::hours::day_at;
 use mm_core::symbols::is_valid_symbol;
@@ -17,6 +18,7 @@ use std::{fs, io};
 
 const WANTED: &str = ".wanted.json";
 const PRICES: &str = ".prices.json";
+const PAST: &str = ".past.json";
 /// How far back the closes go: a year and a month.
 const SPAN: i64 = 396 * 86_400;
 /// Limits on what another program can ask for.
@@ -41,6 +43,25 @@ const MEANWHILE: Duration = Duration::from_secs(3);
 #[derive(Deserialize)]
 struct Wanted {
     symbols: Vec<String>,
+    /// From which day on all closes are needed, for those of the symbols where a year is too short.
+    #[serde(default)]
+    since: BTreeMap<String, String>,
+}
+
+/// What one program asks for.
+#[derive(Debug, PartialEq)]
+struct List {
+    folder: PathBuf,
+    name: String,
+    symbols: Vec<String>,
+    /// In the order of the symbols, with the days as text.
+    since: Vec<(String, String)>,
+}
+
+impl List {
+    fn file(&self, what: &str) -> PathBuf {
+        self.folder.join(format!("{}{what}", self.name))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -76,10 +97,23 @@ struct File {
     answer: Answer,
 }
 
+#[derive(Serialize)]
+struct PastFile<'a> {
+    app: &'a str,
+    saved: DateTime<Utc>,
+    /// By symbol, and then by the date on its own exchange.
+    closes: BTreeMap<&'a str, BTreeMap<String, f64>>,
+}
+
+/// What a file with closes of earlier years was made from: each symbol, the day that it starts at,
+/// and when its bars were last downloaded.
+type MadeFrom = Vec<(String, String, i64)>;
+
 /// What was handed out so far, between one look at the lists and the next.
 #[derive(Default)]
 pub struct Handouts {
     written: HashMap<PathBuf, (i64, Answer)>,
+    past: HashMap<PathBuf, MadeFrom>,
     not_before: i64,
 }
 
@@ -95,23 +129,27 @@ pub fn folder() -> Option<PathBuf> {
     Some(Path::new(&base).join("MarketMonitor prices"))
 }
 
-/// The symbols of one list, each once. `None` when it can't be read, such as while it is written.
-fn read_list(path: &Path) -> Option<Vec<String>> {
-    if fs::metadata(path).ok()?.len() > MOST_BYTES {
+/// One list, with each symbol once. `None` when it can't be read, such as while it is written.
+fn read_list(folder: &Path, name: &str) -> Option<List> {
+    let path = folder.join(format!("{name}{WANTED}"));
+    if fs::metadata(&path).ok()?.len() > MOST_BYTES {
         return None;
     }
     let w: Wanted = serde_json::from_slice(&fs::read(path).ok()?).ok()?;
     let mut seen = HashSet::new();
-    Some(w.symbols.into_iter().filter(|s| is_valid_symbol(s) && seen.insert(s.clone())).take(MOST).collect())
+    let symbols: Vec<String> = w.symbols.into_iter().filter(|s| is_valid_symbol(s) && seen.insert(s.clone())).take(MOST).collect();
+    let day = |s: &String| w.since.get(s)?.parse::<NaiveDate>().ok().map(|d| d.to_string());
+    let since = symbols.iter().filter_map(|s| Some((s.clone(), day(s)?))).collect();
+    Some(List { folder: folder.into(), name: name.into(), symbols, since })
 }
 
-/// The lists in the folder, with where the prices for each go.
-fn lists(folder: &Path) -> Vec<(PathBuf, Vec<String>)> {
+/// The lists in the folder.
+fn lists(folder: &Path) -> Vec<List> {
     let Ok(dir) = fs::read_dir(folder) else { return vec![] };
     let mut names: Vec<String> = dir.flatten().filter_map(|f| Some(f.file_name().to_str()?.strip_suffix(WANTED)?.to_string())).collect();
     names.sort();
     names.truncate(MOST_FILES);
-    names.iter().filter_map(|n| Some((folder.join(format!("{n}{PRICES}")), read_list(&folder.join(format!("{n}{WANTED}")))?))).collect()
+    names.iter().filter_map(|n| read_list(folder, n)).collect()
 }
 
 /// What a file says, and when it was saved.
@@ -120,11 +158,15 @@ fn read_back(path: &Path) -> Option<(i64, Answer)> {
     Some((f.saved.timestamp(), f.answer))
 }
 
+const APP: &str = "MarketMonitor";
+fn saved_at(now: i64) -> DateTime<Utc> {
+    DateTime::from_timestamp(now, 0).unwrap_or_default()
+}
+
 /// Written beside its place and then swapped in, so a reader never sees half of a file.
-fn write(path: &Path, answer: &Answer, now: i64) -> io::Result<()> {
-    let saved = DateTime::from_timestamp(now, 0).unwrap_or_default();
+fn write(path: &Path, file: &impl Serialize) -> io::Result<()> {
     let tmp = path.with_extension("json.tmp");
-    fs::write(&tmp, serde_json::to_vec(&File { app: "MarketMonitor".into(), saved, answer: answer.clone() })?)?;
+    fs::write(&tmp, serde_json::to_vec(file)?)?;
     fs::rename(&tmp, path)
 }
 
@@ -190,11 +232,38 @@ impl Service {
         self.refresh(&due).await;
     }
 
+    /// All closes of a symbol from a day on, by date. `read_at` is when its bars were downloaded.
+    fn past(&self, symbol: &str, since: &str, read_at: i64) -> BTreeMap<String, f64> {
+        // A day in Auckland starts when it is still the day before in UTC.
+        let from = since.parse::<NaiveDate>().ok().and_then(|d| Some(d.and_hms_opt(0, 0, 0)?.and_utc().timestamp() - 86_400)).unwrap_or(i64::MIN);
+        let bars = self.store().bars(symbol, "1d", Some(from)).unwrap_or_default();
+        closes(symbol, &bars, from, read_at).into_iter().filter(|(day, _)| day.as_str() >= since).map(|(day, c)| (day, tidy(c))).collect()
+    }
+
+    /// Writes the closes of earlier years for a list that asks for them, when some were downloaded
+    /// since the last time.
+    fn hand_out_past(&self, h: &mut Handouts, list: &List, now: i64) {
+        let made: MadeFrom = {
+            let s = self.store();
+            list.since.iter().filter_map(|(symbol, day)| Some((symbol.clone(), day.clone(), s.fetched(symbol, "1d").ok()??.0))).collect()
+        };
+        let path = list.file(PAST);
+        if made.is_empty() || (h.past.get(&path) == Some(&made) && path.exists()) {
+            return;
+        }
+        let closes = made.iter().map(|(symbol, since, at)| (symbol.as_str(), self.past(symbol, since, *at))).filter(|(_, c)| !c.is_empty()).collect();
+        if write(&path, &PastFile { app: APP, saved: saved_at(now), closes }).is_ok() {
+            h.past.insert(path, made);
+        }
+    }
+
     /// Writes the files whose prices changed. One without a change is only written again now and
     /// then, and not while Yahoo can't be reached: its date says how old the prices are.
-    fn hand_out(&self, h: &mut Handouts, lists: &[(PathBuf, Vec<String>)], now: i64) {
-        for (path, symbols) in lists {
-            let (answer, lately) = self.answer(symbols, now);
+    fn hand_out(&self, h: &mut Handouts, lists: &[List], now: i64) {
+        for list in lists {
+            self.hand_out_past(h, list, now);
+            let path = &list.file(PRICES);
+            let (answer, lately) = self.answer(&list.symbols, now);
             if let Some((at, was)) = h.written.get(path).cloned().or_else(|| read_back(path)) {
                 if was == answer && path.exists() && !(lately && now - at >= SAY_SO_EVERY) {
                     h.written.insert(path.clone(), (at, was));
@@ -202,7 +271,7 @@ impl Service {
                 }
             }
             // A reader can be holding the file: then it is tried again at the next look.
-            if write(path, &answer, now).is_ok() {
+            if write(path, &File { app: APP.into(), saved: saved_at(now), answer: answer.clone() }).is_ok() {
                 h.written.insert(path.clone(), (now, answer));
             }
         }
@@ -216,7 +285,7 @@ impl Service {
             return;
         }
         let mut seen = HashSet::new();
-        let all: Vec<String> = lists.iter().flat_map(|l| &l.1).filter(|s| seen.insert(s.as_str())).cloned().collect();
+        let all: Vec<String> = lists.iter().flat_map(|l| &l.symbols).filter(|s| seen.insert(s.as_str())).cloned().collect();
         let now = || Utc::now().timestamp();
         let mut told = Instant::now();
         let due = if now() < h.not_before { vec![] } else { self.closes_due(&all, now()) };
@@ -341,10 +410,42 @@ mod tests {
         fs::write(dir.join("half.wanted.json"), "{ \"symbols\": [\"ZZ").unwrap();
         fs::write(dir.join("big.wanted.json"), " ".repeat(MOST_BYTES as usize + 1)).unwrap();
         fs::write(dir.join("other.json"), "{}").unwrap();
-        assert_eq!(lists(&dir), [(dir.join("one.prices.json"), vec!["ZZZQ".to_string()]), (dir.join("two.prices.json"), vec![])]);
+        assert_eq!(lists(&dir).into_iter().map(|l| (l.file(PRICES), l.symbols)).collect::<Vec<_>>(), [(dir.join("one.prices.json"), vec!["ZZZQ".to_string()]), (dir.join("two.prices.json"), vec![])]);
         let many: Vec<String> = (0..400).map(|i| format!("ZZ{i}")).collect();
         ask(&dir, "one", &many.iter().map(String::as_str).collect::<Vec<_>>());
-        assert_eq!(lists(&dir)[0].1.len(), MOST);
+        assert_eq!(lists(&dir)[0].symbols.len(), MOST);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn closes_of_earlier_years_have_a_file_of_their_own() {
+        let (svc, dir) = (service(), place("past"));
+        // 10:00 in Auckland on Friday 6 January 2017 and on Friday 15 January 2027.
+        let days = [1_483_650_000, 1_799_960_400];
+        let bars: Vec<Bar> = days.iter().zip([2.11, 3.2]).flat_map(|(t, c)| [Bar::new(t - DAY, c - 0.01, c, c, c - 0.01, 1.0), Bar::new(*t, c, c, c, c, 1.0)]).collect();
+        svc.store().put_bars("ZZKL.NZ", "1d", &bars).unwrap();
+        svc.store().mark_fetched("ZZKL.NZ", "1d", NOW - 3600, true).unwrap();
+        save(&svc, "ZZZQ", "USD", 1_800_455_400, 50.0);
+        let ask = |since: Value| fs::write(dir.join("tool.wanted.json"), json!({ "symbols": ["ZZZQ", "ZZKL.NZ", "ZZNEW"], "since": since }).to_string()).unwrap();
+        let past = || serde_json::from_slice::<Value>(&fs::read(dir.join("tool.past.json")).unwrap()).unwrap();
+        let mut h = Handouts::default();
+        ask(json!({}));
+        svc.hand_out(&mut h, &lists(&dir), NOW);
+        assert!(!dir.join("tool.past.json").exists());
+        // Only of what is in the list, from a day that is one, and once it was downloaded.
+        ask(json!({ "ZZKL.NZ": "2017-01-06", "ZZNEW": "2017-01-01", "ZZZQ": "soon", "QZZX": "2017-01-01" }));
+        svc.hand_out(&mut h, &lists(&dir), NOW);
+        let all = json!({ "app": "MarketMonitor", "saved": "2027-01-21T06:00:00Z", "closes": { "ZZKL.NZ": { "2017-01-06": 2.11, "2027-01-14": 3.19, "2027-01-15": 3.2 } } });
+        assert_eq!(past(), all);
+        // The same is only written again after a download, or when somebody threw it away.
+        svc.hand_out(&mut h, &lists(&dir), NOW + 600);
+        assert_eq!(past(), all);
+        fs::remove_file(dir.join("tool.past.json")).unwrap();
+        svc.hand_out(&mut h, &lists(&dir), NOW + 1200);
+        assert_eq!(past()["saved"], "2027-01-21T06:20:00Z");
+        svc.store().mark_fetched("ZZKL.NZ", "1d", NOW + 1300, true).unwrap();
+        svc.hand_out(&mut h, &lists(&dir), NOW + 1800);
+        assert_eq!(past()["saved"], "2027-01-21T06:30:00Z");
         let _ = fs::remove_dir_all(dir);
     }
 

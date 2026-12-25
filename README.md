@@ -178,6 +178,19 @@ While MarketMonitor runs (in the tray will do) it looks there every 15 seconds a
 being downloaded. `saved` moves on at least every half hour, unless Yahoo can't be reached. Up to 300 symbols a
 list; anything else in the list is ignored.
 
+`closes` goes back a year. A program that needs more says from which day on, for the symbols where it does:
+
+```json
+{ "symbols": ["DEMO.NZ", "NZDUSD=X"], "since": { "DEMO.NZ": "2017-01-01" } }
+```
+
+Those closes are then in `<name>.past.json`, as far back as Yahoo has them. It is written again after each
+download of new closes, not with every new price:
+
+```json
+{ "app": "MarketMonitor", "saved": "2027-01-21T06:00:00Z", "closes": { "DEMO.NZ": { "2017-01-03": 1.2, "2017-01-04": 1.21 } } }
+```
+
 ### Announcements
 
 `ANN` lists what companies told NZX and the ASX: yours, one share's (`ANN ZZQ.NZ`) or a whole

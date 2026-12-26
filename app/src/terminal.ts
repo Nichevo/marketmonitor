@@ -1308,6 +1308,16 @@ function drawDockList() {
   }));
 }
 
+/** A switch for each view offered to Window Dock. */
+async function drawDockViews() {
+  const list = await api.dockSwitches().catch(() => []);
+  const box = document.querySelector<HTMLElement>("#dockviews");
+  if (!box) return;
+  box.innerHTML = list.map((v) => `<label><input type="checkbox" value="${esc(v.key)}" ${v.on ? "checked" : ""}> ${esc(v.name)} <span class="muted">${esc(v.what)}</span></label>`).join("");
+  box.querySelectorAll<HTMLInputElement>("input").forEach((i) => (i.onchange = () =>
+    api.setSetting(i.value, i.checked ? "1" : "0").then(() => setStatus("Saved"), (e) => { i.checked = !i.checked; setStatus(String(e)); })));
+}
+
 function renderSettings(el: HTMLElement) {
   const s = S.settings, docked = s.float_dock === "1" ? "disabled" : "";
   el.innerHTML = `<div class="full"><section class="pane grow"><header><span class="code">F9</span><span class="title">SETTINGS</span></header><div class="body settings">
@@ -1319,10 +1329,13 @@ function renderSettings(el: HTMLElement) {
       <label>Tell me when a watchlist share moves <input type="number" min="0" max="100" step="0.5" id="alertpct" disabled> % or more in a day <span class="muted">0 turns it off</span></label>
       <label><button class="tool" id="alertpage">Choose alerts</button><span class="muted">what to be told about, for which shares, pop-ups or not, quiet hours, pausing (ALERTS)</span></label>
     </div>
-    <div class="box"><h4>Prices on Window Dock</h4>
-      <label><input type="checkbox" data-k="dock_prices_on" ${s.dock_prices_on !== "0" ? "checked" : ""}> Show today's change for these on Window Dock, the separate bar at the side of the screen</label>
+    <div class="box"><h4>Window Dock</h4>
+      <div class="muted">The separate bar at the side of the screen.</div>
+      <label><input type="checkbox" data-k="dock_prices_on" ${s.dock_prices_on !== "0" ? "checked" : ""}> Show today's change for these on the bar</label>
       <div id="docklist"></div>
       <div class="muted">Up to 6. To add one, right-click it anywhere and choose Show on Window Dock.</div>
+      <div>Views to pick from on the dock, for the card beside MarketMonitor's button:</div>
+      <div id="dockviews"></div>
     </div>
     <div class="box"><h4>Ticker</h4>
       <label>Size <select data-k="tape_size">${["small", "medium", "large", "huge"].map((v) => `<option ${(s.tape_size || "medium") === v ? "selected" : ""}>${v}</option>`).join("")}</select>
@@ -1387,6 +1400,7 @@ function renderSettings(el: HTMLElement) {
     } catch (e) { start.checked = !start.checked; setStatus(String(e)); }
   };
   drawDockList();
+  drawDockViews();
   $("#alertpage").onclick = () => show("alerts");
   // Kept with the choices on the ALERT page, not with the settings here.
   const pct = $<HTMLInputElement>("#alertpct");
@@ -1491,7 +1505,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>News.</b> From Newsdesk on this PC. The NEWS pane under the chart lists stories about your watchlist companies, Newsdesk's markets and finance stories, and the share on screen; F11 shows all three side by side. Click a headline to open the story in Newsdesk, a ticker to chart it. ★ marks market-moving stories; the number is how many outlets covered it.</p>
     <p><b>Ticker.</b> Your watchlist companies with share market indexes mixed in. An index with a green dot is trading now and comes round every few companies; one with a grey dot is shut and shows its last close. US index futures stand in while New York is shut. In the news ticker each company's story carries its latest price and the day's move; click the company for its chart, or the headline for the story. When you minimise MarketMonitor the ticker stays along the top of the screen: click a price to come back to its chart, MM to come back where you were, or ✕ to hide it until the next time you minimise. It can also stay up all the time, with MarketMonitor open. It steps aside for full-screen video. Right-click the ticker to change any of this, here or at the top of the screen (on a price in this window, pick Ticker settings), or use Settings (TICKER). If you use the separate Window Dock app, turn on Let Window Dock place it: the ticker is then an ordinary window that stays open and that Window Dock moves, sizes and hides.</p>
     <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top. Drag the line between its boxes to size them; SIZES on the panel picks which box shrinks first when space is short.</p>
-    <p><b>Window Dock.</b> The separate bar at the side of the screen can show today's change for up to 6 shares or markets. Right-click any of them here and choose Show on Window Dock; Settings (F9) has the list, its order and a switch for all of it.</p>
+    <p><b>Window Dock.</b> The separate bar at the side of the screen can show today's change for up to 6 shares or markets. Right-click any of them here and choose Show on Window Dock; Settings (F9) has the list, its order and a switch for all of it. For the card beside MarketMonitor's button it offers views to pick from on the dock: your list today, how near prices are to your alerts, what's next, and the markets now. Settings has a switch for each.</p>
     <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, once a day for each share (or again at 6%, 9%… if you choose), and when a price level you set is reached: right-click a share. These two also put a red dot on MarketMonitor's button in Window Dock until you next open this window. One that stops trading is told once: it is marked STOPPED when Yahoo no longer has it, NO TRADES after two weeks without one, and right-clicking it looks for its new ticker. The ALERT page (ALERTS) sets how each kind tells you: a Windows pop-up, a note in the app without a pop-up, just a line on the list, or not at all. It also picks the watchlists that count, quiet hours, and what each kind needs to go off. Economic results count as a surprise when they miss the forecast by at least the usual amount for that figure. A market is stressed when the regime box gives that a 60% chance or more, and stays so until it falls below 30%. A price outside its forecast range has moved further this week than the forecast saved before Monday allowed for by now. <code>ALERT NVDA 8%</code> gives a share its own step and <code>MUTE NVDA</code> silences it (price levels set for it still go off); both are on the right-click menu or the ALERT page. Alerts that come while paused or in quiet hours are summed up in one afterwards. Pause from the ALERT page or the tray.</p>
   </div></section></div>`;
 }

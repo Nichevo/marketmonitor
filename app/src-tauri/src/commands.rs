@@ -6,6 +6,7 @@ use mm_core::calendar::Event;
 use mm_service::backups::{BackupsView, Restored};
 use mm_service::updates::UpdateView;
 use mm_service::dockprices;
+use mm_service::dockviews;
 use mm_service::alerts::{Alert, Delivery, DockAlert, Prefs};
 use mm_service::announcements::{AnnounceQuery, AnnounceRow, AnnounceView};
 use mm_service::shorts::{ShareShort, ShortQuery, ShortView};
@@ -793,6 +794,12 @@ pub async fn dock_show(app: AppHandle, st: St<'_>, symbol: String, on: bool) -> 
     Ok(said)
 }
 
+/// The switches of the views offered to Window Dock.
+#[tauri::command]
+pub async fn dock_switches(st: St<'_>) -> Res<Vec<dockviews::Switch>> {
+    Ok(st.svc.dock_switches())
+}
+
 /// The ticker's right-click menu, at the mouse. On a symbol, it can go on Window Dock.
 #[tauri::command]
 pub async fn ticker_menu(window: tauri::WebviewWindow, st: St<'_>, showing: tauri::State<'_, crate::ticker_menu::Showing>, symbol: Option<String>) -> Res<()> {
@@ -861,7 +868,8 @@ const SETTINGS: &[(&str, &str)] = &[
 ];
 
 pub fn default_setting(key: &str) -> Option<&'static str> {
-    SETTINGS.iter().find(|(k, _)| *k == key).map(|(_, d)| *d)
+    // Every view is offered until it is turned off.
+    SETTINGS.iter().find(|(k, _)| *k == key).map(|(_, d)| *d).or(dockviews::is_switch(key).then_some("1"))
 }
 
 /// A setting as it is now: saved, or its default.
@@ -891,6 +899,9 @@ pub fn change_setting(app: &AppHandle, st: &Arc<AppState>, key: &str, value: &st
     }
     if key == dockprices::CHOSEN || key == dockprices::ON {
         st.show_prices();
+    }
+    if dockviews::is_switch(key) {
+        st.show_views();
     }
     if key.starts_with("float_") || key == "tape_size" {
         st.strip.notify_one();

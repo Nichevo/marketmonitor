@@ -1,4 +1,4 @@
-"""Checks what MarketMonitor tells Window Dock on a real Windows desktop: its file of alerts and prices, starting
+"""Checks what MarketMonitor tells Window Dock on a real Windows desktop: its file of alerts, prices and views, starting
 the program twice, and quitting. Uses empty folders of its own.
 
 Usage: python scripts/windows-dock-test.py path/to/marketmonitor.exe   (needs Node 22 for its WebSocket)
@@ -73,6 +73,8 @@ def call(cmd, **args):
 
 local, home = tempfile.mkdtemp(prefix="mm-local-"), tempfile.mkdtemp(prefix="mm-test-")
 feed = os.path.join(local, "WindowDock", "feeds", "marketmonitor.json")
+# The app writes only where Window Dock is.
+os.mkdir(os.path.join(local, "WindowDock"))
 env = {
     **os.environ,
     "MARKETMONITOR_HOME": home,
@@ -104,6 +106,14 @@ def seed(symbol, price, before):
 
 def alerts():
     return (read() or {}).get("alerts", [])
+
+
+def views():
+    return (read() or {}).get("views", [])
+
+
+def rows(view):
+    return next((v["rows"] for v in views() if v["id"] == view), [])
 
 
 # Reads the file all the time, as the dock might, and notes anything that isn't whole.
@@ -179,6 +189,27 @@ try:
     check("the switch takes all of them off", bool(until(lambda: labels() == [], 8)), labels())
     call("set_setting", key="dock_prices_on", value="1")
     check("and brings them back", bool(until(lambda: labels() == ["NDQ", "NZ50"], 8)), labels())
+
+    print("-- views")
+    check("there are four, best first", bool(until(lambda: [v["id"] for v in views()] == ["today", "levels", "next", "markets"], 15)), [v["id"] for v in views()])
+    check("the levels say when none is set", rows("levels") == [{"label": "No price level is waiting"}], rows("levels"))
+    check("the calendar has something coming", len(rows("next")) > 1, rows("next"))
+    u.ShowWindow(main, SW_MINIMIZE)
+    until(lambda: u.IsIconic(main), 5)
+    call("add_alert", text="ZZZQTEST.NZ > 110")
+    check("with the window minimised, a new level is there within 10 seconds", bool(until(lambda: rows("levels") == [{"label": "ZZZQTEST.NZ above 110", "value": "4.6% to go", "share": 0.772}], 10)), rows("levels"))
+    call("create_watchlist", name="Made up")
+    c = sqlite3.connect(os.path.join(home, "data", "marketmonitor.db"), timeout=20)
+    made = c.execute("SELECT id FROM watchlists WHERE name = 'Made up'").fetchone()[0]
+    c.close()
+    call("add_items", id=made, text="ZZZQTEST.NZ")
+    want = {"label": "Example Company", "value": "+5.20%", "level": "up"}
+    check("so is a share put on a watchlist", bool(until(lambda: want in rows("today"), 10)), rows("today"))
+    call("set_setting", key="dock_view_next", value="0")
+    check("a switch takes its view out", bool(until(lambda: [v["id"] for v in views()] == ["today", "levels", "markets"], 8)), [v["id"] for v in views()])
+    call("set_setting", key="dock_view_next", value="1")
+    check("and brings it back in its place", bool(until(lambda: len(views()) == 4 and views()[2]["id"] == "next", 8)), [v["id"] for v in views()])
+    print("       " + json.dumps(views(), ensure_ascii=True), flush=True)
 
     for how, away in [("minimised", lambda: u.ShowWindow(main, SW_MINIMIZE)), ("in the tray", lambda: u.PostMessageW(main, WM_CLOSE, 0, 0))]:
         print(f"-- started again while {how}")

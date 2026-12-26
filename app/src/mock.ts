@@ -313,7 +313,7 @@ function demoUpkeep(): UpkeepView {
     now, bytes: 2_994_671_616, symbols: 4211, last_backup: backups[0], backup_problem: null, log_folder: "D:\\Marketmonitor\\data\\logs",
     sources: src.map(([name, what, ok, why, since]) => ({ name, what, local: local.includes(name), state: why ? "failing" as const : ok ? "ok" as const : "new" as const, seen: { last_ok: ok ? Math.round(now - ok * 60) : null, last_fail: why ? now - 240 : null, fails: why ? 4 : 0, since: since ? now - since * 60 : null, why: why ?? null } })),
     jobs: [
-      job("quotes", "Latest prices, and alerts on them", null, 0.05, 0.1), job("history", "Price history of the shares you follow", null, 11, 19), job("mentioned", "Price history of every other share a page names", 6, 34, null), job("handouts", "Prices for other programs on this PC", null, 0.1, 0.2), job("calendar", "Release dates, holidays and company dates", null, 22, 8), job("releases", "Results of economic releases", null, 12, 4),
+      job("quotes", "Latest prices, and alerts on them", null, 0.05, 0.1), job("history", "Price history of the shares you follow", null, 11, 19), job("mentioned", "Price history of every other share a page names", 6, 34, null), job("dock", "Views for Window Dock", null, 0.02, 0.05), job("handouts", "Prices for other programs on this PC", null, 0.1, 0.2), job("calendar", "Release dates, holidays and company dates", null, 22, 8), job("releases", "Results of economic releases", null, 12, 4),
       job("announced", "Announcements to NZX and the ASX", null, 4, 6), job("shorts", "Short selling in Australia", null, 6, 4), job("economy", "Economy figures, and company details for watchlist columns", null, 9, 1), job("markets", "Members of markets and sectors, insiders and analysts", null, 15, 15), job("congress", "Share trades of members of Congress", null, 51, 9), job("after", "What happened next: announcements, news and measuring", null, 38, 22, 1),
       job("accounts", "Ten years of accounts, and new annual reports", null, 27, 33), job("forecasts", "Weekly forecasts", null, 7, 13), job("ticker", "The ticker at the top of the screen", 320, null, null), job("backup", "The daily backup", null, 16, 14),
     ],
@@ -381,6 +381,12 @@ async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
       fire("settings-changed", null);
       return `${a.symbol} ${a.on ? "shows on" : "is off"} Window Dock`;
     }
+    case "dock_switches": return [
+      ["today", "My list today", "how many shares on your watchlists are up and down, then the biggest moves"],
+      ["levels", "Near my alerts", "how far each price is from the level you set, nearest first"],
+      ["next", "What's next", "results, rate decisions and big data releases, and how long until each"],
+      ["markets", "Markets now", "the main indexes today, open ones first"],
+    ].map(([id, name, what]) => ({ key: `dock_view_${id}`, name, what, on: settings[`dock_view_${id}`] !== "0" }));
     case "set_setting": settings[a.key] = a.value; return;
     case "upkeep": return demoUpkeep();
     case "light": return { failing: ["ForexFactory", "IMF"], crashed: ["after"], backup: false };

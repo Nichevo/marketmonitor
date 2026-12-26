@@ -24,7 +24,7 @@ pub struct AppState {
     pub strip: tokio::sync::Notify,
     /// The strip was closed with its ✕; it comes back the next time the window is minimised.
     pub strip_dismissed: std::sync::atomic::AtomicBool,
-    /// The alerts not seen yet, for Window Dock's red dot.
+    /// What Window Dock is told: alerts not seen yet, chosen prices, and views.
     pub dock: Feed,
 }
 
@@ -32,6 +32,11 @@ impl AppState {
     /// Gives Window Dock the chosen prices as they are now.
     pub fn show_prices(&self) {
         self.dock.show(self.svc.dock_numbers(chrono::Utc::now()));
+    }
+
+    /// Gives Window Dock the views turned on, as they are now.
+    pub fn show_views(&self) {
+        self.dock.show_views(self.svc.dock_views(chrono::Utc::now()));
     }
 }
 
@@ -180,6 +185,7 @@ pub fn run() {
             commands::hide_strip,
             commands::ticker_menu,
             commands::dock_show,
+            commands::dock_switches,
         ])
         .setup(move |app| {
             windows::build_tray(app.handle())?;

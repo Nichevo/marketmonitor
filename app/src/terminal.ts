@@ -389,19 +389,25 @@ let ecoView: EcoView | undefined;
 /** The parts of Settings that are filled in after it opens. */
 let settingsDrawn: Promise<void>[] = [];
 
+/** Opens Settings at one of its boxes and marks it for a moment. It goes there at once, and again when
+ *  everything is filled in, as that moves the boxes; not if the page was scrolled by hand meanwhile. */
+async function showSetting(id: string) {
+  show("settings");
+  const box = $(id), body = box.closest<HTMLElement>(".body")!;
+  let moved = false;
+  for (const how of ["wheel", "pointerdown", "keydown"]) body.addEventListener(how, () => (moved = true), { once: true, passive: true });
+  const go = () => box.scrollIntoView({ block: "start" });
+  box.classList.add("asked");
+  go();
+  await Promise.all(settingsDrawn);
+  if (!moved && box.isConnected) go();
+}
+
+const showBackups = () => void showSetting("#backups");
+const showUpdates = () => void showSetting("#updates");
+
 /** The ALL SCREENS menu. The "One share" pages start on the share on the chart or, when that is an
  *  index, the share last looked into. */
-function showBackups() {
-  show("settings");
-  document.querySelector("#backups")?.scrollIntoView({ block: "start" });
-}
-
-async function showUpdates() {
-  show("settings");
-  await Promise.all(settingsDrawn);
-  document.querySelector("#updates")?.scrollIntoView({ block: "start" });
-}
-
 function openScreens() {
   closeMenu();
   const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", dock: "DOCK", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: P.view === "bought" ? "RETURNS" : "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN", short: "SHORT" };
@@ -1323,65 +1329,68 @@ async function drawDockViews() {
 function renderSettings(el: HTMLElement) {
   const s = S.settings, docked = s.float_dock === "1" ? "disabled" : "";
   el.innerHTML = `<div class="full"><section class="pane grow"><header><span class="code">F9</span><span class="title">SETTINGS</span></header><div class="body settings">
-    <div class="box"><h4>Prices</h4>
-      <label>Refresh open markets every <input type="number" min="10" step="5" data-k="quote_secs" value="${esc(s.quote_secs)}"> seconds</label>
-      <label>Refresh closed markets every <input type="number" min="60" step="60" data-k="closed_secs" value="${esc(s.closed_secs)}"> seconds</label>
-    </div>
-    <div class="box"><h4>Alerts</h4>
-      <label>Tell me when a watchlist share moves <input type="number" min="0" max="100" step="0.5" id="alertpct" disabled> % or more in a day <span class="muted">0 turns it off</span></label>
-      <label><button class="tool" id="alertpage">Choose alerts</button><span class="muted">what to be told about, for which shares, pop-ups or not, quiet hours, pausing (ALERTS)</span></label>
-    </div>
-    <div class="box"><h4>Window Dock</h4>
-      <div class="muted">The separate bar at the side of the screen.</div>
-      <label><input type="checkbox" data-k="dock_prices_on" ${s.dock_prices_on !== "0" ? "checked" : ""}> Show today's change for these on the bar</label>
-      <div id="docklist"></div>
-      <div class="muted">Up to 6. To add one, right-click it anywhere and choose Show on Window Dock.</div>
-      <div>In the card beside MarketMonitor's button (with more than one, scroll through them on the dock):</div>
-      <div id="dockviews"></div>
-      <label><button class="tool" id="dockpage">Preview</button><span class="muted">what Window Dock is sent, about as it shows it (DOCK)</span></label>
-    </div>
-    <div class="box"><h4>Ticker</h4>
-      <label>Size <select data-k="tape_size">${["small", "medium", "large", "huge"].map((v) => `<option ${(s.tape_size || "medium") === v ? "selected" : ""}>${v}</option>`).join("")}</select>
-        speed <select data-k="tape_speed">${["very slow", "slow", "medium", "fast"].map((v) => `<option ${(s.tape_speed || "slow") === v ? "selected" : ""}>${v}</option>`).join("")}</select> <span class="muted">hover the ticker to pause it; right-click it for these settings</span></label>
-      <label>Share market indexes among the companies <select data-k="tape_indexes">${pick(s.tape_indexes || "mostly", [["mostly", "mostly ones whose market is open"], ["open", "only while their market is open"], ["all", "all of them, open or not"], ["none", "none"]])}</select></label>
-      <div class="muted">Open ones (green dot) come round every few companies. "Mostly" also shows the last close of the NZX 50, ASX 200, S&amp;P 500 and Nasdaq once each while they are shut.</div>
-      <label><input type="checkbox" data-k="tape_other" ${s.tape_other !== "0" ? "checked" : ""}> Currencies, rates, commodities and crypto too</label>
-      <label><input type="checkbox" data-k="news_tape" ${s.news_tape !== "0" ? "checked" : ""}> News ticker under it</label>
-      <label><input type="checkbox" data-k="news_prices" ${s.news_prices !== "0" ? "checked" : ""}> Show the company's price and move beside its news</label>
-      <label>Keep the ticker along the top of the screen <select data-k="float_tape" ${docked}>${pick(s.float_tape || "minimised", [["minimised", "when the window is minimised"], ["tray", "when it is minimised or closed to the tray"], ["always", "always, even with the window open"], ["off", "never"]])}</select></label>
-      <label><input type="checkbox" data-k="float_reserve" ${docked} ${s.float_reserve !== "0" ? "checked" : ""}> Other windows start below it <span class="muted">off: it lies over the top of them, title bars and browser tabs included</span></label>
-      <label><input type="checkbox" data-k="float_news" ${s.float_news === "1" ? "checked" : ""}> With the news ticker as a second line there</label>
-      <label><input type="checkbox" data-k="float_dock" ${s.float_dock === "1" ? "checked" : ""}> Let Window Dock place it</label>
-      <div class="muted">For the separate Window Dock app: the ticker is an ordinary window that stays open, never moves itself and does not go on top.</div>
-    </div>
-    <div class="box"><h4>Window</h4>
-      <label>Workspace blocks: drag a title bar to move one, or pick its place in the BLOCKS menu; drag the edges between them to resize; ▁ shrinks one to its title; double-click a title to fill the workspace (Esc to put it back). <button class="tool" id="reset-layout">Reset layout</button></label>
-      <label><input type="checkbox" id="startup" disabled> Open in the tray when Windows starts <span class="muted">weekly forecasts are made ahead only if it runs between Saturday and Monday morning</span></label>
-      <label><input type="checkbox" data-k="close_to_tray" ${s.close_to_tray !== "0" ? "checked" : ""}> Closing the window keeps MarketMonitor running in the tray</label>
-      <label><input type="checkbox" data-k="pinned_on_top" ${s.pinned_on_top !== "0" ? "checked" : ""}> Pinned panel stays on top of other windows</label>
-      <label><button class="tool" id="openpin">Open pinned panel</button><button class="tool" id="closepin">Close pinned panel</button></label>
-      <label><button class="tool" id="quitapp">Quit MarketMonitor</button><span class="muted">or type QUIT, or use Quit in the tray menu</span></label>
-    </div>
-    <div class="box"><h4>Data</h4>
-      <div>Prices and history are saved in <code>${esc(S.info?.home ?? "")}\\data</code>. History downloads once, then only new bars are fetched.</div>
-      <label><button class="tool" id="cleardl">Delete downloaded prices</button><span class="muted">keeps watchlists, pins and settings; everything downloads again</span></label>
-    </div>
-    <div class="box" id="backups"><h4>Backups</h4></div>
-    <div class="box"><h4>News and calendar</h4>
-      <label>Newsdesk address <input type="text" style="width:220px" data-k="newsdesk_url" value="${esc(s.newsdesk_url ?? "http://127.0.0.1:8020")}"> <span class="muted">news stories on charts (NEWS); this PC or home network only</span></label>
-      <div class="muted">The calendar (F10) and chart EVENTS use Yahoo, ForexFactory, interest.co.nz and Nager.Date, saved in the data folder and checked every 30 minutes, and every few minutes while a big result is due.</div>
-      <label>Worldmodel address <input type="text" style="width:220px" data-k="worldmodel_url" value="${esc(s.worldmodel_url ?? "http://127.0.0.1:8000")}"> <span class="muted">economy figures for the Economy page (F12); this PC or home network only</span></label>
-      <label>FRED API key <input type="password" style="width:320px" data-k="fred_api_key" value="${esc(s.fred_api_key ?? "")}" placeholder="32 letters and digits"> <span class="muted">free from <a href="#" data-web="https://fredaccount.stlouisfed.org/apikeys">fredaccount.stlouisfed.org</a>; FRED turns away direct downloads, so tiles Worldmodel doesn't cover need it. Kept only on this PC.</span></label>
-      <label>Economy series <input type="text" style="width:320px" data-k="econ_series" value="${esc(s.econ_series ?? "")}" placeholder="nz_cpi=CPALTT01NZQ659N; us_10y=GS10"> <span class="muted">swap the FRED series behind an Economy (F12) tile; the tile's tooltip shows its key and series</span></label>
-    </div>
-    <div class="box"><h4>Research</h4>
-      <label><input type="checkbox" data-k="sec" data-on="on" data-off="off" ${s.sec !== "off" ? "checked" : ""}> Read US company announcements (SEC 8-K lists) for What happened next (AFTER)</label>
-      <label>SEC contact <input type="text" style="width:260px" data-k="sec_contact" value="${esc(s.sec_contact ?? "")}" placeholder="an email address"> <span class="muted">the SEC asks programs to name a contact and may refuse without one; sent only to sec.gov</span></label>
-      <label><input type="checkbox" data-k="deep_auto_read" ${s.deep_auto_read !== "0" ? "checked" : ""}> Have the model on this PC read each new annual report as it comes out (DEEP) <span class="muted">it uses the graphics card for some minutes; the figures are added either way</span></label>
-      <label>NZX 50 companies <input type="text" style="width:260px" data-k="members:^NZ50" value="${esc(s["members:^NZ50"] ?? "")}" placeholder="built-in list"> <span class="muted">to replace the built-in list on the Markets page: tickers separated by commas.</span></label>
-      <label>Regime markets <input type="text" style="width:260px" data-k="regime_symbols" value="${esc(s.regime_symbols ?? "^GSPC,^IXIC,^NZ50,^AXJO,^FTSE,^GDAXI,^N225,^HSI,^KS11,GC=F,BZ=F,NZDUSD=X,BTC-USD")}"> <span class="muted">markets read as calm, normal or stressed in the REGIME box</span></label>
-    </div>
-    <div class="box" id="updates"><h4>This version</h4></div>
+    <div class="set-cols"><div>
+      <div class="box" id="updates"><h4>This version</h4><div class="muted">Loading…</div></div>
+      <div class="box"><h4>Prices</h4>
+        <label>Refresh open markets every <input type="number" min="10" step="5" data-k="quote_secs" value="${esc(s.quote_secs)}"> seconds</label>
+        <label>Refresh closed markets every <input type="number" min="60" step="60" data-k="closed_secs" value="${esc(s.closed_secs)}"> seconds</label>
+      </div>
+      <div class="box"><h4>Alerts</h4>
+        <label>Tell me when a watchlist share moves <input type="number" min="0" max="100" step="0.5" id="alertpct" disabled> % or more in a day <span class="muted">0 turns it off</span></label>
+        <label><button class="tool" id="alertpage">Choose alerts</button><span class="muted">what to be told about, for which shares, pop-ups or not, quiet hours, pausing (ALERTS)</span></label>
+      </div>
+      <div class="box"><h4>Window Dock</h4>
+        <div class="muted">The separate bar at the side of the screen.</div>
+        <label><input type="checkbox" data-k="dock_prices_on" ${s.dock_prices_on !== "0" ? "checked" : ""}> Show today's change for these on the bar</label>
+        <div id="docklist"></div>
+        <div class="muted">Up to 6. To add one, right-click it anywhere and choose Show on Window Dock.</div>
+        <div>In the card beside MarketMonitor's button (with more than one, scroll through them on the dock):</div>
+        <div id="dockviews"></div>
+        <label><button class="tool" id="dockpage">Preview</button><span class="muted">what Window Dock is sent, about as it shows it (DOCK)</span></label>
+      </div>
+      <div class="box"><h4>Ticker</h4>
+        <label>Size <select data-k="tape_size">${["small", "medium", "large", "huge"].map((v) => `<option ${(s.tape_size || "medium") === v ? "selected" : ""}>${v}</option>`).join("")}</select>
+          speed <select data-k="tape_speed">${["very slow", "slow", "medium", "fast"].map((v) => `<option ${(s.tape_speed || "slow") === v ? "selected" : ""}>${v}</option>`).join("")}</select> <span class="muted">hover the ticker to pause it; right-click it for these settings</span></label>
+        <label>Share market indexes among the companies <select data-k="tape_indexes">${pick(s.tape_indexes || "mostly", [["mostly", "mostly ones whose market is open"], ["open", "only while their market is open"], ["all", "all of them, open or not"], ["none", "none"]])}</select></label>
+        <div class="muted">Open ones (green dot) come round every few companies. "Mostly" also shows the last close of the NZX 50, ASX 200, S&amp;P 500 and Nasdaq once each while they are shut.</div>
+        <label><input type="checkbox" data-k="tape_other" ${s.tape_other !== "0" ? "checked" : ""}> Currencies, rates, commodities and crypto too</label>
+        <label><input type="checkbox" data-k="news_tape" ${s.news_tape !== "0" ? "checked" : ""}> News ticker under it</label>
+        <label><input type="checkbox" data-k="news_prices" ${s.news_prices !== "0" ? "checked" : ""}> Show the company's price and move beside its news</label>
+        <label>Keep the ticker along the top of the screen <select data-k="float_tape" ${docked}>${pick(s.float_tape || "minimised", [["minimised", "when the window is minimised"], ["tray", "when it is minimised or closed to the tray"], ["always", "always, even with the window open"], ["off", "never"]])}</select></label>
+        <label><input type="checkbox" data-k="float_reserve" ${docked} ${s.float_reserve !== "0" ? "checked" : ""}> Other windows start below it <span class="muted">off: it lies over the top of them, title bars and browser tabs included</span></label>
+        <label><input type="checkbox" data-k="float_news" ${s.float_news === "1" ? "checked" : ""}> With the news ticker as a second line there</label>
+        <label><input type="checkbox" data-k="float_dock" ${s.float_dock === "1" ? "checked" : ""}> Let Window Dock place it</label>
+        <div class="muted">For the separate Window Dock app: the ticker is an ordinary window that stays open, never moves itself and does not go on top.</div>
+      </div>
+    </div><div>
+      <div class="box" id="backups"><h4>Backups</h4><div class="muted">Loading…</div></div>
+      <div class="box"><h4>Data</h4>
+        <div>Prices and history are saved in <code>${esc(S.info?.home ?? "")}\\data</code>. History downloads once, then only new bars are fetched.</div>
+        <label><button class="tool" id="cleardl">Delete downloaded prices</button><span class="muted">keeps watchlists, pins and settings; everything downloads again</span></label>
+      </div>
+      <div class="box"><h4>Window</h4>
+        <label>Workspace blocks: drag a title bar to move one, or pick its place in the BLOCKS menu; drag the edges between them to resize; ▁ shrinks one to its title; double-click a title to fill the workspace (Esc to put it back). <button class="tool" id="reset-layout">Reset layout</button></label>
+        <label><input type="checkbox" id="startup" disabled> Open in the tray when Windows starts <span class="muted">weekly forecasts are made ahead only if it runs between Saturday and Monday morning</span></label>
+        <label><input type="checkbox" data-k="close_to_tray" ${s.close_to_tray !== "0" ? "checked" : ""}> Closing the window keeps MarketMonitor running in the tray</label>
+        <label><input type="checkbox" data-k="pinned_on_top" ${s.pinned_on_top !== "0" ? "checked" : ""}> Pinned panel stays on top of other windows</label>
+        <label><button class="tool" id="openpin">Open pinned panel</button><button class="tool" id="closepin">Close pinned panel</button></label>
+        <label><button class="tool" id="quitapp">Quit MarketMonitor</button><span class="muted">or type QUIT, or use Quit in the tray menu</span></label>
+      </div>
+      <div class="box"><h4>News and calendar</h4>
+        <label>Newsdesk address <input type="text" style="width:220px" data-k="newsdesk_url" value="${esc(s.newsdesk_url ?? "http://127.0.0.1:8020")}"> <span class="muted">news stories on charts (NEWS); this PC or home network only</span></label>
+        <div class="muted">The calendar (F10) and chart EVENTS use Yahoo, ForexFactory, interest.co.nz and Nager.Date, saved in the data folder and checked every 30 minutes, and every few minutes while a big result is due.</div>
+        <label>Worldmodel address <input type="text" style="width:220px" data-k="worldmodel_url" value="${esc(s.worldmodel_url ?? "http://127.0.0.1:8000")}"> <span class="muted">economy figures for the Economy page (F12); this PC or home network only</span></label>
+        <label>FRED API key <input type="password" style="width:320px" data-k="fred_api_key" value="${esc(s.fred_api_key ?? "")}" placeholder="32 letters and digits"> <span class="muted">free from <a href="#" data-web="https://fredaccount.stlouisfed.org/apikeys">fredaccount.stlouisfed.org</a>; FRED turns away direct downloads, so tiles Worldmodel doesn't cover need it. Kept only on this PC.</span></label>
+        <label>Economy series <input type="text" style="width:320px" data-k="econ_series" value="${esc(s.econ_series ?? "")}" placeholder="nz_cpi=CPALTT01NZQ659N; us_10y=GS10"> <span class="muted">swap the FRED series behind an Economy (F12) tile; the tile's tooltip shows its key and series</span></label>
+      </div>
+      <div class="box"><h4>Research</h4>
+        <label><input type="checkbox" data-k="sec" data-on="on" data-off="off" ${s.sec !== "off" ? "checked" : ""}> Read US company announcements (SEC 8-K lists) for What happened next (AFTER)</label>
+        <label>SEC contact <input type="text" style="width:260px" data-k="sec_contact" value="${esc(s.sec_contact ?? "")}" placeholder="an email address"> <span class="muted">the SEC asks programs to name a contact and may refuse without one; sent only to sec.gov</span></label>
+        <label><input type="checkbox" data-k="deep_auto_read" ${s.deep_auto_read !== "0" ? "checked" : ""}> Have the model on this PC read each new annual report as it comes out (DEEP) <span class="muted">it uses the graphics card for some minutes; the figures are added either way</span></label>
+        <label>NZX 50 companies <input type="text" style="width:260px" data-k="members:^NZ50" value="${esc(s["members:^NZ50"] ?? "")}" placeholder="built-in list"> <span class="muted">to replace the built-in list on the Markets page: tickers separated by commas.</span></label>
+        <label>Regime markets <input type="text" style="width:260px" data-k="regime_symbols" value="${esc(s.regime_symbols ?? "^GSPC,^IXIC,^NZ50,^AXJO,^FTSE,^GDAXI,^N225,^HSI,^KS11,GC=F,BZ=F,NZDUSD=X,BTC-USD")}"> <span class="muted">markets read as calm, normal or stressed in the REGIME box</span></label>
+      </div>
+    </div></div>
     <div class="muted">Prices from Yahoo Finance (unofficial, can be delayed), Stooq as a fallback for US daily history, Simplicity for its own funds.</div>
   </div></section></div>`;
   el.querySelectorAll<HTMLElement>("[data-web]").forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); api.openWeb(a.dataset.web!).catch(() => undefined); }));
@@ -1403,7 +1412,6 @@ function renderSettings(el: HTMLElement) {
     } catch (e) { start.checked = !start.checked; setStatus(String(e)); }
   };
   drawDockList();
-  drawDockViews();
   $("#dockpage").onclick = () => show("dock");
   $("#alertpage").onclick = () => show("alerts");
   // Kept with the choices on the ALERT page, not with the settings here.
@@ -1417,7 +1425,7 @@ function renderSettings(el: HTMLElement) {
     await api.saveAlertPrefs(p);
     setStatus(x > 0 ? `You'll be told when a watchlist share moves ${x}% in a day` : "Alerts for moves in a day are off");
   };
-  settingsDrawn = [renderBackups($("#backups"), setStatus), renderUpdates($("#updates"), setStatus)];
+  settingsDrawn = [drawDockViews(), renderBackups($("#backups"), setStatus), renderUpdates($("#updates"), setStatus)];
   $("#reset-layout").onclick = () => { resetLayout(); setStatus("Workspace layout reset"); };
   $("#openpin").onclick = () => api.openPinned();
   $("#closepin").onclick = () => api.closePinned();
@@ -1580,7 +1588,7 @@ async function run(raw: string) {
       case "SET": case "SETTINGS": case "TICKER": return show("settings");
       case "DOCK": case "WINDOWDOCK": return show("dock");
       case "SOURCES": case "SOURCE": case "STATUS": case "LOG": case "LOGS": return show("upkeep");
-      case "UPDATE": case "UPDATES": case "VERSION": return void showUpdates();
+      case "UPDATE": case "UPDATES": case "VERSION": return showUpdates();
       case "BACKUP": case "BACKUPS": case "RESTORE": return showBackups();
       case "MENU": case "SCREENS": return openScreens();
       case "WORK": case "HOME": return show("work");

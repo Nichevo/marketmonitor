@@ -172,6 +172,17 @@ try:
     log = os.path.join(home, "data", "logs", "marketmonitor.log")
     check("with the same data", bool(until(lambda: open(log, encoding="utf-8").read().count(" started") >= 2, 30)), open(log, encoding="utf-8").read()[-900:])
 
+    print("-- a program that is slow to close")
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, KEY, 0, winreg.KEY_SET_VALUE) as k:
+        winreg.SetValueEx(k, "DisplayVersion", 0, winreg.REG_SZ, "0.0.1")
+    old = running()
+    setup = subprocess.Popen([SETUP, "/P", "/R", "/UPDATE"])
+    time.sleep(6)
+    check("the installer waits for it", old and running() == old and setup.poll() is None and installed("DisplayVersion") == "0.0.1", f"{old} {running()} {setup.poll()}")
+    call("quit_app")
+    check("and installs once it is closed", bool(until(lambda: installed("DisplayVersion") == real, 60)), installed("DisplayVersion"))
+    check("then opens it again", bool(until(lambda: running() - old, 60)), running())
+
     print("-- opened by Windows at sign-in")
     check("still in the list after the update", at_sign_in() == f'"{exe}" --tray', at_sign_in())
     check("its window is open until then", bool(until(window, 20)), window())

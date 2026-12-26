@@ -186,6 +186,7 @@ pub fn run() {
             commands::ticker_menu,
             commands::dock_show,
             commands::dock_switches,
+            commands::dock_preview,
         ])
         .setup(move |app| {
             windows::build_tray(app.handle())?;

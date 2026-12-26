@@ -215,7 +215,13 @@ try:
     check("and brings them back", bool(until(lambda: labels() == ["NDQ", "NZ50"], 8)), labels())
 
     print("-- views")
-    check("there are four, best first", bool(until(lambda: [v["id"] for v in views()] == ["today", "levels", "next", "markets"], 15)), [v["id"] for v in views()])
+    check("there is one card with everything", bool(until(lambda: [v["id"] for v in views()] == ["glance"], 15)) and len(rows("glance")) > 3, rows("glance"))
+    if live:
+        check("the markets on it have a small line", bool(until(lambda: len([r for r in rows("glance") if len(r.get("values", [])) > 1]) == 3, 30)), [(r["label"], len(r.get("values", []))) for r in rows("glance")])
+    for v in ["today", "levels", "next", "markets"]:
+        call("set_setting", key=f"dock_view_{v}", value="1")
+    call("set_setting", key="dock_view_glance", value="0")
+    check("the four others can be turned on, best first", bool(until(lambda: [v["id"] for v in views()] == ["today", "levels", "next", "markets"], 15)), [v["id"] for v in views()])
     check("the levels say when none is set", rows("levels") == [{"label": "No price level is waiting"}], rows("levels"))
     check("the calendar has something coming", len(rows("next")) > 1, rows("next"))
     check("rate decisions are among it", any("rate decision" in r["label"] for r in rows("next")), len(rows("next")))
@@ -229,7 +235,7 @@ try:
     c.close()
     call("add_items", id=made, text="ZZZQTEST.NZ")
     want = {"label": "Example Company", "value": "+5.20%", "level": "up"}
-    check("so is a share put on a watchlist", bool(until(lambda: want in rows("today"), 10)), rows("today"))
+    check("so is a share put on a watchlist", bool(until(lambda: any(want.items() <= r.items() for r in rows("today")), 10)), rows("today"))
     call("set_setting", key="dock_view_next", value="0")
     check("a switch takes its view out", bool(until(lambda: [v["id"] for v in views()] == ["today", "levels", "markets"], 8)), [v["id"] for v in views()])
     call("set_setting", key="dock_view_next", value="1")

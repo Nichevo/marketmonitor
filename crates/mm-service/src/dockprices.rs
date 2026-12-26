@@ -34,6 +34,7 @@ const DAYS: usize = 5;
 const PAUSE_SECS: i64 = 3 * 3600;
 /// Seconds between looks at whether a symbol's 5-minute prices need topping up.
 const LOOK_EVERY: i64 = 300;
+const MOST_KEPT: usize = 60;
 
 /// The last 5 trading days of a price. An empty value is the gap between two of them.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -242,6 +243,11 @@ impl Service {
         self.store().setting(ON).ok().flatten().as_deref() != Some("0")
     }
 
+    /// The symbols the dock shows now: none while they are turned off.
+    pub(crate) fn dock_numbers_shown(&self) -> Vec<String> {
+        if self.dock_on() { self.dock_chosen() } else { Vec::new() }
+    }
+
     /// Puts a symbol on the dock or takes it off. Returns it in words.
     pub fn dock_show(&self, symbol: &str, on: bool) -> Result<String> {
         let symbol = symbol.trim();
@@ -280,12 +286,9 @@ impl Service {
 
     /// What the dock shows now, from the quotes saved.
     pub fn dock_numbers(&self, now: DateTime<Utc>) -> Vec<Number> {
-        if !self.dock_on() {
-            return Vec::new();
-        }
         let quote = |s: &str| self.store().quote(s).ok().flatten();
         let (mut out, mut taken) = (Vec::new(), Vec::new());
-        for s in &self.dock_chosen() {
+        for s in &self.dock_numbers_shown() {
             let index = quote(benchmark_for(s)).and_then(|q| q.market_time);
             let Some(q) = quote(s) else { continue };
             if let Some(mut n) = number(&q, index, &taken, now, &Local) {
@@ -313,14 +316,25 @@ impl Service {
         bars
     }
 
+    /// The prices of a symbol's latest trading day, a quarter of an hour apart, for a small line.
+    pub(crate) fn day_line(&self, symbol: &str, now: DateTime<Utc>) -> Option<Vec<f64>> {
+        let bars = self.dock_bars(symbol, now);
+        let day = local_date(symbol, bars.last()?.t);
+        let v: Vec<f64> = bars.iter().filter(|b| local_date(symbol, b.t) == day).map(|b| (b.c * 1e6).round() / 1e6).collect();
+        (v.len() > 1).then_some(v)
+    }
+
     /// Downloads the 5-minute prices of the symbols on the dock, or tops them up, whether or not they
     /// are on a watchlist. Says whether there is anything new.
     pub async fn sync_dock(&self) -> bool {
-        let list = if self.dock_on() { self.dock_chosen() } else { Vec::new() };
+        let list = self.dock_numbers_shown();
         let now = Utc::now().timestamp();
         let due: Vec<String> = {
             let mut c = self.dock_charts.lock().unwrap_or_else(|e| e.into_inner());
-            c.bars.retain(|s, _| list.contains(s));
+            // Shares of the watchlists are in it as well, for the views' small lines.
+            if c.bars.len() > MOST_KEPT {
+                c.bars.retain(|s, _| list.contains(s));
+            }
             c.looked.retain(|s, _| list.contains(s));
             let due: Vec<String> = list.into_iter().filter(|s| c.looked.get(s).is_none_or(|t| now - t >= LOOK_EVERY)).collect();
             c.looked.extend(due.iter().map(|s| (s.clone(), now)));
@@ -466,6 +480,8 @@ mod tests {
         let (g, chart) = (read(), s.chart("ZZZQ", Range::D5, now).unwrap());
         assert_eq!(g.values.iter().flatten().copied().collect::<Vec<_>>(), chart.bars.iter().map(|b| (b.c * 1e6).round() / 1e6).collect::<Vec<_>>());
         assert_eq!((g.values.len(), g.from.as_str(), g.to.as_str()), (5 * 26 + 4, "Fri 3 Jan", "Thu 9 Jan"));
+        // The views' small line is its last day.
+        assert_eq!(s.day_line("ZZZQ", now).unwrap().iter().copied().map(Some).collect::<Vec<_>>(), g.values[g.values.len() - 26..]);
         // Kept until there is a new bar; the price at the end always follows.
         let kept = s.dock_bars("ZZZQ", now);
         assert!(Arc::ptr_eq(&kept, &s.dock_bars("ZZZQ", now)));

@@ -30,6 +30,7 @@ import { renderNewsPane, renderNewsView } from "./news";
 import { $, CLOCKS, resolveSymbol, ago, big, change, clock, dateStr, dirArrow, dirTone, esc, miniChart, pct, price, stoppedMark, tone } from "./fmt";
 import type { Abroad, Alert, Analysis, Announced, AppInfo, CalEvent, Fixed, Found, Light, Movers, Pin, Quote, ScanRow, ShareShort, Story, Watchlist } from "./types";
 import { RANGES } from "./types";
+import { renderDock } from "./dockpage";
 import { drawLight, renderUpkeep } from "./upkeep";
 import type { TapeItem, WatchInfo } from "./types";
 import { drawNewsTape, drawPrices, styleTapes } from "./tape";
@@ -37,7 +38,7 @@ import { F, loadForecast, mountForecast, newShare, renderAccuracy, renderForecas
 import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, setYearBars, sortValue, sorted, yearBars, yearWords } from "./watchcols";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | "upkeep" | "ann" | "short" | MarketPage | DigPage;
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | "upkeep" | "dock" | "ann" | "short" | MarketPage | DigPage;
 
 const S = {
   info: null as AppInfo | null,
@@ -403,7 +404,7 @@ async function showUpdates() {
 
 function openScreens() {
   closeMenu();
-  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: P.view === "bought" ? "RETURNS" : "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN", short: "SHORT" };
+  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", dock: "DOCK", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: P.view === "bought" ? "RETURNS" : "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN", short: "SHORT" };
   const company = (s: string) => !MARKET.test(resolveSymbol(s, fixedSymbols()));
   const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.view === "deep" && DP.symbol ? DP.symbol : S.symbol;
   // The Economy and list pages keep which view they are on in localStorage.
@@ -466,6 +467,7 @@ function show(v: View) {
     draw(el, { openSymbol, setStatus, show, openCompany, openCalendar: () => show("cal"), fixed: fixedSymbols() }).catch((e) => setStatus(String(e)));
   }
   else if (v === "eco") { renderEconomy(el, openSymbol, ecoCountry || undefined, ecoView).catch((e) => setStatus(String(e))); ecoCountry = ""; ecoView = undefined; }
+  else if (v === "dock") renderDock(el, { setStatus, openSettings: () => show("settings") }).catch((e) => setStatus(String(e)));
   else if (v === "upkeep") renderUpkeep(el, { setStatus, version: S.info?.version ?? "", openBackups: showBackups }).catch((e) => setStatus(String(e)));
   else renderHelp(el);
   renderTape();
@@ -1334,8 +1336,9 @@ function renderSettings(el: HTMLElement) {
       <label><input type="checkbox" data-k="dock_prices_on" ${s.dock_prices_on !== "0" ? "checked" : ""}> Show today's change for these on the bar</label>
       <div id="docklist"></div>
       <div class="muted">Up to 6. To add one, right-click it anywhere and choose Show on Window Dock.</div>
-      <div>Views to pick from on the dock, for the card beside MarketMonitor's button:</div>
+      <div>In the card beside MarketMonitor's button (with more than one, scroll through them on the dock):</div>
       <div id="dockviews"></div>
+      <label><button class="tool" id="dockpage">Preview</button><span class="muted">what Window Dock is sent, about as it shows it (DOCK)</span></label>
     </div>
     <div class="box"><h4>Ticker</h4>
       <label>Size <select data-k="tape_size">${["small", "medium", "large", "huge"].map((v) => `<option ${(s.tape_size || "medium") === v ? "selected" : ""}>${v}</option>`).join("")}</select>
@@ -1401,6 +1404,7 @@ function renderSettings(el: HTMLElement) {
   };
   drawDockList();
   drawDockViews();
+  $("#dockpage").onclick = () => show("dock");
   $("#alertpage").onclick = () => show("alerts");
   // Kept with the choices on the ALERT page, not with the settings here.
   const pct = $<HTMLInputElement>("#alertpct");
@@ -1433,6 +1437,7 @@ function renderHelp(el: HTMLElement) {
     ["PIN / PIN NVDA 1D", "Pin a chart to the side panel; UNPIN NVDA removes it"],
     ["PANEL", "Open the pinned side panel"],
     ["TICKER", "Choose what the ticker shows, and whether it stays on screen when minimised (Settings)"],
+    ["DOCK", "What Window Dock is sent, drawn about as it shows it: the prices with their graphs, the alerts, and the views"],
     ["SOURCES", "Which outside sources work and what went wrong with the others, the background jobs, and the log (also the light in the bottom bar)"],
     ["UPDATE", "The newest version of MarketMonitor: what is new in it, and installing it from here"],
     ["BACKUP", "The daily copy of your lists, holdings, alerts, settings and layout: make one now, choose its folder, or put one back"],
@@ -1505,7 +1510,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>News.</b> From Newsdesk on this PC. The NEWS pane under the chart lists stories about your watchlist companies, Newsdesk's markets and finance stories, and the share on screen; F11 shows all three side by side. Click a headline to open the story in Newsdesk, a ticker to chart it. ★ marks market-moving stories; the number is how many outlets covered it.</p>
     <p><b>Ticker.</b> Your watchlist companies with share market indexes mixed in. An index with a green dot is trading now and comes round every few companies; one with a grey dot is shut and shows its last close. US index futures stand in while New York is shut. In the news ticker each company's story carries its latest price and the day's move; click the company for its chart, or the headline for the story. When you minimise MarketMonitor the ticker stays along the top of the screen: click a price to come back to its chart, MM to come back where you were, or ✕ to hide it until the next time you minimise. It can also stay up all the time, with MarketMonitor open. It steps aside for full-screen video. Right-click the ticker to change any of this, here or at the top of the screen (on a price in this window, pick Ticker settings), or use Settings (TICKER). If you use the separate Window Dock app, turn on Let Window Dock place it: the ticker is then an ordinary window that stays open and that Window Dock moves, sizes and hides.</p>
     <p><b>Tray and pinned panel.</b> Closing the window keeps MarketMonitor in the tray (change in Settings). Pin charts with F6, open the panel with F7. The panel docks to the right of the screen and stays on top. Drag the line between its boxes to size them; SIZES on the panel picks which box shrinks first when space is short.</p>
-    <p><b>Window Dock.</b> The separate bar at the side of the screen can show today's change for up to 6 shares or markets, each with a graph of its last 5 trading days (the same as its 5D chart). Right-click any of them here and choose Show on Window Dock; Settings (F9) has the list, its order and a switch for all of it. For the card beside MarketMonitor's button it offers views to pick from on the dock: your list today, how near prices are to your alerts, what's next, and the markets now. Settings has a switch for each.</p>
+    <p><b>Window Dock.</b> The separate bar at the side of the screen can show today's change for up to 6 shares or markets, each with a graph of its last 5 trading days (the same as its 5D chart). Right-click any of them here and choose Show on Window Dock; Settings (F9) has the list, its order and a switch for all of it. The card beside MarketMonitor's button has all in one: your list's biggest moves, the nearest price levels, what's next, and markets that aren't on the bar. Settings has switches for four longer views as well. DOCK shows a preview of all of it.</p>
     <p><b>Alerts.</b> A notification when a watchlist share moves 3% in a day, once a day for each share (or again at 6%, 9%… if you choose), and when a price level you set is reached: right-click a share. These two also put a red dot on MarketMonitor's button in Window Dock until you next open this window. One that stops trading is told once: it is marked STOPPED when Yahoo no longer has it, NO TRADES after two weeks without one, and right-clicking it looks for its new ticker. The ALERT page (ALERTS) sets how each kind tells you: a Windows pop-up, a note in the app without a pop-up, just a line on the list, or not at all. It also picks the watchlists that count, quiet hours, and what each kind needs to go off. Economic results count as a surprise when they miss the forecast by at least the usual amount for that figure. A market is stressed when the regime box gives that a 60% chance or more, and stays so until it falls below 30%. A price outside its forecast range has moved further this week than the forecast saved before Monday allowed for by now. <code>ALERT NVDA 8%</code> gives a share its own step and <code>MUTE NVDA</code> silences it (price levels set for it still go off); both are on the right-click menu or the ALERT page. Alerts that come while paused or in quiet hours are summed up in one afterwards. Pause from the ALERT page or the tray.</p>
   </div></section></div>`;
 }
@@ -1573,6 +1578,7 @@ async function run(raw: string) {
       case "WALL": case "GRAPHS": return show("wall");
       case "SCAN": case "SCANNER": return show("scan");
       case "SET": case "SETTINGS": case "TICKER": return show("settings");
+      case "DOCK": case "WINDOWDOCK": return show("dock");
       case "SOURCES": case "SOURCE": case "STATUS": case "LOG": case "LOGS": return show("upkeep");
       case "UPDATE": case "UPDATES": case "VERSION": return void showUpdates();
       case "BACKUP": case "BACKUPS": case "RESTORE": return showBackups();

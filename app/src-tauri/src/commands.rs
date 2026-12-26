@@ -794,6 +794,12 @@ pub async fn dock_show(app: AppHandle, st: St<'_>, symbol: String, on: bool) -> 
     Ok(said)
 }
 
+/// What Window Dock is sent, for the preview (DOCK).
+#[tauri::command]
+pub async fn dock_preview(st: St<'_>) -> Res<mm_service::dock::Preview> {
+    Ok(st.dock.preview(chrono::Utc::now().timestamp()))
+}
+
 /// The switches of the views offered to Window Dock.
 #[tauri::command]
 pub async fn dock_switches(st: St<'_>) -> Res<Vec<dockviews::Switch>> {
@@ -868,8 +874,7 @@ const SETTINGS: &[(&str, &str)] = &[
 ];
 
 pub fn default_setting(key: &str) -> Option<&'static str> {
-    // Every view is offered until it is turned off.
-    SETTINGS.iter().find(|(k, _)| *k == key).map(|(_, d)| *d).or(dockviews::is_switch(key).then_some("1"))
+    SETTINGS.iter().find(|(k, _)| *k == key).map(|(_, d)| *d).or_else(|| dockviews::switch_default(key))
 }
 
 /// A setting as it is now: saved, or its default.
@@ -900,7 +905,7 @@ pub fn change_setting(app: &AppHandle, st: &Arc<AppState>, key: &str, value: &st
     if key == dockprices::CHOSEN || key == dockprices::ON {
         st.show_prices();
     }
-    if dockviews::is_switch(key) {
+    if dockviews::switch_default(key).is_some() {
         st.show_views();
     }
     if key.starts_with("float_") || key == "tape_size" {

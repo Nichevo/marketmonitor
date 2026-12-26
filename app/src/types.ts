@@ -25,6 +25,19 @@ export interface TapeItem { symbol: string; open: boolean | null }
 
 /** A view offered to Window Dock, and the setting that turns it on. */
 export interface DockSwitch { key: string; name: string; what: string; on: boolean }
+/** What Window Dock's file holds; see dock.rs, dockprices.rs and dockviews.rs. */
+export interface DockGraph { values: (number | null)[]; from: string; to: string }
+export interface DockNumber { label: string; name: string; value: string; level?: string; detail: string; graph?: DockGraph }
+export interface DockRow { label: string; value?: string; level?: string; share?: number; values?: number[] }
+export interface DockPreview {
+  /** Whether Window Dock is on this PC; without it nothing is written. */
+  installed: boolean;
+  now: number;
+  written: number | null;
+  numbers: DockNumber[];
+  alerts: { id: string; title: string; detail: string }[];
+  views: { id: string; name: string; rows: DockRow[] }[];
+}
 
 export interface Item { id: number; symbol: string; label: string }
 export interface Watchlist { id: number; name: string; items: Item[] }

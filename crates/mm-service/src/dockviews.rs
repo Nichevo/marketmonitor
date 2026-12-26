@@ -23,6 +23,10 @@ const FAR: f64 = 0.2;
 /// How far ahead "What's next" looks.
 const AHEAD_DAYS: i64 = 60;
 const DATES_SECS: i64 = 60;
+/// Data releases count from these only, and no more than this many lines of them: some countries
+/// release something nearly every day, which would leave no room for results and rate decisions.
+const RELEASES_FROM: &[&str] = &["NZ", "AU", "US", "EU", "GB", "JP", "CN"];
+const MOST_RELEASES: usize = 6;
 /// Something due within this many seconds is marked.
 const SOON_SECS: i64 = 2 * 3600;
 /// The markets in "Markets now", in the order their days start.
@@ -213,7 +217,7 @@ fn coming(events: &[Event], name: &dyn Fn(&str) -> String, now: DateTime<Utc>) -
     for e in events {
         let wanted = match e.kind {
             Kind::Rates | Kind::Results => true,
-            Kind::Data => e.impact >= 3,
+            Kind::Data => e.impact >= 3 && RELEASES_FROM.contains(&e.country.as_str()),
             _ => false,
         };
         let Some((when, soon)) = until(e, now).filter(|_| wanted) else { continue };
@@ -227,6 +231,11 @@ fn coming(events: &[Event], name: &dyn Fn(&str) -> String, now: DateTime<Utc>) -
         return vec![row("Nothing is coming up", None, None)];
     }
     found.sort_by_key(|(e, ..)| (e.date, e.at.unwrap_or(i64::MAX)));
+    let mut releases = 0;
+    found.retain(|(e, ..)| {
+        releases += usize::from(e.kind == Kind::Data);
+        e.kind != Kind::Data || releases <= MOST_RELEASES
+    });
     found.truncate(MOST_ROWS);
     found
         .into_iter()
@@ -393,6 +402,12 @@ mod tests {
             lines(&coming(&all, &name, now())),
             ["US CPI m/m +1 more | in 25 min | warn", "US Jobs report | in 5 h 11 min | ", "An Example Company With Quite a… results | today (est.) | ", "Fed (FOMC) rate decision | tomorrow | ", "An Example Company With Quite a… results | in 12 days | "]
         );
+        // Many releases leave room for the rest, however far off.
+        let mut busy: Vec<Event> = (1..=20).map(|i| e(i, None, &format!("Release {i}"), Kind::Data, 3)).collect();
+        busy.push(Event { country: "KR".into(), ..e(1, None, "CPI y/y", Kind::Data, 3) });
+        busy.push(results(30, None, true));
+        let got = lines(&coming(&busy, &name, now()));
+        assert_eq!((got.len(), got[5].as_str(), got[6].ends_with("results | in 30 days | ")), (7, "US Release 6 | in 6 days | ", true), "{got:?}");
         assert_eq!(lines(&coming(&all[..2], &name, now())), ["Nothing is coming up |  | "]);
     }
 

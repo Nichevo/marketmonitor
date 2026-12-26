@@ -27,7 +27,7 @@ The calendar feeds (ForexFactory, interest.co.nz, Nager.Date) are fetched withou
 input. Holdings pasted into My shares are kept only in the local database: prices are asked for by
 ticker, and units, costs and values are never sent. Price alerts not seen yet are written to a file
 on this PC for Window Dock (ticker, price and any note typed with the level), with the prices chosen
-to show there and short views of the watchlists, price levels, coming dates and markets. Other programs on
+to show there, their last 5 trading days and short views of the watchlists, price levels, coming dates and markets. Other programs on
 this PC can read that file, so units, costs and values are never in it. Another program on this PC can leave a list of tickers in a folder and finds their
 prices beside it: only tickers, and from which day on prices are needed, are read from the list. The
 tickers go to Yahoo Finance like the others, and the days stay here. Nothing about the person or

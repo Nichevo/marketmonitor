@@ -1,15 +1,20 @@
-//! The chosen prices Window Dock keeps on screen: which ones, and how each reads there. Only
-//! quotes already saved are used; [`Service::quote_symbols`] keeps the chosen ones among those
-//! fetched.
+//! The chosen prices Window Dock keeps on screen: which ones, how each reads there, and its last 5
+//! trading days as a graph. Only what is saved is used; [`Service::quote_symbols`] keeps the chosen
+//! ones among the quotes fetched, and [`Service::sync_dock`] their 5-minute prices.
 
+use crate::charts::{local_date, Range};
 use crate::defaults::{benchmark_for, MACRO, MARKETS};
 use crate::Service;
 use anyhow::{anyhow, Result};
-use chrono::{DateTime, Local, TimeZone, Utc};
+use chrono::{DateTime, Local, NaiveDate, TimeZone, Utc};
+use mm_core::bars::{closes, fold};
 use mm_core::hours::{day_at, day_start, exchange_of, is_open, Kind};
 use mm_core::tape::trading;
+use mm_core::Bar;
 use mm_store::Quote;
 use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::Arc;
 
 /// Shown until others are chosen.
 pub const DEFAULT: &str = "^NZ50,^AXJO,^GSPC,^IXIC";
@@ -22,6 +27,32 @@ const LABEL: usize = 4;
 /// After this long into a trading day without a price from it, the market must be shut (a holiday).
 const LATE_SECS: i64 = 1800;
 
+/// The most values the dock takes in a graph, gaps included.
+const MOST_VALUES: usize = 200;
+const DAYS: usize = 5;
+/// Trading days with less than this between them run on, as currencies do past midnight.
+const PAUSE_SECS: i64 = 3 * 3600;
+/// Seconds between looks at whether a symbol's 5-minute prices need topping up.
+const LOOK_EVERY: i64 = 300;
+
+/// The last 5 trading days of a price. An empty value is the gap between two of them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Graph {
+    pub values: Vec<Option<f64>>,
+    pub from: String,
+    pub to: String,
+}
+
+/// A symbol's newest saved 5-minute bar, and when its history was last topped up.
+type Newest = (Option<i64>, Option<(i64, bool)>);
+
+/// Kept until there are new 5-minute prices.
+#[derive(Default)]
+pub(crate) struct Charts {
+    bars: HashMap<String, (Newest, Arc<Vec<Bar>>)>,
+    looked: HashMap<String, i64>,
+}
+
 /// One price as the dock's file has it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Number {
@@ -31,6 +62,8 @@ pub struct Number {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub level: Option<&'static str>,
     pub detail: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub graph: Option<Graph>,
 }
 
 /// Short names for the markets and the macro board.
@@ -105,6 +138,51 @@ fn shut(symbol: &str, last: i64, index: Option<i64>, now: DateTime<Utc>) -> bool
     !is_open(&ex, now) || !(today(last) || index.is_some_and(today) || t - day_start(symbol, t) < LATE_SECS)
 }
 
+/// Closes with an empty one wherever a new trading day starts after a pause.
+fn with_gaps(symbol: &str, bars: &[Bar]) -> Vec<Option<f64>> {
+    let mut out: Vec<Option<f64>> = Vec::with_capacity(bars.len() + DAYS);
+    for (i, b) in bars.iter().enumerate() {
+        if i > 0 && b.t - bars[i - 1].t > PAUSE_SECS && local_date(symbol, b.t) != local_date(symbol, bars[i - 1].t) {
+            out.push(None);
+        }
+        // Finer than on screen: a currency can stay within a cent for days.
+        out.push(Some((b.c * 1e6).round() / 1e6));
+    }
+    out
+}
+
+/// The graph of a price from the bars of its 5D chart. It ends at the price the dock shows. Days are
+/// the exchange's own.
+fn graph(q: &Quote, bars: &[Bar], open: bool) -> Option<Graph> {
+    let s = q.symbol.as_str();
+    let (p, at) = (q.price?, q.market_time.or(bars.last().map(|b| b.t))?);
+    let mut bars: Vec<Bar> = bars.iter().filter(|b| b.t <= at).copied().collect();
+    match bars.last_mut() {
+        Some(b) if local_date(s, b.t) == local_date(s, at) => b.c = p,
+        _ => bars.push(Bar::new(at, p, p, p, p, 0.0)),
+    }
+    // That can have made a sixth day.
+    let mut days: Vec<NaiveDate> = bars.iter().map(|b| local_date(s, b.t)).collect();
+    days.dedup();
+    if let Some(first) = days.len().checked_sub(DAYS).map(|i| days[i]) {
+        bars.retain(|b| local_date(s, b.t) >= first);
+    }
+    let mut values = if exchange_of(s).kind == Kind::Shares { with_gaps(s, &bars) } else { Vec::new() };
+    // Around the clock, or so long a day that it doesn't fit (the VIX): one an hour.
+    if values.is_empty() || values.len() > MOST_VALUES {
+        bars = fold(&bars, 3600);
+        values = with_gaps(s, &bars);
+        if exchange_of(s).kind != Kind::Shares {
+            values.retain(Option::is_some);
+        }
+    }
+    if closes(&bars).len() < 2 {
+        return None;
+    }
+    let day = |t: i64| local_date(s, t).format("%a %-d %b").to_string();
+    Some(Graph { values, from: day(bars[0].t), to: if open { "now".into() } else { day(at) } })
+}
+
 /// How a quote reads on the dock, with times where `zone` is; nothing without a price.
 fn number<Z: TimeZone>(q: &Quote, index: Option<i64>, taken: &[String], now: DateTime<Utc>, zone: &Z) -> Option<Number>
 where
@@ -151,7 +229,7 @@ where
             detail += &format!("\nNo trade yet today, price from {at}");
         }
     }
-    Some(Number { label: label(&q.symbol, taken), name, value, level, detail })
+    Some(Number { label: label(&q.symbol, taken), name, value, level, detail, graph: None })
 }
 
 impl Service {
@@ -187,7 +265,7 @@ impl Service {
     }
 
     /// Everything to keep fresh quotes for: the usual ones, and those on the dock. Only their
-    /// quotes: being on the dock is no reason to download a history.
+    /// quotes: of a history, the dock needs no more than [`Self::sync_dock`] gets.
     pub fn quote_symbols(&self) -> Result<Vec<String>> {
         let mut out = self.all_symbols()?;
         if self.dock_on() {
@@ -205,18 +283,54 @@ impl Service {
         if !self.dock_on() {
             return Vec::new();
         }
-        let list = self.dock_chosen();
-        let store = self.store();
-        let quote = |s: &str| store.quote(s).ok().flatten();
+        let quote = |s: &str| self.store().quote(s).ok().flatten();
         let (mut out, mut taken) = (Vec::new(), Vec::new());
-        for s in &list {
+        for s in &self.dock_chosen() {
             let index = quote(benchmark_for(s)).and_then(|q| q.market_time);
-            if let Some(n) = quote(s).and_then(|q| number(&q, index, &taken, now, &Local)) {
+            let Some(q) = quote(s) else { continue };
+            if let Some(mut n) = number(&q, index, &taken, now, &Local) {
+                let open = q.stopped.is_none() && !q.market_time.is_some_and(|t| shut(s, t, index, now));
+                n.graph = graph(&q, &self.dock_bars(s, now), open);
                 taken.push(n.label.clone());
                 out.push(n);
             }
         }
         out
+    }
+
+    /// The bars of a symbol's 5D chart, put together again only when there are new 5-minute prices.
+    fn dock_bars(&self, symbol: &str, now: DateTime<Utc>) -> Arc<Vec<Bar>> {
+        let newest: Newest = {
+            let s = self.store();
+            (s.last_bar_time(symbol, "5m").ok().flatten(), s.fetched(symbol, "5m").ok().flatten())
+        };
+        let kept = self.dock_charts.lock().unwrap_or_else(|e| e.into_inner()).bars.get(symbol).filter(|(n, _)| *n == newest).map(|(_, b)| b.clone());
+        if let Some(b) = kept {
+            return b;
+        }
+        let bars = Arc::new(self.chart(symbol, Range::D5, now).map(|c| c.bars).unwrap_or_default());
+        self.dock_charts.lock().unwrap_or_else(|e| e.into_inner()).bars.insert(symbol.to_string(), (newest, bars.clone()));
+        bars
+    }
+
+    /// Downloads the 5-minute prices of the symbols on the dock, or tops them up, whether or not they
+    /// are on a watchlist. Says whether there is anything new.
+    pub async fn sync_dock(&self) -> bool {
+        let list = if self.dock_on() { self.dock_chosen() } else { Vec::new() };
+        let now = Utc::now().timestamp();
+        let due: Vec<String> = {
+            let mut c = self.dock_charts.lock().unwrap_or_else(|e| e.into_inner());
+            c.bars.retain(|s, _| list.contains(s));
+            c.looked.retain(|s, _| list.contains(s));
+            let due: Vec<String> = list.into_iter().filter(|s| c.looked.get(s).is_none_or(|t| now - t >= LOOK_EVERY)).collect();
+            c.looked.extend(due.iter().map(|s| (s.clone(), now)));
+            due
+        };
+        let mut new = false;
+        for s in due {
+            new |= self.ensure_minutes(&s).await.unwrap_or(false);
+        }
+        new
     }
 }
 
@@ -268,7 +382,7 @@ mod tests {
     fn a_price_while_trading() {
         // Wednesday 8 January 2031, 11 am in New York.
         let n = read(&q("^GSPC", 6105.2, 6032.8, "2031-01-08T16:00:00Z"), "2031-01-08T16:00:30Z");
-        assert_eq!(n, Number { label: "S&P".into(), name: "S&P 500".into(), value: "+1.2%".into(), level: Some("up"), detail: "6,105.20, up 72.40 today".into() });
+        assert_eq!(n, Number { label: "S&P".into(), name: "S&P 500".into(), value: "+1.2%".into(), level: Some("up"), detail: "6,105.20, up 72.40 today".into(), graph: None });
         let n = read(&q("ZZZQ", 105.2, 105.62, "2031-01-08T16:00:00Z"), "2031-01-08T16:00:30Z");
         assert_eq!((n.name.as_str(), n.value.as_str(), n.detail.as_str()), ("Example Company", "-0.4%", "105.20 USD, down 0.42 today"));
         let n = read(&q("ZZZQ", 105.2, 105.2, "2031-01-08T16:00:00Z"), "2031-01-08T16:00:30Z");
@@ -293,6 +407,72 @@ mod tests {
         // The weekend keeps Friday's change.
         let n = read(&q("ZZZQ", 105.2, 100.0, "2031-01-10T21:00:00Z"), "2031-01-12T12:00:00Z");
         assert_eq!((n.value.as_str(), n.detail.as_str()), ("+5.2%", "105.20 USD, up 5.20 that day\nMarket closed, price from Sat 10:00"));
+    }
+
+    fn bar(t: i64, c: f64) -> Bar {
+        Bar::new(t, c, c, c, c, 1.0)
+    }
+
+    /// A bar every 15 minutes of New York's trading day, from Wednesday 1 January 2031 on.
+    fn days(which: std::ops::RangeInclusive<i64>, per_day: i64) -> Vec<Bar> {
+        let open = at("2031-01-01T14:30:00Z").timestamp();
+        which.flat_map(|d| (0..per_day).map(move |i| bar(open + d * 86_400 + i * 900, 100.0 + (d * 100 + i) as f64 / 100.0))).collect()
+    }
+
+    #[test]
+    fn a_graph_has_a_gap_between_days_and_ends_at_the_price() {
+        let b = days(0..=1, 3);
+        let g = graph(&q("ZZZQ", 105.2, 100.0, "2031-01-02T15:03:00Z"), &b, true).unwrap();
+        assert_eq!(g, Graph { values: vec![Some(100.0), Some(100.01), Some(100.02), None, Some(101.0), Some(101.01), Some(105.2)], from: "Wed 1 Jan".into(), to: "now".into() });
+        // Shut: New York's own day, though Auckland is a day further.
+        assert_eq!(graph(&q("ZZZQ", 105.2, 100.0, "2031-01-02T21:00:00Z"), &b, false).unwrap().to, "Thu 2 Jan");
+        // The first price of a day whose bars aren't there yet, and bars newer than the price.
+        assert_eq!(graph(&q("ZZZQ", 105.2, 100.0, "2031-01-03T14:31:00Z"), &b, true).unwrap().values[6..], [Some(101.02), None, Some(105.2)]);
+        assert_eq!(graph(&q("ZZZQ", 105.2, 100.0, "2031-01-01T14:50:00Z"), &b, true).unwrap().values, [Some(100.0), Some(105.2)]);
+        // One price is no graph.
+        assert!(graph(&q("ZZZQ", 105.2, 100.0, "2031-01-01T14:31:00Z"), &b, true).is_none());
+        assert!(graph(&q("ZZZQ", 105.2, 100.0, "2031-01-01T14:31:00Z"), &[], true).is_none());
+    }
+
+    #[test]
+    fn a_graph_fits() {
+        // Five whole days of New York, and no sixth.
+        let g = graph(&q("ZZZQ", 105.2, 100.0, "2031-01-06T14:31:00Z"), &days(0..=4, 26), true).unwrap();
+        assert_eq!((g.values.len(), g.values.iter().filter(|v| v.is_none()).count(), g.from.as_str()), (4 * 26 + 1 + 4, 4, "Thu 2 Jan"));
+        // 13 hours a day don't fit by the quarter of an hour. They start at half past, so in 14 of the clock's hours.
+        let g = graph(&q("^VIX", 20.0, 19.0, "2031-01-06T03:00:00Z"), &days(0..=4, 52), false).unwrap();
+        assert_eq!((g.values.len(), g.values.iter().filter(|v| v.is_none()).count(), g.values.last()), (5 * 14 + 4, 4, Some(&Some(20.0))));
+        // Around the clock: one an hour, without gaps.
+        let start = at("2031-01-06T05:00:00Z").timestamp();
+        let all: Vec<Bar> = (0..5 * 96).map(|i| bar(start + i * 900, 0.5 + i as f64 / 1e5)).collect();
+        // Crypto's day starts at midnight UTC, so the first hours here are of a sixth day.
+        for (s, n) in [("NZDUSD=X", 120), ("GC=F", 120), ("BTC-USD", 101)] {
+            let g = graph(&q(s, 0.6, 0.5, "2031-01-11T04:59:00Z"), &all, true).unwrap();
+            assert_eq!((g.values.len(), g.values.iter().all(Option::is_some), g.values.last()), (n, true, Some(&Some(0.6))), "{s}");
+        }
+    }
+
+    #[test]
+    fn the_graph_is_the_5d_chart() {
+        let s = Service::with_store(Store::open_in_memory().unwrap(), std::env::temp_dir());
+        s.dock_show("ZZZQ", true).unwrap();
+        // 5-minute bars, a weekend among them.
+        let open = at("2031-01-06T14:30:00Z").timestamp();
+        let m5: Vec<Bar> = [-4, -3, 0, 1, 2, 3].iter().flat_map(|d| (0..78).map(move |i| (d * 86_400 + i * 300, 100.0 + (d * 78 + i) as f64 / 10.0))).map(|(t, c)| bar(open + t, c)).collect();
+        s.store().put_bars("ZZZQ", "5m", &m5).unwrap();
+        let (last, now) = (m5.last().unwrap().c, at("2031-01-10T00:00:00Z"));
+        s.store().put_quote(&q("ZZZQ", last, 100.0, "2031-01-09T21:00:00Z")).unwrap();
+        let read = || s.dock_numbers(now)[0].graph.clone().unwrap();
+        let (g, chart) = (read(), s.chart("ZZZQ", Range::D5, now).unwrap());
+        assert_eq!(g.values.iter().flatten().copied().collect::<Vec<_>>(), chart.bars.iter().map(|b| (b.c * 1e6).round() / 1e6).collect::<Vec<_>>());
+        assert_eq!((g.values.len(), g.from.as_str(), g.to.as_str()), (5 * 26 + 4, "Fri 3 Jan", "Thu 9 Jan"));
+        // Kept until there is a new bar; the price at the end always follows.
+        let kept = s.dock_bars("ZZZQ", now);
+        assert!(Arc::ptr_eq(&kept, &s.dock_bars("ZZZQ", now)));
+        s.store().put_quote(&q("ZZZQ", 200.0, 100.0, "2031-01-09T21:00:00Z")).unwrap();
+        assert_eq!(read().values.last(), Some(&Some(200.0)));
+        s.store().put_bars("ZZZQ", "5m", &[bar(open + 4 * 86_400, 1.0)]).unwrap();
+        assert!(!Arc::ptr_eq(&kept, &s.dock_bars("ZZZQ", now)));
     }
 
     #[test]

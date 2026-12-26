@@ -43,6 +43,16 @@ pub enum Need {
     Download,
 }
 
+/// Which bar sizes to download.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Which {
+    All,
+    /// Days, topped up when that was last done more than so many seconds ago.
+    Daily(i64),
+    /// 5 minutes.
+    Minutes,
+}
+
 /// How many requests run at once. Yahoo starts refusing above a handful.
 const PARALLEL: usize = 4;
 /// Seconds between questions about the price of a fund, which has one a day at most.
@@ -79,6 +89,8 @@ pub struct Service {
     pub(crate) weeks: Mutex<crate::ahead::RowCache>,
     /// The coming dates shown on Window Dock, put together once a minute.
     pub(crate) dates: Mutex<Option<crate::dockviews::Dates>>,
+    /// The 5D charts of the prices on Window Dock, and when each one's download was last looked at.
+    pub(crate) dock_charts: Mutex<crate::dockprices::Charts>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -236,7 +248,7 @@ impl Service {
     }
 
     pub fn with_store(store: Store, home: PathBuf) -> Self {
-        Self { store: Mutex::new(store), client: mm_sources::client(), home, waiting: Mutex::new(Vec::new()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), upkeep: Default::default(), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()), holdings_lock: tokio::sync::Mutex::new(()), downloading: Mutex::new(HashMap::new()), opened: Mutex::new(Vec::new()), weeks: Default::default(), dates: Mutex::new(None) }
+        Self { store: Mutex::new(store), client: mm_sources::client(), home, waiting: Mutex::new(Vec::new()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), upkeep: Default::default(), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()), holdings_lock: tokio::sync::Mutex::new(()), downloading: Mutex::new(HashMap::new()), opened: Mutex::new(Vec::new()), weeks: Default::default(), dates: Mutex::new(None), dock_charts: Default::default() }
     }
 
     /// The store, for the window's simple reads and writes. Never hold it across an await.
@@ -397,7 +409,7 @@ impl Service {
 
     /// Downloads whatever history is missing for one symbol. Returns true when anything new came.
     pub async fn ensure_history(&self, symbol: &str) -> Result<bool> {
-        self.ensure_intervals(symbol, None).await
+        self.ensure_intervals(symbol, Which::All).await
     }
 
     /// Only the daily history (for shares the "what happened next" page measures), topped up
@@ -408,14 +420,19 @@ impl Service {
 
     /// Only the daily history, topped up when that was last done more than `secs` ago.
     pub async fn ensure_daily_after(&self, symbol: &str, secs: i64) -> Result<bool> {
-        self.ensure_intervals(symbol, Some(secs)).await
+        self.ensure_intervals(symbol, Which::Daily(secs)).await
     }
 
-    async fn ensure_intervals(&self, symbol: &str, daily_only: Option<i64>) -> Result<bool> {
+    /// Only the 5-minute prices, topped up as for a watchlist share.
+    pub async fn ensure_minutes(&self, symbol: &str) -> Result<bool> {
+        self.ensure_intervals(symbol, Which::Minutes).await
+    }
+
+    async fn ensure_intervals(&self, symbol: &str, which: Which) -> Result<bool> {
         let lock = self.downloading.lock().unwrap_or_else(|e| e.into_inner()).entry(symbol.to_string()).or_default().clone();
         let got = {
             let _one = lock.lock().await;
-            self.fetch_intervals(symbol, daily_only).await
+            self.fetch_intervals(symbol, which).await
         };
         let mut all = self.downloading.lock().unwrap_or_else(|e| e.into_inner());
         // This one and the map's: nobody else is waiting.
@@ -425,23 +442,29 @@ impl Service {
         got
     }
 
-    async fn fetch_intervals(&self, symbol: &str, daily_only: Option<i64>) -> Result<bool> {
+    async fn fetch_intervals(&self, symbol: &str, which: Which) -> Result<bool> {
         let now = Utc::now().timestamp();
         // Yahoo no longer has it: what is saved is all there will be. Tried again daily.
         let gone = self.store().quote(symbol)?.is_some_and(|q| q.stopped == Some(Stopped::Gone));
-        if gone && self.store().fetched(symbol, "1d")?.is_some_and(|(at, _)| now - at < 86400) {
+        let main = if which == Which::Minutes { "5m" } else { "1d" };
+        if gone && self.store().fetched(symbol, main)?.is_some_and(|(at, _)| now - at < 86400) {
             return Ok(false);
         }
         // (interval, first download, refresh after seconds, overlap when topping up, how far
         // back Yahoo keeps it)
         let plan: [(Interval, &str, i64, i64, i64); 4] = [
-            (Interval::D1, "max", daily_only.unwrap_or(6 * 3600), 10 * 86400, i64::MAX),
+            (Interval::D1, "max", if let Which::Daily(secs) = which { secs } else { 6 * 3600 }, 10 * 86400, i64::MAX),
             (Interval::Mo1, "max", 86400, 62 * 86400, i64::MAX),
             (Interval::H1, "730d", 3600, 2 * 86400, 729 * 86400),
             (Interval::M5, "60d", 1800, 86400, M5_KEPT),
         ];
         let mut changed = false;
-        for (iv, full, stale, overlap, kept) in plan.into_iter().take(if daily_only.is_some() { 1 } else { 4 }) {
+        let wanted = |iv: Interval| match which {
+            Which::All => true,
+            Which::Daily(_) => iv == Interval::D1,
+            Which::Minutes => iv == Interval::M5,
+        };
+        for (iv, full, stale, overlap, kept) in plan.into_iter().filter(|p| wanted(p.0)) {
             let code = iv.code();
             let split_key = format!("split:{symbol}:{code}");
             let (fetched, last, split_done) = {

@@ -137,7 +137,7 @@ pub fn weekly(daily: &[Bar]) -> Vec<Bar> {
 }
 
 /// The exchange-local calendar date of a bar.
-fn local_date(symbol: &str, t: i64) -> NaiveDate {
+pub(crate) fn local_date(symbol: &str, t: i64) -> NaiveDate {
     let ex = exchange_of(symbol);
     DateTime::<Utc>::from_timestamp(t, 0).unwrap_or_default().with_timezone(&ex.tz).date_naive()
 }

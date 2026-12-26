@@ -141,7 +141,7 @@ impl Feed {
             s.alerts.retain(|(at, _)| now - at < KEEP_SECS);
             (s.alerts.iter().map(|(_, a)| a.clone()).collect(), s.numbers.clone(), s.views.clone())
         };
-        let json = serde_json::to_vec_pretty(&File { app: "MarketMonitor", pid: std::process::id(), open: &self.open, numbers, alerts, views })?;
+        let json = serde_json::to_vec(&File { app: "MarketMonitor", pid: std::process::id(), open: &self.open, numbers, alerts, views })?;
         std::fs::create_dir_all(dir)?;
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, json)?;
@@ -273,7 +273,7 @@ mod tests {
     #[test]
     fn prices_wait_their_turn_and_alerts_do_not() {
         let (f, path) = feed("prices");
-        let n = |v: &str| vec![Number { label: "ZZZQ".into(), name: "Example".into(), value: v.into(), level: None, detail: "105.20 USD".into() }];
+        let n = |v: &str| vec![Number { label: "ZZZQ".into(), name: "Example".into(), value: v.into(), level: None, detail: "105.20 USD".into(), graph: None }];
         let f = Arc::new(f);
         f.show(n("0.0%"));
         let g = f.clone();

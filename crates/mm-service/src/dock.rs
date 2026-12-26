@@ -44,6 +44,20 @@ struct State {
     moved: bool,
     changed: bool,
     closed: bool,
+    /// When the file was last written.
+    written: Option<i64>,
+}
+
+/// What the file holds, for MarketMonitor's own preview of it.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Preview {
+    /// Whether Window Dock is on this PC. Nothing is written without it.
+    pub installed: bool,
+    pub now: i64,
+    pub written: Option<i64>,
+    pub numbers: Vec<Number>,
+    pub alerts: Vec<DockAlert>,
+    pub views: Vec<View>,
 }
 
 pub struct Feed {
@@ -122,14 +136,24 @@ impl Feed {
         }
     }
 
+    /// Whether Window Dock is on this PC: its folder is there.
+    fn installed(&self) -> bool {
+        self.path.as_ref().and_then(|p| p.parent()?.parent()).is_some_and(Path::is_dir)
+    }
+
+    /// What the dock is told as things are now, whether or not it is on this PC.
+    pub fn preview(&self, now: i64) -> Preview {
+        let installed = self.installed();
+        let s = lock(&self.state);
+        let alerts = s.alerts.iter().filter(|(at, _)| now - at < KEEP_SECS).map(|(_, a)| a.clone()).collect();
+        Preview { installed, now, written: s.written, numbers: s.numbers.clone(), alerts, views: s.views.clone() }
+    }
+
     /// Writes the file beside its place, then swaps it in, so a reader never sees half of one.
     /// Does nothing on a PC without Window Dock.
     pub(crate) fn write(&self, now: i64) -> io::Result<()> {
-        let Some(path) = &self.path else { return Ok(()) };
+        let Some(path) = self.path.as_ref().filter(|_| self.installed()) else { return Ok(()) };
         let Some(dir) = path.parent() else { return Ok(()) };
-        if !dir.parent().is_some_and(Path::is_dir) {
-            return Ok(());
-        }
         let _one = lock(&self.io);
         let (alerts, numbers, views) = {
             let mut s = lock(&self.state);
@@ -141,11 +165,13 @@ impl Feed {
             s.alerts.retain(|(at, _)| now - at < KEEP_SECS);
             (s.alerts.iter().map(|(_, a)| a.clone()).collect(), s.numbers.clone(), s.views.clone())
         };
-        let json = serde_json::to_vec_pretty(&File { app: "MarketMonitor", pid: std::process::id(), open: &self.open, numbers, alerts, views })?;
+        let json = serde_json::to_vec(&File { app: "MarketMonitor", pid: std::process::id(), open: &self.open, numbers, alerts, views })?;
         std::fs::create_dir_all(dir)?;
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, json)?;
-        std::fs::rename(&tmp, path)
+        std::fs::rename(&tmp, path)?;
+        lock(&self.state).written = Some(now);
+        Ok(())
     }
 
     /// Keeps the file up to date until [`Self::close`]. Runs on its own thread.
@@ -273,7 +299,7 @@ mod tests {
     #[test]
     fn prices_wait_their_turn_and_alerts_do_not() {
         let (f, path) = feed("prices");
-        let n = |v: &str| vec![Number { label: "ZZZQ".into(), name: "Example".into(), value: v.into(), level: None, detail: "105.20 USD".into() }];
+        let n = |v: &str| vec![Number { label: "ZZZQ".into(), name: "Example".into(), value: v.into(), level: None, detail: "105.20 USD".into(), graph: None }];
         let f = Arc::new(f);
         f.show(n("0.0%"));
         let g = f.clone();
@@ -307,6 +333,26 @@ mod tests {
         assert!(path.is_file());
         f.close();
         let _ = std::fs::remove_dir_all(dock);
+    }
+
+    #[test]
+    fn the_preview_is_what_the_file_holds() {
+        let (f, path) = feed("preview");
+        let now = Utc::now().timestamp();
+        f.add(vec![a("ZZZQ")]);
+        f.show(vec![Number { label: "ZZZQ".into(), name: "Example".into(), value: "+5.2%".into(), level: Some("up"), detail: "105.20 USD".into(), graph: None }]);
+        f.show_views(vec![View { id: "demo", name: "Demo", rows: vec![] }]);
+        assert_eq!((f.preview(now).installed, f.preview(now).written), (true, None));
+        f.write(now).unwrap();
+        let (p, file) = (serde_json::to_value(f.preview(now)).unwrap(), read(&path));
+        assert_eq!(p["written"], now);
+        for part in ["numbers", "alerts", "views"] {
+            assert_eq!((&p[part], p[part].as_array().unwrap().len()), (&file[part], 1), "{part}");
+        }
+        f.close();
+        let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+        // Without Window Dock there is still something to see.
+        assert_eq!((f.preview(now).installed, f.preview(now).numbers.len()), (false, 1));
     }
 
     #[test]

@@ -2,7 +2,7 @@
 // random walks from a fixed seed. The desktop app never uses this file.
 
 import { COUNTRIES_SHAPES } from "./worldmap";
-import type { Backup, UpkeepView, UpdateView, DeepList, DeepUnit, DeepView, Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
+import type { DockPreview, Backup, UpkeepView, UpdateView, DeepList, DeepUnit, DeepView, Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 
 const MARKETS = [
   ["^NZ50", "NZX 50", "Asia-Pacific"], ["^AXJO", "ASX 200", "Asia-Pacific"], ["^N225", "Nikkei 225", "Asia-Pacific"],
@@ -313,7 +313,7 @@ function demoUpkeep(): UpkeepView {
     now, bytes: 2_994_671_616, symbols: 4211, last_backup: backups[0], backup_problem: null, log_folder: "D:\\Marketmonitor\\data\\logs",
     sources: src.map(([name, what, ok, why, since]) => ({ name, what, local: local.includes(name), state: why ? "failing" as const : ok ? "ok" as const : "new" as const, seen: { last_ok: ok ? Math.round(now - ok * 60) : null, last_fail: why ? now - 240 : null, fails: why ? 4 : 0, since: since ? now - since * 60 : null, why: why ?? null } })),
     jobs: [
-      job("quotes", "Latest prices, and alerts on them", null, 0.05, 0.1), job("history", "Price history of the shares you follow", null, 11, 19), job("mentioned", "Price history of every other share a page names", 6, 34, null), job("dock", "Views for Window Dock", null, 0.02, 0.05), job("handouts", "Prices for other programs on this PC", null, 0.1, 0.2), job("calendar", "Release dates, holidays and company dates", null, 22, 8), job("releases", "Results of economic releases", null, 12, 4),
+      job("quotes", "Latest prices, and alerts on them", null, 0.05, 0.1), job("history", "Price history of the shares you follow", null, 11, 19), job("mentioned", "Price history of every other share a page names", 6, 34, null), job("dock", "Views for Window Dock", null, 0.02, 0.05), job("graphs", "5-minute prices for the graphs on Window Dock", null, 0.03, 0.05), job("handouts", "Prices for other programs on this PC", null, 0.1, 0.2), job("calendar", "Release dates, holidays and company dates", null, 22, 8), job("releases", "Results of economic releases", null, 12, 4),
       job("announced", "Announcements to NZX and the ASX", null, 4, 6), job("shorts", "Short selling in Australia", null, 6, 4), job("economy", "Economy figures, and company details for watchlist columns", null, 9, 1), job("markets", "Members of markets and sectors, insiders and analysts", null, 15, 15), job("congress", "Share trades of members of Congress", null, 51, 9), job("after", "What happened next: announcements, news and measuring", null, 38, 22, 1),
       job("accounts", "Ten years of accounts, and new annual reports", null, 27, 33), job("forecasts", "Weekly forecasts", null, 7, 13), job("ticker", "The ticker at the top of the screen", 320, null, null), job("backup", "The daily backup", null, 16, 14),
     ],
@@ -381,12 +381,14 @@ async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
       fire("settings-changed", null);
       return `${a.symbol} ${a.on ? "shows on" : "is off"} Window Dock`;
     }
+    case "dock_preview": return demoDock();
     case "dock_switches": return [
+      ["glance", "At a glance", "all in one: your list's biggest moves, the nearest price levels, what's next, and markets that aren't on the bar"],
       ["today", "My list today", "how many shares on your watchlists are up and down, then the biggest moves"],
       ["levels", "Near my alerts", "how far each price is from the level you set, nearest first"],
       ["next", "What's next", "results, rate decisions and big data releases, and how long until each"],
       ["markets", "Markets now", "the main indexes today, open ones first"],
-    ].map(([id, name, what]) => ({ key: `dock_view_${id}`, name, what, on: settings[`dock_view_${id}`] !== "0" }));
+    ].map(([id, name, what]) => ({ key: `dock_view_${id}`, name, what, on: dockViewOn(id) }));
     case "set_setting": settings[a.key] = a.value; return;
     case "upkeep": return demoUpkeep();
     case "light": return { failing: ["ForexFactory", "IMF"], crashed: ["after"], backup: false };
@@ -454,7 +456,7 @@ async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
       if (a.step == null) delete demoPrefs.own[s]; else demoPrefs.own[s] = a.step;
       return a.step == null ? `${s} is back with the other shares` : a.step ? `You'll be told when ${s} moves ${a.step}% in a day` : `${s} is muted. Price levels set for it still go off`;
     }
-    case "test_alert": listeners.get("alert")?.forEach((f) => f({ kind: "test", symbol: "", title: "Test alert", body: "This is what an alert looks like" })); return;
+    case "test_alert": dockAlerts.unshift({ id: String(Date.now()), title: "Test alert", detail: "This is what an alert looks like" }); listeners.get("alert")?.forEach((f) => f({ kind: "test", symbol: "", title: "Test alert", body: "This is what an alert looks like" })); return;
     case "pause_alerts": demoPaused = a.how === "off" ? 0 : a.how === "on" ? 1e12 : Math.floor(Date.now() / 1000) + 60 * (Number(a.how) || 600); return;
     case "find_ideas": return demoFind(a.question);
     case "sector_grid": return MK_NAMES.map((m) => { const v = demoMarket(m.symbol, a.period); return { symbol: m.symbol, label: m.label, change: v.index_change, sectors: v.sectors.map((s) => [s.sector, s.change]), quotes_at: v.quotes_at }; });
@@ -1581,4 +1583,36 @@ function demoSharesEvents(period: string): import("./types").SharesEvents {
   const past: [number, string, string, string][] = [[0, "DEMO1", "results", "Results: EPS 1.42 (+6.10%), expected EPS 1.34"], [4, "DEMO2", "rating", "Example Bank cut to Hold, target down from 120 to 95"], [16, "DEMO5.AX", "dividend", "Shares went ex-dividend (1.10 AUD a share): the price usually drops by about that much"], [24, "DEMO6", "insider", "A. Example (chief executive officer) sold 1.2M worth"], [47, "DEMO3.NZ", "results", "Results: EPS 0.61 (+3.20%), expected EPS 0.59"], [130, "DEMO7.NZ", "rating", "Demo Securities raised to Buy, target up from 90 to 110"]];
   const days = Math.round(((MK_DAYS[period] ?? 21) * 7) / 5);
   return { past: past.filter((x) => x[0] <= days).map(([d, symbol, kind, text]) => ({ symbol, kind, text, date: isoDay(d) })), next: [{ symbol: "DEMO2", kind: "results", text: "Results (expected)", date: isoDay(-37) }, { symbol: "DEMO5.AX", kind: "dividend", text: "Ex-dividend", date: isoDay(-44) }] };
+}
+
+// What Window Dock would be sent, from the made-up prices above.
+
+const dockAlerts: DockPreview["alerts"] = [{ id: "demo", title: "DEMO1 up 5.2% today", detail: "Now 105.20, was 100.00 at the last close." }];
+
+const dockViewOn = (id: string) => (settings[`dock_view_${id}`] ?? (id === "glance" ? "1" : "0")) === "1";
+
+function demoDock(): DockPreview {
+  const level = (c: number) => (c > 0 ? "up" : "down"), sign = (c: number, d: number) => `${c > 0 ? "+" : "-"}${Math.abs(c).toFixed(d)}%`;
+  const moved = (s: string) => { const q = quote(s); return ((q.price ?? 1) / (q.prev_close ?? 1) - 1) * 100; };
+  const day = (t: number) => new Date(t * 1000).toLocaleDateString("en-NZ", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" }).replace(",", "");
+  const numbers = settings.dock_prices_on === "0" ? [] : settings.dock_prices.split(",").filter(Boolean).map((s) => {
+    const q = quote(s), c = moved(s), values: (number | null)[] = [], bars = chart(s, "5D").bars.slice(-190);
+    bars.forEach((b, i) => { if (i && b.t - bars[i - 1].t > 3 * 3600) values.push(null); values.push(b.c); });
+    return { label: s.replace(/\W/g, "").slice(0, 4), name: q.name ?? s, value: sign(c, 1), level: level(c), detail: `${(q.price ?? 0).toFixed(2)}, ${c > 0 ? "up" : "down"} ${Math.abs((q.price ?? 0) - (q.prev_close ?? 0)).toFixed(2)} today`, graph: { values, from: day(bars[0].t), to: "now" } };
+  });
+  const line = (s: string) => chart(s, "1D").bars.filter((_, i) => i % 3 === 2).map((b) => b.c);
+  const move = (s: string, label = s) => ({ label, value: sign(moved(s), 2), level: level(moved(s)), values: line(s) });
+  const list = ["DEMO1", "DEMO2", "DEMO3", "SAMPLE"].map((s) => move(s));
+  const count = `${list.filter((r) => r.level === "up").length} up, ${list.filter((r) => r.level === "down").length} down`;
+  const near = [{ label: "DEMO1 above 110", value: "1.4% to go", level: "warn", share: 0.93 }, { label: "SAMPLE below 40", value: "9.0% to go", share: 0.55 }];
+  const next = [{ label: "US CPI m/m +1 more", value: "in 1 h 25 min", level: "warn" }, { label: "Demo One results", value: "in 3 days" }, { label: "RBNZ cash rate decision", value: "in 12 days" }];
+  const views = [
+    { id: "glance", name: "At a glance", rows: [{ label: `My list: ${count}` }, ...list, ...near, ...next, move("^N225", "Nikkei 225, open"), move("^FTSE", "FTSE 100, closed")] },
+    { id: "today", name: "My list today", rows: [{ label: count }, ...list] },
+    { id: "levels", name: "Near my alerts", rows: near },
+    { id: "next", name: "What's next", rows: next },
+    { id: "markets", name: "Markets now", rows: [["^NZ50", "NZX 50, open"], ["^AXJO", "ASX 200, open"], ["^GSPC", "S&P 500, closed"]].map(([s, label]) => move(s, label)) },
+  ].filter((v) => dockViewOn(v.id));
+  const now = Date.now() / 1000;
+  return { installed: true, now, written: now - 4, numbers, alerts: dockAlerts, views };
 }

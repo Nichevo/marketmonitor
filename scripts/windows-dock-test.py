@@ -104,6 +104,19 @@ def seed(symbol, price, before):
     c.close()
 
 
+def seed_bars(symbol):
+    """Saves made-up 5-minute prices of two trading days, 15 minutes apart. Returns the first day as a graph has it."""
+    # 22:00 in London's winter is the next morning in New Zealand.
+    ten = int(time.time()) // 86400 * 86400 - 2 * 3600
+    c = sqlite3.connect(os.path.join(home, "data", "marketmonitor.db"), timeout=20)
+    for t, p in [(ten - 86400, 100), (ten - 86400 + 900, 101), (ten, 102), (ten + 900, 103)]:
+        c.execute("INSERT OR REPLACE INTO bars(symbol, interval, t, o, h, l, c, v) VALUES(?, '5m', ?, ?, ?, ?, ?, 1)", (symbol, t, p, p, p, p))
+    c.commit()
+    c.close()
+    day = time.gmtime(ten)
+    return f"{time.strftime('%a', day)} {day.tm_mday} {time.strftime('%b', day)}"
+
+
 def alerts():
     return (read() or {}).get("alerts", [])
 
@@ -176,10 +189,21 @@ try:
         seed(s, 101, 100)
     seed("ZZZQTEST.NZ", 105.2, 100)
     check("the four indexes are there, in order", bool(until(lambda: labels() == FOUR, 15)), labels())
+    first = seed_bars("ZZZQTEST.NZ")
     call("dock_show", symbol="ZZZQTEST.NZ", on=True)
     check("one that is ticked comes within a few seconds", bool(until(lambda: labels() == FOUR + ["ZZZQ"], 8)), labels())
     n = ((read() or {}).get("numbers") or [{}])[-1]
     check("it reads as it should", (n.get("name"), n.get("value"), n.get("level")) == ("Example Company", "+5.2%", "up") and n.get("detail", "").startswith("105.20 USD, up 5.20"), n)
+    g = (n.get("graph") or {}).get("values", [])
+    check("its graph has the saved prices, a gap between days and the price at its end", g[:4] == [100, 101, None, 102] and g[-1] == 105.2, n.get("graph"))
+    check("the graph starts on the day of its first price", (n.get("graph") or {}).get("from") == first, first)
+    if live:
+        graphs = until(lambda: (lambda x: x if all(x) else None)([m.get("graph") for m in read()["numbers"][:4]]), 60)
+        check("the four indexes have a graph", bool(graphs))
+        for m in read()["numbers"][:4]:
+            v = (m.get("graph") or {}).get("values", [])
+            check(f"{m['label']} has 5 days within 200 values", v.count(None) == 4 and 60 < len(v) <= 200, f"{len(v)} values, {(m.get('graph') or {}).get('from')} to {(m.get('graph') or {}).get('to')}")
+    check("the whole file is small", os.path.getsize(feed) < 100_000, os.path.getsize(feed))
     check("the alerts are still there", len(alerts()) == 2, len(alerts()))
     call("dock_show", symbol="ZZZQTEST.NZ", on=False)
     check("unticked, it goes", bool(until(lambda: labels() == FOUR, 8)), labels())
@@ -191,7 +215,13 @@ try:
     check("and brings them back", bool(until(lambda: labels() == ["NDQ", "NZ50"], 8)), labels())
 
     print("-- views")
-    check("there are four, best first", bool(until(lambda: [v["id"] for v in views()] == ["today", "levels", "next", "markets"], 15)), [v["id"] for v in views()])
+    check("there is one card with everything", bool(until(lambda: [v["id"] for v in views()] == ["glance"], 15)) and len(rows("glance")) > 3, rows("glance"))
+    if live:
+        check("the markets on it have a small line", bool(until(lambda: len([r for r in rows("glance") if len(r.get("values", [])) > 1]) == 3, 30)), [(r["label"], len(r.get("values", []))) for r in rows("glance")])
+    for v in ["today", "levels", "next", "markets"]:
+        call("set_setting", key=f"dock_view_{v}", value="1")
+    call("set_setting", key="dock_view_glance", value="0")
+    check("the four others can be turned on, best first", bool(until(lambda: [v["id"] for v in views()] == ["today", "levels", "next", "markets"], 15)), [v["id"] for v in views()])
     check("the levels say when none is set", rows("levels") == [{"label": "No price level is waiting"}], rows("levels"))
     check("the calendar has something coming", len(rows("next")) > 1, rows("next"))
     check("rate decisions are among it", any("rate decision" in r["label"] for r in rows("next")), len(rows("next")))
@@ -205,7 +235,7 @@ try:
     c.close()
     call("add_items", id=made, text="ZZZQTEST.NZ")
     want = {"label": "Example Company", "value": "+5.20%", "level": "up"}
-    check("so is a share put on a watchlist", bool(until(lambda: want in rows("today"), 10)), rows("today"))
+    check("so is a share put on a watchlist", bool(until(lambda: any(want.items() <= r.items() for r in rows("today")), 10)), rows("today"))
     call("set_setting", key="dock_view_next", value="0")
     check("a switch takes its view out", bool(until(lambda: [v["id"] for v in views()] == ["today", "levels", "markets"], 8)), [v["id"] for v in views()])
     call("set_setting", key="dock_view_next", value="1")

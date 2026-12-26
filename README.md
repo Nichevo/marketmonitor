@@ -108,8 +108,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Alerts**: a notification when a watchlist share moves 3% in a day, once a day for each share (and
   at 6%, 9%… if you choose).
 - **Window Dock**: the separate Window Dock app can show today's change for up to 6 shares or markets
-  (right-click one, Show on Window Dock; the list is in Settings). Its card can show one of four views made for it: my list today, near my
-  alerts, what's next, markets now (a switch for each in Settings). Moves and price levels also put a red dot
+  (right-click one, Show on Window Dock; the list is in Settings), each with a graph of its last 5 trading days. `DOCK` shows a preview of everything it is sent. Its card can show all in one: your
+  list's biggest moves, the nearest price levels, what's next, and markets that aren't on the bar. Four longer views of the same can be turned on in Settings. Moves and price levels also put a red dot
   on MarketMonitor's button there, until the main window is next opened or for a day. They are shared through
   `%LOCALAPPDATA%\WindowDock\feeds\marketmonitor.json`, rewritten every 15 seconds and deleted on quitting.
 - **Prices for your other programs**: one that never goes online itself can leave a list of symbols in a

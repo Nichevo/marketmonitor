@@ -22,6 +22,7 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     keep("mentioned", &app, &st, mentioned_loop);
     keep("handouts", &app, &st, handouts_loop);
     keep("dock", &app, &st, dock_loop);
+    keep("graphs", &app, &st, graphs_loop);
     keep("economy", &app, &st, economy_loop);
     keep("congress", &app, &st, congress_loop);
     keep("announced", &app, &st, announced_loop);
@@ -327,6 +328,16 @@ async fn dock_loop(_: AppHandle, st: Arc<AppState>) {
         let s = st.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || s.show_views()).await;
         rest(&st, "dock", 3).await;
+    }
+}
+
+/// The 5-minute prices behind the graphs on Window Dock: soon after a symbol is chosen, then topped up.
+async fn graphs_loop(_: AppHandle, st: Arc<AppState>) {
+    loop {
+        if st.svc.sync_dock().await {
+            st.show_prices();
+        }
+        rest(&st, "graphs", 3).await;
     }
 }
 

@@ -1,5 +1,5 @@
-//! The views Window Dock can show in its card: each answers one question in a few lines. Every one
-//! is a function in [`VIEWS`]; another needs only a line there. They use what is already saved and
+//! The views Window Dock can show in its card. The first has the main things of all in one; the
+//! others each answer one question and are off until wanted. Every one is a function in [`VIEWS`]; another needs only a line there. They use what is already saved and
 //! fetch nothing. Units, costs and values of holdings stay out, as other programs on this PC can read the file.
 
 use crate::defaults::{label_for, MARKETS};
@@ -16,6 +16,11 @@ use std::sync::Arc;
 const MOST_ROWS: usize = 14;
 const LABEL: usize = 40;
 const VALUE: usize = 20;
+/// Lines of the one card for price levels, coming dates and markets. The biggest moves come first
+/// and fill the rest.
+const GLANCE_LEVELS: usize = 2;
+const GLANCE_NEXT: usize = 3;
+const GLANCE_MARKETS: usize = 3;
 
 /// A price level this close (a fraction of the price) is marked, and one this far has an empty bar.
 const CLOSE: f64 = 0.02;
@@ -42,6 +47,9 @@ pub struct Row {
     pub level: Option<&'static str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub share: Option<f64>,
+    /// A small line: the day's prices.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub values: Option<Vec<f64>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -59,15 +67,18 @@ pub struct Maker {
     pub name: &'static str,
     /// For Settings.
     pub what: &'static str,
+    /// Offered until it is turned off, or not until it is turned on.
+    on: bool,
     rows: fn(&Service, DateTime<Utc>) -> Vec<Row>,
 }
 
 /// Best first.
 pub const VIEWS: &[Maker] = &[
-    Maker { id: "today", name: "My list today", what: "how many shares on your watchlists are up and down, then the biggest moves", rows: today },
-    Maker { id: "levels", name: "Near my alerts", what: "how far each price is from the level you set, nearest first", rows: levels },
-    Maker { id: "next", name: "What's next", what: "results, rate decisions and big data releases, and how long until each", rows: next },
-    Maker { id: "markets", name: "Markets now", what: "the main indexes today, open ones first", rows: markets },
+    Maker { id: "glance", name: "At a glance", what: "all in one: your list's biggest moves, the nearest price levels, what's next, and markets that aren't on the bar", on: true, rows: glance },
+    Maker { id: "today", name: "My list today", what: "how many shares on your watchlists are up and down, then the biggest moves", on: false, rows: today },
+    Maker { id: "levels", name: "Near my alerts", what: "how far each price is from the level you set, nearest first", on: false, rows: levels },
+    Maker { id: "next", name: "What's next", what: "results, rate decisions and big data releases, and how long until each", on: false, rows: next },
+    Maker { id: "markets", name: "Markets now", what: "the main indexes today, open ones first", on: false, rows: markets },
 ];
 
 /// A view's switch as Settings shows it.
@@ -81,9 +92,10 @@ pub struct Switch {
 
 const KEY: &str = "dock_view_";
 
-/// Whether a setting is the switch of one of the views.
-pub fn is_switch(key: &str) -> bool {
-    key.strip_prefix(KEY).is_some_and(|id| VIEWS.iter().any(|v| v.id == id))
+/// What the switch of a view is until it is changed; nothing for any other setting.
+pub fn switch_default(key: &str) -> Option<&'static str> {
+    let id = key.strip_prefix(KEY)?;
+    VIEWS.iter().find(|v| v.id == id).map(|v| if v.on { "1" } else { "0" })
 }
 
 /// Cut to what fits, with "…" where something went.
@@ -96,7 +108,7 @@ fn cut(s: &str, most: usize) -> String {
 }
 
 fn row(label: &str, value: impl Into<Option<String>>, level: Option<&'static str>) -> Row {
-    Row { label: cut(label, LABEL), value: value.into().map(|v| cut(&v, VALUE)), level, share: None }
+    Row { label: cut(label, LABEL), value: value.into().map(|v| cut(&v, VALUE)), level, share: None, values: None }
 }
 
 /// As many as fit; if some don't, the last line says how many more there are.
@@ -123,8 +135,11 @@ fn name_of(q: &Quote) -> &str {
     label_for(&q.symbol).or(q.name.as_deref().filter(|n| !n.is_empty())).unwrap_or(&q.symbol)
 }
 
+/// Gives the prices of a symbol's latest trading day.
+type Line<'a> = &'a dyn Fn(&str) -> Option<Vec<f64>>;
+
 /// The quotes of a list as rises and falls, biggest first, under a line that counts them.
-fn moves(quotes: &[Quote], now: DateTime<Utc>) -> Vec<Row> {
+fn moves(quotes: &[Quote], line: Line, now: DateTime<Utc>) -> Vec<Row> {
     let mut with: Vec<(f64, &Quote)> = quotes.iter().filter_map(|q| Some((q.change_pct()?, q))).collect();
     if with.is_empty() {
         return vec![row(if quotes.is_empty() { "Your watchlists are empty" } else { "No prices yet" }, None, None)];
@@ -138,12 +153,11 @@ fn moves(quotes: &[Quote], now: DateTime<Utc>) -> Vec<Row> {
     }
     let open = with.iter().any(|(_, q)| trading(&q.symbol, q.market_time, now));
     let mut out = vec![row(&said, (!open).then(|| "markets closed".into()), None)];
-    out.extend(with.iter().map(|(c, q)| {
-        let (value, level) = change(*c);
-        row(name_of(q), value, level)
-    }));
     // The first line has the count, so the last needn't say how many more there are.
-    out.truncate(MOST_ROWS);
+    out.extend(with.iter().take(MOST_ROWS - 1).map(|(c, q)| {
+        let (value, level) = change(*c);
+        Row { values: line(&q.symbol), ..row(name_of(q), value, level) }
+    }));
     out
 }
 
@@ -154,7 +168,7 @@ fn today(s: &Service, now: DateTime<Utc>) -> Vec<Row> {
         // One without a quote yet still counts as being on a list.
         symbols.into_iter().map(|x| store.quote(&x).ok().flatten().unwrap_or(Quote { symbol: x, ..Default::default() })).collect()
     };
-    moves(&quotes, now)
+    moves(&quotes, &|x| s.day_line(x, now), now)
 }
 
 /// The price levels still waiting, nearest first, with a bar that fills as the price gets there.
@@ -285,13 +299,13 @@ fn next(s: &Service, now: DateTime<Utc>) -> Vec<Row> {
 }
 
 /// Each main market with today's change, open ones first.
-fn boards(quotes: &[Quote], now: DateTime<Utc>) -> Vec<Row> {
+fn boards(quotes: &[Quote], line: Line, now: DateTime<Utc>) -> Vec<Row> {
     let mut all: Vec<(bool, Row)> = quotes
         .iter()
         .filter_map(|q| {
             let open = trading(&q.symbol, q.market_time, now);
             let (value, level) = change(q.change_pct()?);
-            Some((!open, row(&format!("{}, {}", name_of(q), if open { "open" } else { "closed" }), value, level)))
+            Some((!open, Row { values: line(&q.symbol), ..row(&format!("{}, {}", name_of(q), if open { "open" } else { "closed" }), value, level) }))
         })
         .collect();
     if all.is_empty() {
@@ -307,22 +321,45 @@ fn markets(s: &Service, now: DateTime<Utc>) -> Vec<Row> {
         let store = s.store();
         MAIN.iter().filter_map(|m| store.quote(m).ok().flatten()).collect()
     };
-    boards(&quotes, now)
+    boards(&quotes, &|x| s.day_line(x, now), now)
+}
+
+/// Everything in one card: the first lines of each part, those without anything left out.
+fn one_card(mut list: Vec<Row>, levels: Vec<Row>, next: Vec<Row>, markets: Vec<Row>) -> Vec<Row> {
+    // A part with nothing to show has one line without a value that says so.
+    let some = |rows: Vec<Row>, most: usize| rows.into_iter().filter(|r| r.value.is_some()).take(most).collect::<Vec<_>>();
+    let rest = [some(levels, GLANCE_LEVELS), some(next, GLANCE_NEXT), some(markets, GLANCE_MARKETS)].concat();
+    if list.len() > 1 {
+        list[0].label = cut(&format!("My list: {}", list[0].label), LABEL);
+    }
+    list.truncate(MOST_ROWS - rest.len());
+    list.extend(rest);
+    list
+}
+
+fn glance(s: &Service, now: DateTime<Utc>) -> Vec<Row> {
+    // Those on the bar have a graph of their own there.
+    let bar = s.dock_numbers_shown();
+    let quotes: Vec<Quote> = {
+        let store = s.store();
+        MAIN.iter().filter(|m| !bar.iter().any(|b| b == *m)).filter_map(|m| store.quote(m).ok().flatten()).collect()
+    };
+    one_card(today(s, now), levels(s, now), next(s, now), boards(&quotes, &|x| s.day_line(x, now), now))
 }
 
 impl Service {
-    fn dock_view_on(&self, id: &str) -> bool {
-        self.store().setting(&format!("{KEY}{id}")).ok().flatten().as_deref() != Some("0")
+    fn dock_view_on(&self, v: &Maker) -> bool {
+        self.store().setting(&format!("{KEY}{}", v.id)).ok().flatten().map_or(v.on, |x| x != "0")
     }
 
     /// The switches for Settings.
     pub fn dock_switches(&self) -> Vec<Switch> {
-        VIEWS.iter().map(|v| Switch { key: format!("{KEY}{}", v.id), name: v.name, what: v.what, on: self.dock_view_on(v.id) }).collect()
+        VIEWS.iter().map(|v| Switch { key: format!("{KEY}{}", v.id), name: v.name, what: v.what, on: self.dock_view_on(v) }).collect()
     }
 
     /// The views turned on, as they are now.
     pub fn dock_views(&self, now: DateTime<Utc>) -> Vec<View> {
-        VIEWS.iter().filter(|v| self.dock_view_on(v.id)).map(|v| View { id: v.id, name: v.name, rows: (v.rows)(self, now) }).collect()
+        VIEWS.iter().filter(|v| self.dock_view_on(v)).map(|v| View { id: v.id, name: v.name, rows: (v.rows)(self, now) }).collect()
     }
 }
 
@@ -353,13 +390,13 @@ mod tests {
     #[test]
     fn my_list_has_the_biggest_moves_first() {
         let list = [q("ZZZA", "Alpha Example", 101.0, now()), q("ZZZB", "Beta Example", 94.876, now()), q("ZZZC", "", 100.0, now()), q("ZZZD", "Delta Example", 103.0, now())];
-        assert_eq!(lines(&moves(&list, now())), ["2 up, 1 down, 1 unchanged |  | ", "Beta Example | -5.12% | down", "Delta Example | +3.00% | up", "Alpha Example | +1.00% | up", "ZZZC | 0.00% | "]);
+        assert_eq!(lines(&moves(&list, &|_| None, now())), ["2 up, 1 down, 1 unchanged |  | ", "Beta Example | -5.12% | down", "Delta Example | +3.00% | up", "Alpha Example | +1.00% | up", "ZZZC | 0.00% | "]);
         // At the weekend.
-        assert_eq!(lines(&moves(&list[..1], at("2031-01-12T12:00:00Z")))[0], "1 up, 0 down | markets closed | ");
-        assert_eq!(lines(&moves(&[], now())), ["Your watchlists are empty |  | "]);
-        assert_eq!(lines(&moves(&[Quote::default()], now())), ["No prices yet |  | "]);
+        assert_eq!(lines(&moves(&list[..1], &|_| None, at("2031-01-12T12:00:00Z")))[0], "1 up, 0 down | markets closed | ");
+        assert_eq!(lines(&moves(&[], &|_| None, now())), ["Your watchlists are empty |  | "]);
+        assert_eq!(lines(&moves(&[Quote::default()], &|_| None, now())), ["No prices yet |  | "]);
         let many: Vec<Quote> = (1..=40).map(|i| q(&format!("ZZ{i}"), "Example", 100.0 + f64::from(i), now())).collect();
-        let r = moves(&many, now());
+        let r = moves(&many, &|_| Some(vec![1.0, 2.0]), now());
         assert_eq!((r.len(), r[0].label.as_str(), r[1].value.as_deref()), (14, "40 up, 0 down", Some("+40.00%")));
     }
 
@@ -414,9 +451,23 @@ mod tests {
     #[test]
     fn open_markets_come_first() {
         let list = [q("^NZ50", "", 101.0, at("2031-01-08T03:45:00Z")), q("^GSPC", "", 99.0, now()), Quote { price: None, ..q("^DJI", "", 1.0, now()) }];
-        assert_eq!(lines(&boards(&list, now())), ["S&P 500, open | -1.00% | down", "NZX 50, closed | +1.00% | up"]);
-        assert_eq!(lines(&boards(&[], now())), ["No prices yet |  | "]);
+        assert_eq!(lines(&boards(&list, &|_| None, now())), ["S&P 500, open | -1.00% | down", "NZX 50, closed | +1.00% | up"]);
+        assert_eq!(lines(&boards(&[], &|_| None, now())), ["No prices yet |  | "]);
         assert!(MAIN.iter().all(|m| MARKETS.iter().any(|x| x.symbol == *m)));
+    }
+
+    #[test]
+    fn one_card_has_the_main_things_of_all() {
+        let r = |label: &str, n: usize| (1..=n).map(|i| row(&format!("{label} {i}"), "x".to_string(), None)).collect::<Vec<_>>();
+        let none = |label: &str| vec![row(label, None, None)];
+        let list = |n| [vec![row("5 up, 3 down", None, None)], r("Move", n)].concat();
+        let labels = |rows: Vec<Row>| rows.into_iter().map(|r| r.label).collect::<Vec<_>>();
+        let got = labels(one_card(list(13), r("Level", 9), r("Date", 9), r("Market", 5)));
+        assert_eq!(got.join(", "), "My list: 5 up, 3 down, Move 1, Move 2, Move 3, Move 4, Move 5, Level 1, Level 2, Date 1, Date 2, Date 3, Market 1, Market 2, Market 3");
+        // What has nothing to say leaves its room to the moves.
+        let got = labels(one_card(list(13), none("No price level is waiting"), none("Nothing is coming up"), r("Market", 1)));
+        assert_eq!((got.len(), got[12].as_str(), got[13].as_str()), (14, "Move 12", "Market 1"));
+        assert_eq!(labels(one_card(none("Your watchlists are empty"), none("No price level is waiting"), none("Nothing is coming up"), none("No prices yet"))), ["Your watchlists are empty"]);
     }
 
     /// What Window Dock asks of every view.
@@ -432,6 +483,7 @@ mod tests {
                 assert!((1..=40).contains(&r["label"].as_str().unwrap().chars().count()), "{r}");
                 assert!(r.get("value").is_none_or(|x| (1..=20).contains(&x.as_str().unwrap().chars().count())), "{r}");
                 assert!(r.get("level").is_none_or(|x| ["ok", "warn", "bad", "up", "down"].contains(&x.as_str().unwrap())), "{r}");
+                assert!(r.get("values").is_none_or(|x| (2..=200).contains(&x.as_array().unwrap().len())), "{r}");
                 assert!(r.get("share").is_none_or(|x| (0.0..=1.0).contains(&x.as_f64().unwrap())), "{r}");
             }
         }
@@ -454,6 +506,14 @@ mod tests {
             v
         };
         let ids = |v: &serde_json::Value| v["views"].as_array().unwrap().iter().map(|x| x["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        // The one card, until others are turned on.
+        let v = read();
+        assert_eq!(ids(&v), ["glance"]);
+        assert!(v["views"][0]["rows"].as_array().is_some_and(|r| !r.is_empty()));
+        for x in &VIEWS[1..] {
+            s.store().set_setting(&format!("{KEY}{}", x.id), "1").unwrap();
+        }
+        s.store().set_setting("dock_view_glance", "0").unwrap();
         // Nothing to show yet: each says so, none is left out.
         let v = read();
         assert_eq!(ids(&v), ["today", "levels", "next", "markets"]);
@@ -481,11 +541,16 @@ mod tests {
         // The change MarketMonitor itself shows.
         assert_eq!(s.store().quote("ZZZ59").unwrap().unwrap().change_pct().map(|c| format!("+{c:.2}%")).as_deref(), Some("+49.00%"));
 
+        s.store().set_setting("dock_view_glance", "1").unwrap();
+        let v = read();
+        assert_eq!((v["views"][0]["id"].as_str(), v["views"][0]["rows"].as_array().unwrap().len()), (Some("glance"), 14), "{v:#}");
+        s.store().set_setting("dock_view_glance", "0").unwrap();
+
         // A switch takes its view out; the others stay as they were.
-        assert!(is_switch("dock_view_levels") && !is_switch("dock_view_") && !is_switch("levels"));
+        assert_eq!(["dock_view_glance", "dock_view_levels", "dock_view_", "levels"].map(switch_default), [Some("1"), Some("0"), None, None]);
         s.store().set_setting("dock_view_levels", "0").unwrap();
         assert_eq!(ids(&read()), ["today", "next", "markets"]);
-        assert_eq!(s.dock_switches().iter().map(|x| x.on).collect::<Vec<_>>(), [true, false, true, true]);
+        assert_eq!(s.dock_switches().iter().map(|x| x.on).collect::<Vec<_>>(), [false, true, false, true, true]);
         f.close();
         let _ = std::fs::remove_dir_all(dir);
     }

@@ -477,6 +477,14 @@ function pane(code: string, title: string, id: string, tools = "", cls = "") {
   return `<section class="pane ${cls}" id="${id}"><header><span class="code">${code}</span><span class="title">${title}</span><span class="sp"></span>${tools}</header><div class="body"></div></section>`;
 }
 
+/** Says so in boxes that have nothing yet. What they show later goes over it. */
+function waitingBoxes(words: string, ids: string[]) {
+  for (const id of ids) {
+    const body = document.querySelector<HTMLElement>(`#${id} > .body`);
+    if (body && (!body.childElementCount || body.querySelector(":scope > .waits"))) body.innerHTML = `<div class="empty waits">${words}</div>`;
+  }
+}
+
 function renderWork(el: HTMLElement) {
   el.innerHTML = `<div class="work">
     <div class="col" style="grid-area:w">
@@ -528,6 +536,8 @@ function renderWork(el: HTMLElement) {
   </div>`;
 
   setupLayout(el.querySelector<HTMLElement>(".work")!);
+  // These wait for an answer, which can take some seconds while prices are being downloaded.
+  waitingBoxes("Loading…", ["p-movers", "p-cong", "p-read", "p-news", "p-fcast"]);
   $("#wl-add").onclick = () => addDialog();
   $("#wl-group").onclick = () => {
     const g = GROUP_NEXT[getGroup()];
@@ -924,7 +934,8 @@ async function renderMovers() {
   const syms = moversAll ? allWatched() : listSymbols();
   document.querySelector("#mv-set")!.textContent = moversAll ? "ALL LISTS" : "THIS LIST";
   if (!syms.length) { p.innerHTML = `<div class="empty">Movers appear once the watchlist has tickers.</div>`; return; }
-  const m: Movers = await api.movers(syms, 5);
+  let m: Movers;
+  try { m = await api.movers(syms, 5); } catch { p.innerHTML = `<div class="empty">Movers not available.</div>`; return; }
   const row = (q: Quote) => quoteRow(q.symbol, q.name ?? "");
   p.innerHTML = `<table class="t"><tbody>
     <tr class="grp"><td colspan="5">RISING ${m.rising} · FALLING ${m.falling}</td></tr>
@@ -1028,6 +1039,7 @@ async function loadSymbol(sym: string, fit: boolean) {
     setStatus(chart.bars.length ? `${sym} · ${chart.bars.length} bars of ${chart.bar_label}${chart.abroad ? ` in NZ dollars${chart.abroad.from ? ` (${firstRate(chart.abroad)})` : ""}` : chart.as_is ? ` · NZ$: ${chart.as_is}` : ""}` : `No prices found for ${sym}. Check the symbol (try SEARCH ${sym}).`);
   } catch (e) {
     setStatus(`Could not load ${sym}: ${e}`);
+    if (seq === loadSeq) waitingBoxes("Nothing to show: the chart could not be loaded.", ["p-read", "p-news", "p-fcast"]);
   }
 }
 

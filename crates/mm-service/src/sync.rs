@@ -19,7 +19,7 @@ use mm_core::tape::trading;
 use mm_core::trend::{self, TrendRead};
 use mm_core::Bar;
 use mm_sources::yahoo::{self, Interval, Span};
-use mm_sources::{stooq, SourceError};
+use mm_sources::{simplicity, stooq, SourceError};
 use mm_store::{Quote, Store};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -45,6 +45,8 @@ pub enum Need {
 
 /// How many requests run at once. Yahoo starts refusing above a handful.
 const PARALLEL: usize = 4;
+/// Seconds between questions about the price of a fund, which has one a day at most.
+const FUND_EVERY: i64 = 3 * 3600;
 /// Seconds between questions about a share that Yahoo no longer has.
 const NOT_LISTED_EVERY: i64 = 6 * 3600;
 
@@ -321,6 +323,7 @@ impl Service {
             .iter()
             .filter(|s| {
                 let every = if is_open(&exchange_of(s), now) { open_secs } else { closed_secs };
+                let every = if simplicity::fund_of(s).is_some() { every.max(FUND_EVERY) } else { every };
                 r.get(*s).is_none_or(|(t, listed)| now.timestamp() - t >= if *listed { every } else { NOT_LISTED_EVERY.max(every) })
             })
             .cloned()
@@ -333,7 +336,21 @@ impl Service {
     }
 
     pub async fn search(&self, query: &str) -> Result<Vec<yahoo::Found>> {
-        Ok(yahoo::search(&self.client, query).await?)
+        let mut found = simplicity::search(query);
+        match yahoo::search(&self.client, query).await {
+            Ok(more) => found.extend(more),
+            Err(e) if found.is_empty() => return Err(e.into()),
+            Err(_) => {}
+        }
+        Ok(found)
+    }
+
+    /// Prices from whoever has them: Simplicity for its own funds, Yahoo for all else.
+    async fn fetch_chart(&self, symbol: &str, interval: Interval, span: Span<'_>) -> Result<yahoo::Chart, SourceError> {
+        match simplicity::fund_of(symbol) {
+            Some(fund) => simplicity::fetch_chart(&self.client, fund, interval).await,
+            None => yahoo::fetch_chart(&self.client, symbol, interval, span).await,
+        }
     }
 
     /// Fetches fresh quotes (and today's 5-minute bars) for these symbols. A failure keeps the
@@ -342,7 +359,7 @@ impl Service {
         let now = Utc::now().timestamp();
         let results: Vec<(String, Result<yahoo::Chart, SourceError>)> = stream::iter(symbols.iter().cloned())
             .map(|s| async move {
-                let r = yahoo::fetch_chart(&self.client, &s, Interval::M5, Span::Range("1d")).await;
+                let r = self.fetch_chart(&s, Interval::M5, Span::Range("1d")).await;
                 (s, r)
             })
             .buffer_unordered(PARALLEL)
@@ -442,13 +459,13 @@ impl Service {
                 _ => Span::Range(full),
             };
             let mut whole = matches!(span, Span::Range(_));
-            let mut answer = yahoo::fetch_chart(&self.client, symbol, iv, span).await;
+            let mut answer = self.fetch_chart(symbol, iv, span).await;
             // Split since the history was saved: all of it is in the old prices, so get it again.
             let split = answer.as_ref().ok().and_then(|c| new_split(&c.splits, split_done));
             let renew = split.is_some() && !whole;
             if renew {
                 whole = true;
-                answer = yahoo::fetch_chart(&self.client, symbol, iv, Span::Range(full)).await;
+                answer = self.fetch_chart(symbol, iv, Span::Range(full)).await;
             }
             let complete = whole || fetched.is_some_and(|f| f.1);
             match answer {
@@ -738,6 +755,13 @@ mod tests {
         svc.refreshed.lock().unwrap().insert("ZZZQ".into(), (sat.timestamp() - 3600, false));
         svc.refreshed.lock().unwrap().insert("ZZZR".into(), (sat.timestamp() - 7 * 3600, false));
         assert_eq!(svc.due(&["ZZZQ".into(), "ZZZR".into()], sat, 30, 900), ["ZZZR"]);
+        // The prices of a fund come once a day, whether the market is open or not.
+        let monday = DateTime::parse_from_rfc3339("2026-12-21T00:00:00Z").unwrap().with_timezone(&Utc);
+        for now in [sat, monday] {
+            svc.refreshed.lock().unwrap().insert("NZ-SHARE.SIMP".into(), (now.timestamp() - 2 * 3600, true));
+            svc.refreshed.lock().unwrap().insert("HIGHGROWTH.SIMP".into(), (now.timestamp() - 4 * 3600, true));
+            assert_eq!(svc.due(&["NZ-SHARE.SIMP".into(), "HIGHGROWTH.SIMP".into()], now, 30, 900), ["HIGHGROWTH.SIMP"]);
+        }
     }
 
     /// Against the real Yahoo: `cargo test -p mm-service live_stopped -- --ignored --nocapture`.

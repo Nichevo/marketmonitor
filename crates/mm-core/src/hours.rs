@@ -97,7 +97,8 @@ pub fn exchange_of(symbol: &str) -> Exchange {
         return CRYPTO;
     }
     match s.rsplit_once('.').map(|(_, x)| x) {
-        Some("NZ") => NZX,
+        // Simplicity's funds have prices by date in New Zealand.
+        Some("NZ") | Some("SIMP") => NZX,
         Some("AX") => ASX,
         Some("L") => LSE,
         Some("DE") | Some("F") => XETRA,

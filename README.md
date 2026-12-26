@@ -113,6 +113,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   `%LOCALAPPDATA%\WindowDock\feeds\marketmonitor.json`, rewritten every 15 seconds and deleted on quitting.
 - **Prices for your other programs**: one that never goes online itself can leave a list of symbols in a
   folder on the PC and gets their closes and newest prices back in a file ([how](#prices-for-other-programs)).
+- **Simplicity's funds** (`SEARCH simplicity`): the unit prices of its 17 New Zealand funds since each began, with symbols of
+  their own such as `NZ-SHARE.SIMP` and `KS-GROWTH.SIMP`. A price comes a working day or two after its day.
 - **Command line**: type `NVDA 5Y`, `ADD FPH.NZ, 2330.TW`, `WL Chips`, `SEARCH fisher paykel`,
   `PIN`, `WALL`, `SCAN`, `CAL MAR`, `HELP`. Press `/` to jump to it.
 
@@ -259,6 +261,8 @@ set in Settings. Years a source stops giving are kept.
 - Yahoo Finance chart and search endpoints (unofficial, free, may be delayed or change).
   Quotes every 30 s for markets that are open, every 15 min for closed ones.
 - Stooq daily CSV as a fallback for US share history.
+- Simplicity's website for the unit prices of its own funds, which Yahoo doesn't have: one CSV for each fund, asked for
+  a few times a day at most. When a file isn't at its address any more, the page of the fund says where it is.
 - Calendar: Yahoo's economic calendar (27 economies: results, the figure before and its revision,
   five weeks ahead; twice a day, and every few minutes while a result is due. It keeps only the
   latest result of each release, so the app saves them all), ForexFactory's weekly calendar
@@ -303,7 +307,7 @@ cargo test --workspace
 | Path | What |
 | --- | --- |
 | `crates/mm-core` | Pure calculations: bars, indicators, trend read, long view, symbols, market hours, calendar merge |
-| `crates/mm-sources` | Yahoo, Stooq, calendar feeds and Newsdesk: URL building and parsing (tested on made-up answers) plus fetching |
+| `crates/mm-sources` | Yahoo, Stooq, Simplicity, calendar feeds and Newsdesk: URL building and parsing (tested on made-up answers) plus fetching |
 | `crates/mm-store` | The SQLite store: bars, quotes, watchlists, pins, settings, and its backups |
 | `crates/mm-service` | Sync (quotes, history top-ups), chart ranges, scanner, alerts |
 | `app/src-tauri` | Desktop shell: window, tray, pinned panel, poller, commands |

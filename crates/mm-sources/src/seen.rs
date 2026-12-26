@@ -38,12 +38,13 @@ pub const WEBSITES: Source = source("Company websites", "Annual reports of New Z
 pub const LISTS: Source = source("GitHub lists", "Members of the S&P 500 and of Congress", false, false);
 pub const VERSIONS: Source = source("GitHub versions", "New versions of MarketMonitor", false, false);
 pub const STOOQ: Source = source("Stooq", "US daily prices, when Yahoo has none", true, false);
+pub const SIMPLICITY: Source = source("Simplicity", "Unit prices of its funds", false, false);
 pub const NEWSDESK: Source = source("Newsdesk", "News stories", true, true);
 pub const WORLDMODEL: Source = source("Worldmodel", "Economy figures and central banks", true, true);
 pub const OLLAMA: Source = source("Ollama", "The model that reads company reports", true, true);
 
-pub const ALL: [&Source; 22] = [
-    &YAHOO_PRICES, &YAHOO_COMPANIES, &YAHOO_MARKETS, &YAHOO_CALENDAR, &FOREXFACTORY, &INTEREST, &HOLIDAYS, &FRED, &IMF, &SEC, &HOUSE, &SENATE, &NZX, &ASX, &ASIC, &WEBSITES, &LISTS, &VERSIONS, &STOOQ, &NEWSDESK,
+pub const ALL: [&Source; 23] = [
+    &YAHOO_PRICES, &YAHOO_COMPANIES, &YAHOO_MARKETS, &YAHOO_CALENDAR, &FOREXFACTORY, &INTEREST, &HOLIDAYS, &FRED, &IMF, &SEC, &HOUSE, &SENATE, &NZX, &ASX, &ASIC, &WEBSITES, &LISTS, &VERSIONS, &STOOQ, &SIMPLICITY, &NEWSDESK,
     &WORLDMODEL, &OLLAMA,
 ];
 

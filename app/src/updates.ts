@@ -29,7 +29,7 @@ export async function watchUpdates(b: HTMLButtonElement, open: () => void, statu
   });
   const v = await api.updates();
   drawButton(b, v);
-  if (v.ran.before && Date.now() / 1000 - v.ran.since < 300) status(`This is now version ${v.ran.now}. What is new is at the end of Settings`);
+  if (v.ran.before && Date.now() / 1000 - v.ran.since < 300) status(`This is now version ${v.ran.now}. Type UPDATE to see what is new`);
 }
 
 const list = (all: NewVersion[]) => `<ul class="up-new">${all.slice(0, 12).map((r) => `<li>${esc(r.what || `Version ${r.version}`)} <span class="muted">${esc(r.version)}, ${day(r.at)}</span></li>`).join("")}</ul>`;

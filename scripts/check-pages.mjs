@@ -192,6 +192,21 @@ async function demo() {
     await page.waitForTimeout(2500);
     await hurry(page, all.filter((_, i) => i % 2 === k));
   })());
+  // UPDATE and BACKUP go to their box in Settings, before and after the slow answers are in.
+  for (const [w, h] of [[1440, 900], [1000, 700]]) jobs.push((async () => {
+    const page = await open(w, h, "?slow=500");
+    // The workspace opens at the end of starting up, over anything typed before that.
+    await page.waitForSelector("#view .work");
+    for (const [word, id] of [["UPDATE", "#updates"], ["BACKUP", "#backups"]]) {
+      await page.fill("#cmd", word);
+      await page.press("#cmd", "Enter");
+      for (const [wait, when] of [[150, "at once"], [1200, "once filled in"]]) {
+        await page.waitForTimeout(wait);
+        const off = await page.evaluate((i) => { const b = document.querySelector(i); return b ? Math.round(b.getBoundingClientRect().top - b.closest(".body").getBoundingClientRect().top) : null; }, id);
+        if (off == null || off < -1 || off > 40) note(`${word} (${w}x${h})`, [`its box is not at the top of the page ${when} (${off} px down)`]);
+      }
+    }
+  })());
   // The side panel and the ticker are windows of their own.
   for (const [hash, w, h] of [["#pinned", 380, 900], ["#strip", 1440, 60]]) jobs.push((async () => {
     const page = await open(w, h, hash), errors = [];

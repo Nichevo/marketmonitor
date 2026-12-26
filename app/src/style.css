@@ -164,7 +164,12 @@ td.spark { width: 70px; padding: 0 4px !important; }
 /* ── Full-screen views ───────────────────────────────── */
 .view-in { display: grid; min-width: 0; min-height: 0; }
 .full { padding: 4px; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 4px; }
-.settings { padding: 10px 14px; line-height: 2; max-width: 820px; }
+.settings { padding: 10px 14px; line-height: 2; }
+/* One column, or two side by side where there is room. */
+.set-cols { display: grid; gap: 0 8px; grid-template-columns: minmax(0, 820px); }
+@media (min-width: 1200px) { .set-cols { grid-template-columns: repeat(2, minmax(0, 820px)); } }
+.settings .box.asked { animation: set-asked 2.5s ease-out; }
+@keyframes set-asked { 0%, 40% { border-color: var(--navy); box-shadow: 0 0 0 2px var(--navy); } }
 .settings label { display: flex; gap: 10px; align-items: center; }
 .settings input[type="number"] { width: 80px; }
 .settings .box { border: 1px solid var(--line); background: var(--panel); padding: 8px 12px; margin-bottom: 8px; }
@@ -199,6 +204,7 @@ td.spark { width: 70px; padding: 0 4px !important; }
 .bk-note.bad { background: var(--down-bg); }
 .bk-dir { overflow-wrap: anywhere; line-height: 1.4; }
 .bk-list { max-height: 262px; overflow: auto; margin-top: 4px; line-height: 1.5; border-top: 1px solid var(--line2); }
+.bk-list .t :is(th, td) { padding-left: 2px; padding-right: 2px; }
 .settings label .tool { flex: none; }
 .help { padding: 10px 14px; line-height: 1.7; overflow: auto; }
 .help code { background: var(--line2); padding: 0 4px; }

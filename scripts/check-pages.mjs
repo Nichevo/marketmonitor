@@ -24,8 +24,9 @@ const PORT = 9333;
 /** Commands beside the menu's: the same pages for other shares, countries and periods. */
 const MORE = ["NVDA 1D", "NVDA MAX", "^NZ50 5Y", "NZDUSD=X", "DES FPH.NZ", "DEEP ALL", "ECON US", "ECON CN", "CAL 2027-03", "MKT S&P 500", "HEAT NZX 50", "FIND NZX, yield > 5", "FORECAST", "G2 NVDA"];
 
-/** Runs in the page. Says what is wrong with what is on screen. */
-function faults() {
+/** Runs in the page. Says what is wrong with what is on screen. `quick`: every answer is there at
+ *  once, so nothing may still be waiting for one. */
+function faults(quick) {
   const out = [], view = document.querySelector("#view"), box = view?.getBoundingClientRect();
   const say = (s) => out.push(s);
   if (!view?.firstElementChild) return ["nothing in the window"];
@@ -47,6 +48,7 @@ function faults() {
     let any = false;
     for (let y = q.t + 4; y < q.b && !any; y += 7) for (let x = q.l + 4; x < q.r && !any; x += 7) any = seen(x, y);
     if (!any) say(`nothing to see in "${name(p)}"`);
+    if (quick && body.querySelector(":scope > .waits")) say(`still loading "${name(p)}"`);
   }
   for (const e of view.querySelectorAll("svg, canvas")) {
     const r = e.getBoundingClientRect(), own = (k) => Number(/^\d+$/.test(e.getAttribute(k) ?? "") && e.tagName !== "CANVAS" ? e.getAttribute(k) : 0);
@@ -99,7 +101,7 @@ async function walk(page, list, tag, wait) {
       await page.press("#cmd", "Enter");
     }
     await page.waitForTimeout(wait);
-    const found = [...(await page.evaluate(faults)), ...errors.splice(0)];
+    const found = [...(await page.evaluate(faults, tag !== "app")), ...errors.splice(0)];
     opened++;
     note(`${name} (${tag})`, found);
     if (found.length) await page.screenshot({ path: `${SHOTS}/${tag}-${name.replace(/\W+/g, "-")}.png` });
@@ -164,6 +166,9 @@ async function demo() {
   const browser = await chromium.launch(process.env.CHROMIUM ? { executablePath: process.env.CHROMIUM } : { channel: "chrome" });
   const open = async (width, height, hash = "") => {
     const page = await (await browser.newContext({ viewport: { width, height } })).newPage();
+    // The demo's side panel is a window of its own, which takes the next key press away from this
+    // one when it opens late. It is looked at by itself, below.
+    await page.addInitScript(() => { window.open = () => null; });
     await page.goto(url + hash);
     return page;
   };

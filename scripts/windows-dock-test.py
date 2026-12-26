@@ -194,6 +194,7 @@ try:
     check("there are four, best first", bool(until(lambda: [v["id"] for v in views()] == ["today", "levels", "next", "markets"], 15)), [v["id"] for v in views()])
     check("the levels say when none is set", rows("levels") == [{"label": "No price level is waiting"}], rows("levels"))
     check("the calendar has something coming", len(rows("next")) > 1, rows("next"))
+    check("rate decisions are among it", any("rate decision" in r["label"] for r in rows("next")), len(rows("next")))
     u.ShowWindow(main, SW_MINIMIZE)
     until(lambda: u.IsIconic(main), 5)
     call("add_alert", text="ZZZQTEST.NZ > 110")
@@ -209,6 +210,7 @@ try:
     check("a switch takes its view out", bool(until(lambda: [v["id"] for v in views()] == ["today", "levels", "markets"], 8)), [v["id"] for v in views()])
     call("set_setting", key="dock_view_next", value="1")
     check("and brings it back in its place", bool(until(lambda: len(views()) == 4 and views()[2]["id"] == "next", 8)), [v["id"] for v in views()])
+    check("still so once the calendar is downloaded", any("rate decision" in r["label"] for r in rows("next")), rows("next"))
     print("       " + json.dumps(views(), ensure_ascii=True), flush=True)
 
     for how, away in [("minimised", lambda: u.ShowWindow(main, SW_MINIMIZE)), ("in the tray", lambda: u.PostMessageW(main, WM_CLOSE, 0, 0))]:

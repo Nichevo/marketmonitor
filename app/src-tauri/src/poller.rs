@@ -21,6 +21,7 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     keep("history", &app, &st, history_loop);
     keep("mentioned", &app, &st, mentioned_loop);
     keep("handouts", &app, &st, handouts_loop);
+    keep("dock", &app, &st, dock_loop);
     keep("economy", &app, &st, economy_loop);
     keep("congress", &app, &st, congress_loop);
     keep("announced", &app, &st, announced_loop);
@@ -316,6 +317,16 @@ async fn quotes_loop(app: AppHandle, st: Arc<AppState>) {
                 st.svc.forget_refresh_times();
             }
         }
+    }
+}
+
+/// Window Dock's views, from what is saved. Apart from the prices, so that a slow answer from
+/// Yahoo doesn't hold them up.
+async fn dock_loop(_: AppHandle, st: Arc<AppState>) {
+    loop {
+        let s = st.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || s.show_views()).await;
+        rest(&st, "dock", 3).await;
     }
 }
 

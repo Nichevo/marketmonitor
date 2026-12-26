@@ -1,4 +1,4 @@
-//! What Window Dock shows of MarketMonitor: price alerts as a red dot, and a few chosen prices.
+//! What Window Dock shows of MarketMonitor: price alerts as a red dot, a few chosen prices, and views for its card.
 //! One small JSON file, rewritten when they change and every [`BEAT`] so the dock can tell the app is alive, and deleted on quitting.
 //!
 //! The file is written on a thread of its own, so a slow disk or a reader holding the file never
@@ -6,6 +6,7 @@
 
 use crate::alerts::DockAlert;
 use crate::dockprices::Number;
+use crate::dockviews::View;
 use chrono::Utc;
 use serde::Serialize;
 use std::io;
@@ -15,7 +16,7 @@ use std::time::{Duration, Instant};
 
 /// Window Dock looks for a new file at least every 20 seconds.
 const BEAT: Duration = Duration::from_secs(15);
-/// The least time between writes for new prices. An alert doesn't wait.
+/// The least time between writes for new prices and views. An alert doesn't wait.
 const GAP: Duration = Duration::from_secs(5);
 /// After a failed write (the dock was reading the file).
 const RETRY: Duration = Duration::from_secs(1);
@@ -30,6 +31,7 @@ struct File<'a> {
     open: &'a str,
     numbers: Vec<Number>,
     alerts: Vec<DockAlert>,
+    views: Vec<View>,
 }
 
 #[derive(Default)]
@@ -37,7 +39,8 @@ struct State {
     /// Newest first, with when each came.
     alerts: Vec<(i64, DockAlert)>,
     numbers: Vec<Number>,
-    /// Prices to write once [`GAP`] is over.
+    views: Vec<View>,
+    /// Prices or views to write once [`GAP`] is over.
     moved: bool,
     changed: bool,
     closed: bool,
@@ -102,6 +105,16 @@ impl Feed {
         }
     }
 
+    /// Offers these views from now on.
+    pub fn show_views(&self, views: Vec<View>) {
+        let mut s = lock(&self.state);
+        if s.views != views {
+            s.views = views;
+            s.moved = true;
+            self.wake.notify_all();
+        }
+    }
+
     /// The main window was opened: nothing is unseen any more.
     pub fn seen(&self) {
         if !lock(&self.state).alerts.is_empty() {
@@ -110,10 +123,15 @@ impl Feed {
     }
 
     /// Writes the file beside its place, then swaps it in, so a reader never sees half of one.
-    fn write(&self, now: i64) -> io::Result<()> {
+    /// Does nothing on a PC without Window Dock.
+    pub(crate) fn write(&self, now: i64) -> io::Result<()> {
         let Some(path) = &self.path else { return Ok(()) };
+        let Some(dir) = path.parent() else { return Ok(()) };
+        if !dir.parent().is_some_and(Path::is_dir) {
+            return Ok(());
+        }
         let _one = lock(&self.io);
-        let (alerts, numbers) = {
+        let (alerts, numbers, views) = {
             let mut s = lock(&self.state);
             if s.closed {
                 return Ok(());
@@ -121,12 +139,10 @@ impl Feed {
             s.changed = false;
             s.moved = false;
             s.alerts.retain(|(at, _)| now - at < KEEP_SECS);
-            (s.alerts.iter().map(|(_, a)| a.clone()).collect(), s.numbers.clone())
+            (s.alerts.iter().map(|(_, a)| a.clone()).collect(), s.numbers.clone(), s.views.clone())
         };
-        let json = serde_json::to_vec_pretty(&File { app: "MarketMonitor", pid: std::process::id(), open: &self.open, numbers, alerts })?;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
+        let json = serde_json::to_vec_pretty(&File { app: "MarketMonitor", pid: std::process::id(), open: &self.open, numbers, alerts, views })?;
+        std::fs::create_dir_all(dir)?;
         let tmp = path.with_extension("json.tmp");
         std::fs::write(&tmp, json)?;
         std::fs::rename(&tmp, path)
@@ -180,10 +196,11 @@ mod tests {
         DockAlert { id: id.into(), title: format!("{id} up 5.2% today"), detail: "Now 105.20, was 100.00 at the last close.".into() }
     }
 
-    /// A feed in an empty folder that doesn't exist yet.
+    /// A feed in an empty folder, as Window Dock's is before anything was written.
     fn feed(name: &str) -> (Feed, PathBuf) {
         let dir = std::env::temp_dir().join(format!("mm-dock-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("feeds").join("marketmonitor.json");
         (Feed::new(Some(path.clone()), "C:\\Some where\\marketmonitor.exe".into()), path)
     }
@@ -201,7 +218,7 @@ mod tests {
         let (f, path) = feed("shape");
         let now = Utc::now().timestamp();
         f.write(now).unwrap();
-        assert_eq!(read(&path), serde_json::json!({ "app": "MarketMonitor", "pid": std::process::id(), "open": "C:\\Some where\\marketmonitor.exe", "numbers": [], "alerts": [] }));
+        assert_eq!(read(&path), serde_json::json!({ "app": "MarketMonitor", "pid": std::process::id(), "open": "C:\\Some where\\marketmonitor.exe", "numbers": [], "alerts": [], "views": [] }));
         f.add(vec![a("ZZZQ")]);
         f.write(now).unwrap();
         assert_eq!(read(&path)["alerts"][0], serde_json::json!({ "id": "ZZZQ", "title": "ZZZQ up 5.2% today", "detail": "Now 105.20, was 100.00 at the last close." }));
@@ -275,6 +292,21 @@ mod tests {
         f.close();
         t.join().unwrap();
         let _ = std::fs::remove_dir_all(path.parent().unwrap().parent().unwrap());
+    }
+
+    #[test]
+    fn without_window_dock_nothing_is_made() {
+        let (f, path) = feed("none");
+        let dock = path.parent().unwrap().parent().unwrap();
+        std::fs::remove_dir_all(dock).unwrap();
+        f.write(0).unwrap();
+        assert!(!dock.exists());
+        // Installed later, it gets the file.
+        std::fs::create_dir_all(dock).unwrap();
+        f.write(0).unwrap();
+        assert!(path.is_file());
+        f.close();
+        let _ = std::fs::remove_dir_all(dock);
     }
 
     #[test]

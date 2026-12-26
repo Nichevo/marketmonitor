@@ -77,6 +77,8 @@ pub struct Service {
     opened: Mutex<Vec<String>>,
     /// Saved weekly forecasts beside what happened, reused until a share's prices change.
     pub(crate) weeks: Mutex<crate::ahead::RowCache>,
+    /// The coming dates shown on Window Dock, put together once a minute.
+    pub(crate) dates: Mutex<Option<crate::dockviews::Dates>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -234,7 +236,7 @@ impl Service {
     }
 
     pub fn with_store(store: Store, home: PathBuf) -> Self {
-        Self { store: Mutex::new(store), client: mm_sources::client(), home, waiting: Mutex::new(Vec::new()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), upkeep: Default::default(), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()), holdings_lock: tokio::sync::Mutex::new(()), downloading: Mutex::new(HashMap::new()), opened: Mutex::new(Vec::new()), weeks: Default::default() }
+        Self { store: Mutex::new(store), client: mm_sources::client(), home, waiting: Mutex::new(Vec::new()), refreshed: Mutex::new(HashMap::new()), session: Mutex::new(None), upkeep: Default::default(), problems: Mutex::new(Default::default()), after: Mutex::new(None), corr: Mutex::new(None), markets: tokio::sync::Mutex::new(()), holdings_lock: tokio::sync::Mutex::new(()), downloading: Mutex::new(HashMap::new()), opened: Mutex::new(Vec::new()), weeks: Default::default(), dates: Mutex::new(None) }
     }
 
     /// The store, for the window's simple reads and writes. Never hold it across an await.

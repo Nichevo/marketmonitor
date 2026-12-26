@@ -23,6 +23,9 @@ export interface Quote {
 /** One thing in the ticker; `open` is set for share market indexes only. */
 export interface TapeItem { symbol: string; open: boolean | null }
 
+/** A view offered to Window Dock, and the setting that turns it on. */
+export interface DockSwitch { key: string; name: string; what: string; on: boolean }
+
 export interface Item { id: number; symbol: string; label: string }
 export interface Watchlist { id: number; name: string; items: Item[] }
 export interface Pin { id: number; kind: string; symbol: string; range: string }

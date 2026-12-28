@@ -117,6 +117,24 @@ def seed_bars(symbol):
     return f"{time.strftime('%a', day)} {day.tm_mday} {time.strftime('%b', day)}"
 
 
+MAIN = {"NZX 50": "^NZ50", "ASX 200": "^AXJO", "Nikkei 225": "^N225", "Hang Seng": "^HSI", "DAX": "^GDAXI", "FTSE 100": "^FTSE", "S&P 500": "^GSPC", "Nasdaq": "^IXIC", "Dow Jones": "^DJI"}
+
+
+def just_opened(row):
+    """Whether a market's saved prices of today are all from one quarter of an hour. A small line
+    has a price each quarter, so for the first minutes of trading there is nothing to draw."""
+    c = sqlite3.connect(os.path.join(home, "data", "marketmonitor.db"), timeout=20)
+    times = [t for (t,) in c.execute("SELECT t FROM bars WHERE symbol = ? AND interval = '5m' ORDER BY t DESC LIMIT 200", (MAIN.get(row["label"].rsplit(",", 1)[0]),))]
+    c.close()
+    # Back to where the market was shut: longer than any lunch break.
+    today = times[:1]
+    for t in times[1:]:
+        if today[-1] - t > 3 * 3600:
+            break
+        today.append(t)
+    return len({t // 900 for t in today}) == 1
+
+
 def alerts():
     return (read() or {}).get("alerts", [])
 
@@ -217,7 +235,9 @@ try:
     print("-- views")
     check("there is one card with everything", bool(until(lambda: [v["id"] for v in views()] == ["glance"], 15)) and len(rows("glance")) > 3, rows("glance"))
     if live:
-        check("the markets on it have a small line", bool(until(lambda: len([r for r in rows("glance") if len(r.get("values", [])) > 1]) == 3, 30)), [(r["label"], len(r.get("values", []))) for r in rows("glance")])
+        boards = lambda: [r for r in rows("glance") if r["label"].endswith((", open", ", closed"))]
+        lined = lambda: len(boards()) == 3 and all(len(r.get("values", [])) > 1 or just_opened(r) for r in boards())
+        check("the markets on it have a small line, unless they have only just opened", bool(until(lined, 30)), [(r["label"], len(r.get("values", [])), just_opened(r)) for r in boards()])
     for v in ["today", "levels", "next", "markets"]:
         call("set_setting", key=f"dock_view_{v}", value="1")
     call("set_setting", key="dock_view_glance", value="0")

@@ -279,6 +279,19 @@ pub async fn crowd(st: St<'_>) -> Res<mm_service::crowd::CrowdView> {
     Ok(st.svc.crowd_view())
 }
 
+/// The few things most worth a look now.
+#[tauri::command]
+pub async fn highlights(st: St<'_>) -> Res<mm_service::highlights::HighlightsView> {
+    Ok(st.svc.highlights_view().await)
+}
+
+/// Ticks highlights off, or takes the tick away.
+#[tauri::command]
+pub async fn tick_highlights(st: St<'_>, ids: Vec<String>, done: bool) -> Res<()> {
+    st.svc.tick_highlights(&ids, done);
+    Ok(())
+}
+
 /// The "what happened next" page: what shares did after each kind of event.
 #[tauri::command]
 pub async fn after(st: St<'_>, query: mm_service::after::AfterQuery) -> Res<mm_service::after::AfterView> {

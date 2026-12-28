@@ -74,6 +74,21 @@ let redraw: (() => void) | null = null;
 export const refreshWho = () => redraw?.();
 let seq = 0;
 
+/** The market to open the page on, and whose bets: "WHO GOLD", "WHO GOLD SMALL". */
+let asked = "";
+export const whoOn = (typed: string) => { asked = typed.trim().toUpperCase(); };
+
+function answer(rows: FuturesRow[]) {
+  const words = asked.split(/\s+/).filter(Boolean), said = ["BIG", "HEDGE", "BANKS", "SMALL"].find((w) => words.length > 1 && w === words[words.length - 1]);
+  const name = (said ? words.slice(0, -1) : words).join(" ");
+  asked = "";
+  const r = name && (rows.find((x) => x.name.toUpperCase() === name) ?? rows.find((x) => ` ${x.name.toUpperCase()}`.includes(` ${name}`)));
+  if (!r) return;
+  F.code = r.code;
+  const g = said ? r.groups.findIndex((x) => (HEADS[x] ?? "").startsWith(said)) : -1;
+  if (g >= 0) F.group = g;
+}
+
 export async function renderWho(el: HTMLElement, hooks: Hooks) {
   el.innerHTML = `<div class="cg-page wb-page"><div class="cg-bar"><span class="code">WB</span><b>WHO'S BUYING</b><span class="wb-far"></span></div>
     <div class="wb-cols"><section class="pane wb-list"><div class="body"><div class="empty">Loading…</div></div></section>
@@ -127,6 +142,7 @@ export async function renderWho(el: HTMLElement, hooks: Hooks) {
       return;
     }
     el.querySelector<HTMLElement>(".wb-one")!.hidden = false;
+    answer(v.rows);
     if (!v.rows.some((r) => r.code === F.code)) F.code = v.rows[0].code;
     body.innerHTML = table(v);
     q(".wb-far").innerHTML = unusual(v);

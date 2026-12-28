@@ -285,6 +285,11 @@ impl Service {
         }
     }
 
+    /// Sources that have failed since before `then`: name, what they give, and since when.
+    pub(crate) fn silent_sources(&self, then: i64) -> Vec<(&'static str, &'static str, i64)> {
+        source_rows().into_iter().filter(|r| !r.local && r.state == State::Failing).filter_map(|r| Some((r.name, r.what, r.seen.since.filter(|t| *t < then)?))).collect()
+    }
+
     pub fn upkeep_view(&self) -> UpkeepView {
         let jobs = self.upkeep.jobs.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let row = |(name, what): &(&'static str, &'static str)| {

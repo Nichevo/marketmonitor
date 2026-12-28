@@ -14,6 +14,7 @@ use chrono::{DateTime, Datelike, Duration, NaiveDate, Utc, Weekday};
 use futures::stream::{self, StreamExt};
 use mm_core::calendar::{nz_date, Kind};
 use mm_core::hours::day_start;
+use mm_core::highlights::called;
 use mm_core::holdings::{causes, mix, path, together, unit, Causes, Closes, Held, Item, Leg, Mix, Row, HOME};
 use mm_core::market::{period_index, period_starts, start_closes, PERIODS};
 use mm_core::moves::beta;
@@ -67,6 +68,17 @@ pub struct Line {
     /// The index it is compared with, and how closely it follows it.
     pub market: String,
     pub beta: Option<f64>,
+}
+
+/// The last day of everything held together, in percent.
+pub(crate) struct MyDay {
+    /// When the latest price is from.
+    pub at: i64,
+    /// Counted in NZ dollars, like the S&P 500's.
+    pub change: f64,
+    pub sp500: Option<f64>,
+    /// The share that did the most of it, with its own change.
+    pub most: Option<(String, f64)>,
 }
 
 #[derive(Debug, Clone, Default, Serialize)]
@@ -362,6 +374,30 @@ impl Service {
         v.note = note;
         v.rows = rows;
         Ok(v)
+    }
+
+    pub(crate) fn my_day(&self, prices: &Prices) -> Option<MyDay> {
+        let held = together(&self.holdings()?.1);
+        let lines: Vec<Line> = held.iter().map(|h| line(h, prices, &HashMap::new(), None, 0)).collect();
+        let total: Causes = lines.iter().filter_map(|l| l.causes).sum();
+        if total.before <= 0.0 {
+            return None;
+        }
+        let most = lines.iter().filter_map(|l| Some((l, l.causes?.add * total.add.signum()))).max_by(|a, b| a.1.total_cmp(&b.1)).and_then(|(l, _)| Some((called(&l.name), l.change? * 100.0)));
+        Some(MyDay {
+            at: held.iter().filter_map(|h| prices.get(&h.ticker)?.q.time).max()?,
+            change: total.add / total.before * 100.0,
+            most: most.filter(|_| lines.len() > 1),
+            sp500: index_home(prices, SP500, "USD", 0).map(|x| x * 100.0),
+        })
+    }
+
+    /// How the shares held are spread, and the limits for one company and for a group.
+    pub(crate) fn my_mix(&self, prices: &Prices) -> (Mix, f64, f64) {
+        let (company, group) = (self.limit("limit_company", 10.0), self.limit("limit_group", 25.0));
+        let rows = self.holdings().map(|h| h.1).unwrap_or_default();
+        let lines: Vec<Line> = together(&rows).iter().map(|h| line(h, prices, &HashMap::new(), None, 0)).collect();
+        (mix(&items(&rows, &lines, false), company, group), company, group)
     }
 
     /// What happened to the companies held over a period, newest first, and what is coming up in

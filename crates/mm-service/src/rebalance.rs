@@ -6,6 +6,7 @@ use anyhow::Result;
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use mm_core::bars::trading_day;
 use mm_core::calendar::{nz_date, Event};
+use mm_core::highlights::{leaning, Found};
 use mm_core::rebalance::{self as rules, Lean, Record, Side, Study, What};
 use mm_core::Bar;
 use serde::Serialize;
@@ -91,6 +92,16 @@ impl Service {
             }
         }
         out
+    }
+
+    /// The Highlights page's line about balanced funds, in a month's last days.
+    pub(crate) fn month_end_lean(&self, now: DateTime<Utc>) -> Option<Found> {
+        let (lean, record) = self.leaning(now);
+        let l = lean.filter(|l| l.side != Side::Little)?;
+        // Counted from the last close, and only while the month isn't over.
+        let (end, left) = rules::month_left(date_of(l.day));
+        let past = record.as_ref().and_then(|r| r.thirds.iter().find(|t| t.side == l.side));
+        leaning(&l, end, left, past, record.as_ref().map_or(0.0, |r| r.usual)).filter(|_| ny_today(now) <= end)
     }
 
     pub async fn rebalance_view(&self) -> Result<RebalanceView> {

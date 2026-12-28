@@ -3,6 +3,7 @@
 
 import { COUNTRIES_SHAPES } from "./worldmap";
 import { demoCrowd, demoMarketPositions, demoPositions, demoRebalance, fundDays } from "./mockcrowd";
+import { demoHighlights, demoTick } from "./mockhighlights";
 import type { DockPreview, Backup, UpkeepView, UpdateView, DeepList, DeepUnit, DeepView, Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 
 const MARKETS = [
@@ -419,6 +420,8 @@ async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "positions": return demoPositions();
     case "market_positions": return demoMarketPositions(a.code);
     case "crowd": return demoCrowd();
+    case "highlights": return demoHighlights();
+    case "tick_highlights": return demoTick(a.ids, a.done);
     case "share_short": return demoShort(a.symbol);
     case "announcements": {
       const { scope, symbol, least, days, words } = a.query, order = ["routine", "news", "sensitive"], mine = [...new Set(watch.flatMap((w) => w.items.map((i) => i.symbol)))];

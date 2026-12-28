@@ -92,6 +92,12 @@ let redraw: (() => void) | null = null;
 /** New figures have come. */
 export const refreshCrowd = () => redraw?.();
 
+/** The measure to open the page on: "CROWD VIX". */
+export function crowdOn(typed: string) {
+  const m = ALL.find((x) => x.key.toUpperCase() === typed.trim().toUpperCase());
+  if (m) F.key = m.key;
+}
+
 export async function renderCrowd(el: HTMLElement, hooks: Hooks) {
   el.innerHTML = `<div class="cg-page cw-page"><div class="cg-bar"><span class="code">CW</span><b>THE CROWD</b><span class="cw-short"></span></div>
     <div class="cw-cols"><section class="pane cw-list"><div class="body"><div class="empty">Loading…</div></div></section>

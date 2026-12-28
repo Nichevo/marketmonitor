@@ -1,7 +1,7 @@
 // Calls into the Rust side. Opened in a plain browser (npm run dev), the screens use made-up
 // demo data from mock.ts instead, so the layout can be worked on without the desktop app.
 
-import type { RebalanceView, PositionsView, FuturesFull, CrowdView, DockPreview, DockSwitch, ShareShort, ShortView, Announced, AnnounceQuery, AnnounceView, BackupsView, UpdateView, Startup, Light, UpkeepView, Restored, ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, ReadTrades, ReturnsView, Trade, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, ReleaseHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
+import type { HighlightsView, RebalanceView, PositionsView, FuturesFull, CrowdView, DockPreview, DockSwitch, ShareShort, ShortView, Announced, AnnounceQuery, AnnounceView, BackupsView, UpdateView, Startup, Light, UpkeepView, Restored, ChartForecast, ForecastScores, DeepList, DeepView, HoldingRow, ReadTrades, ReturnsView, Trade, SharesEvents, SharesView, AlertPrefs, AlertsView, WhyView, PeersView, PeopleView, MoveView, HealthRow, HealthView, RotationView, RaceView, DaysView, WorldView, FindView, Alert, Analysis, AppInfo, CalEvent, CalMonth, ChartData, CompanyPage, ReportAnswer, ReportDetail, ReportModels, ReportRow, EconHistory, ReleaseHistory, EconomyPage, EconBrief, CompareRow, BanksPage, Found, Movers, News, NewsFeed, Pin, Quote, TapeItem, ScanRow, Watchlist, Forecast, ForecastInputs, WatchInfo, CongressQuery, CongressView, AfterQuery, AfterView, RegimeRead, CorrQuery, CorrView, MixQuery, MixView, VsView, GridRow, MarketName, MarketView, PrivateView } from "./types";
 import * as mock from "./mock";
 
 export const inTauri = typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
@@ -56,6 +56,8 @@ export const api = {
   positions: () => call<PositionsView>("positions"),
   marketPositions: (code: string) => call<FuturesFull>("market_positions", { code }),
   crowd: () => call<CrowdView>("crowd"),
+  highlights: () => call<HighlightsView>("highlights"),
+  tickHighlights: (ids: string[], done: boolean) => call<void>("tick_highlights", { ids, done }),
   congress: (query: CongressQuery) => call<CongressView>("congress", { query }),
   after: (query: AfterQuery) => call<AfterView>("after", { query }),
   regimes: () => call<RegimeRead[]>("regimes"),

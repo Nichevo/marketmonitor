@@ -9,8 +9,9 @@ import { destroyEconomy, renderEconomy } from "./economy";
 import { renderCompany } from "./company";
 import { refreshShorts, renderShorts, shortChip, shortFor } from "./shorts";
 import { renderRebalance } from "./rebalance";
-import { refreshWho, renderWho } from "./who";
-import { refreshCrowd, renderCrowd } from "./crowd";
+import { refreshWho, renderWho, whoOn } from "./who";
+import { crowdOn, refreshCrowd, renderCrowd } from "./crowd";
+import { renderHighlights } from "./highlights";
 import { announcedFor, refreshAnnounced, renderAnnounced } from "./announced";
 import { renderCongress, renderCongressBox } from "./congress";
 import { renderAfter } from "./after";
@@ -41,7 +42,7 @@ import { F, loadForecast, mountForecast, newShare, renderAccuracy, renderForecas
 import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, setYearBars, sortValue, sorted, yearBars, yearWords } from "./watchcols";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | "upkeep" | "dock" | "ann" | "short" | "rebal" | "who" | "crowd" | MarketPage | DigPage;
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | "upkeep" | "dock" | "ann" | "short" | "rebal" | "who" | "crowd" | "today" | MarketPage | DigPage;
 
 const S = {
   info: null as AppInfo | null,
@@ -140,6 +141,7 @@ const FKEYS: [string, string, () => void][] = [
   ["WHY", "Why it moved", () => openDig("", "why")],
   ["ALERT", "Alerts", () => show("alerts")],
   ["MINE", "My shares", () => show("mine")],
+  ["TODAY", "Highlights", () => show("today")],
 ];
 
 export async function startTerminal(root: HTMLElement) {
@@ -419,7 +421,7 @@ const showUpdates = () => void showSetting("#updates");
  *  index, the share last looked into. */
 function openScreens() {
   closeMenu();
-  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", dock: "DOCK", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: P.view === "bought" ? "RETURNS" : "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN", short: "SHORT", rebal: "REBAL", who: "WHO", crowd: "CROWD" };
+  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", dock: "DOCK", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: P.view === "bought" ? "RETURNS" : "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN", short: "SHORT", rebal: "REBAL", who: "WHO", crowd: "CROWD", today: "TODAY" };
   const company = (s: string) => !MARKET.test(resolveSymbol(s, fixedSymbols()));
   const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.view === "deep" && DP.symbol ? DP.symbol : S.symbol;
   // The Economy and list pages keep which view they are on in localStorage.
@@ -448,7 +450,7 @@ function show(v: View) {
   // The line at the bottom is about the page being left.
   if (v !== S.view) setStatus("");
   S.view = v;
-  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal", "news", "eco", "mkt", "sect", "find", "why", "alerts", "mine"][i] === v));
+  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal", "news", "eco", "mkt", "sect", "find", "why", "alerts", "mine", "today"][i] === v));
   const el = blankPage();
   studio?.destroy();
   studio = null;
@@ -466,6 +468,7 @@ function show(v: View) {
   else if (v === "short") renderShorts(el, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
   else if (v === "rebal") renderRebalance(el, { setStatus }).catch((e) => setStatus(String(e)));
   else if (v === "who") renderWho(el, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
+  else if (v === "today") renderHighlights(el, { setStatus, open: run }).catch((e) => setStatus(String(e)));
   else if (v === "crowd") renderCrowd(el, { setStatus, open: run }).catch((e) => setStatus(String(e)));
   else if (v === "mine") renderMine(el, { openSymbol, setStatus, openWhy: (s, p) => { D.period = p; localStorage.setItem("mm.dig.period", p); openDig(s, "why"); } }).catch((e) => setStatus(String(e)));
   else if (v === "acc") renderAccuracy(el, { openSymbol, setStatus, showWeek: showSavedWeek }).catch((e) => setStatus(String(e)));
@@ -1506,8 +1509,9 @@ function renderHelp(el: HTMLElement) {
     ["MIX", "Suggested mixes of the shares in a list: equal, by market value, least risk, Black-Litterman with your views"],
     ["BLOCKS", "Turn workspace blocks on and off and choose where each sits: left, middle, bottom or right (also the BLOCKS button on the chart studio). Or drag a block by its title bar"],
     ["G2", "A second chart under the chart studio; G2 NVDA opens NVDA in it, and so does Chart in G2 when you right-click a share"],
+    ["TODAY", "Highlights: at most ten things worth a look now, in plain words, each with a button to the page behind it. Also HIGHLIGHTS or REVIEW"],
     ["CROWD", "What everyone else is doing and fearing: who is buying, borrowing, paying to be safe and betting on falls, each beside its own past"],
-    ["WHO", "Who's buying: what pension funds, hedge funds, banks and small traders hold in the big markets' futures, and when that is unusual for them"],
+    ["WHO / WHO GOLD", "Who's buying: what pension funds, hedge funds, banks and small traders hold in the big markets' futures, and when that is unusual for them"],
     ["REBAL", "The days when index funds and balanced funds have to trade, which way they lean this month, and what markets did on such days before"],
     ["SHORT / SHORT NVDA / SHORT BHP.AX", "How much of each US or Australian share is sold short, and how that is changing"],
     ["NZD", "Charts in NZ dollars, or back to the money each share trades in (also the NZ$ button)"],
@@ -1536,6 +1540,7 @@ function renderHelp(el: HTMLElement) {
     <p><b>One share looked into (WHY, PEERS, INS, MOVE).</b> WHY splits a move into the market's part (the index's move times how strongly the share followed it over a year), its sector's part and its own, and lists what happened around then; things near a move are not proof they caused it. PEERS puts a company beside the ones in its industry nearest in size. INS shows insiders' trades and analysts' changes; Yahoo has these mainly for US shares. MOVE reads US option prices: how far the market thinks a share could go, never which way.</p>
     <p><b>Health (HEALTH), rotation (ROT) and ideas (FIND).</b> HEALTH calls a move broad when at least 6 in 10 companies went the same way and the average company made most of it, and narrow when fewer than half did. ROT places each sector by how it did against its market over a longer stretch (left to right) and lately (down to up). FIND reads conditions separated by commas: a market, a sector, <code>yield &gt; 5</code>, <code>fpe &lt; 15</code>, <code>1Y &gt; 20</code>, <code>above 200d</code>, <code>buy</code>, <code>sort yield</code>; press WORDS for all of them.</p>
     <p><b>Short selling (SHORT).</b> How much of each US or Australian share has been borrowed and sold by people betting on a lower price: the most, what is rising and falling, and your own shares, each with its past. Australia's figures come from ASIC, the companies regulator, for every trading day about four working days later. The US exchanges count every two weeks, and the app reads their figures from Yahoo, which gives only the newest: the past builds up here. DAYS TO COVER is how long the short sellers would need to buy everything back at the share's usual trading. The figure also stands beside the share's price on the chart studio, and the ALERT page can tell you when short sellers pile in. New Zealand publishes nothing like it.</p>
+    <p><b>Highlights (TODAY).</b> Everything the app knows, cut down to the few things most worth a look: never more than ten, the most important first, and fewer when little is going on. Price levels you set, your own shares, and moves at least three times a share's usual day come first; then rate decisions and results in the next days, holdings over your limits, days when funds have to trade, and what is far out of the ordinary in the economy, the futures or the crowd's mood. Many of one kind become one point. The button opens the page with the detail. A tick puts a point away from the next day on, until there is something new about it or a month has passed.</p>
     <p><b>The crowd (CROWD).</b> A dozen measures of what other people are buying, borrowing, paying for protection and betting against, each placed in its own past from worried to eager. Pick one for its history, what it means, and what US shares did after it had been that far out. They are not added up to one score, because they often disagree, and a crowd can stay at one end for months. Borrowed money and the extra interest companies pay come from FRED and need its free key (Settings). Puts for each call and US short selling have no free history, so the app keeps its own: they need some months before they can be compared.</p>
     <p><b>Who's buying (WHO).</b> The US futures regulator (CFTC) publishes what each kind of trader holds: pension and other big funds, hedge funds, banks, and those too small to report. The figure is bets on a rise less bets on a fall, as a share of the contracts usually open (the middle of the last 13 weeks, as twice as many can be open while old contracts are swapped for new ones). The dot shows where that is in the group's own past three years. Pick a cell for its history beside the price, and for what the price did after such times before. It covers 17 big markets, not single shares, and nothing on the New Zealand exchange. Since December 2026 it comes out twice a week, two days after the count.</p>
     <p><b>Rebalancing (REBAL).</b> Index funds have to trade on the day their index changes, and funds with a fixed mix of shares and bonds have to sell what has run ahead by the end of a month. The page has the next twelve months' dates, which way balanced funds lean this month, and what happened at every month end since 2002. The calendar shows the same dates (REBALANCING switches them off).</p>
@@ -1622,8 +1627,9 @@ async function run(raw: string) {
       case "NEWS": case "N": return show("news");
       case "SHORT": case "SHORTS": case "ASIC": shortFor(arg, (s) => resolveSymbol(s, fixedSymbols())); return show("short");
       case "REBAL": case "REBALANCE": case "REBALANCING": return show("rebal");
-      case "WHO": case "COT": case "CFTC": case "POSITIONS": return show("who");
-      case "CROWD": case "MOOD": case "SENTIMENT": return show("crowd");
+      case "WHO": case "COT": case "CFTC": case "POSITIONS": whoOn(arg); return show("who");
+      case "CROWD": case "MOOD": case "SENTIMENT": crowdOn(arg); return show("crowd");
+      case "TODAY": case "HIGHLIGHTS": case "HIGHLIGHT": case "REVIEW": return show("today");
       case "ANN": case "ANNOUNCEMENTS": case "ANNOUNCED": announcedFor(arg, (s) => resolveSymbol(s, fixedSymbols())); return show("ann");
       case "CONG": case "CONGRESS": case "POL": congArg = arg.trim(); return show("cong");
       case "MKT": case "MARKET": case "MARKETS": case "MEMBERS": return U.trim() ? openMarket(arg.trim()) : show("mkt");

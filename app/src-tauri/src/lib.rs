@@ -95,6 +95,8 @@ pub fn run() {
             commands::positions,
             commands::market_positions,
             commands::crowd,
+            commands::highlights,
+            commands::tick_highlights,
             commands::after,
             commands::regimes,
             commands::market_names,

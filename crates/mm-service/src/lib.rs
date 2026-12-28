@@ -47,6 +47,7 @@ pub mod economy;
 pub mod finder;
 pub mod handouts;
 pub mod health;
+pub mod highlights;
 pub mod holdings;
 pub mod markets;
 pub mod mentioned;

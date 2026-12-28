@@ -19,6 +19,7 @@ pub mod crowd;
 pub mod econ;
 pub mod forecast;
 pub mod fundamentals;
+pub mod highlights;
 pub mod holdings;
 pub mod hours;
 pub mod indicators;

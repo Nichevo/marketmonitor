@@ -11,6 +11,7 @@ export interface Screen { name: string; what: string; cmd: string; key?: string;
 
 export const SCREENS: { title: string; items: Screen[] }[] = [
   { title: "Every day", items: [
+    { name: "Highlights", what: "The few things most worth a look today, in plain words", cmd: "TODAY", words: "summary key points review important overview brief start" },
     { name: "Workspace", what: "Watchlist, chart, news and markets together", cmd: "WORK", key: "F2", words: "home main start movers macro regime" },
     { name: "My shares", what: "Your own holdings: gains, what drove them, and the mix", cmd: "MINE", words: "portfolio holdings mine own units cost currency" },
     { name: "My returns", what: "What your shares earned since you bought them, dividends counted", cmd: "RETURNS", words: "trades buys sells bought sold performance dividends yearly irr" },

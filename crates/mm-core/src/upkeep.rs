@@ -28,6 +28,8 @@ pub enum State {
 const IN_A_ROW: u32 = 3;
 /// A source asked seldom: one failure counts once it hasn't worked for this long.
 const STALE: i64 = 3600;
+/// Failing for less long than this may pass by itself.
+const SILENT: i64 = 6 * 3600;
 
 impl Seen {
     pub fn worked(&mut self, now: i64) {
@@ -47,6 +49,19 @@ impl Seen {
             (_, Some(f)) if self.fails > 0 && (self.fails >= IN_A_ROW || self.last_ok.is_none_or(|ok| f - ok > STALE)) => State::Failing,
             _ => State::Ok,
         }
+    }
+
+    /// It has never worked here, and not for want of trying: no news any more.
+    pub fn never_worked(&self, now: i64) -> bool {
+        self.last_ok.is_none() && self.since.is_some_and(|t| now - t > 2 * 86_400)
+    }
+
+    /// Since when its figures have been missed, once that matters: it failed for some hours, and
+    /// what it gave last is older than `good_for` seconds. One that never worked left nothing
+    /// that could be out of date; the Sources page has it.
+    pub fn missed_since(&self, now: i64, good_for: i64) -> Option<i64> {
+        let ok = self.last_ok.filter(|_| self.state() == State::Failing)?;
+        (now - ok > good_for && self.since.is_some_and(|t| now - t > SILENT)).then_some(ok)
     }
 }
 
@@ -88,6 +103,22 @@ mod tests {
         let mut s = Seen::default();
         s.failed(5, "could not be reached".into());
         assert_eq!(s.state(), State::Failing);
+    }
+
+    #[test]
+    fn missed_only_once_what_it_gave_is_old() {
+        const D: i64 = 86_400;
+        let mut s = Seen::default();
+        s.failed(0, "it refused (403)".into());
+        assert_eq!(s.missed_since(90 * D, D), None, "never worked: nothing to be out of date");
+        assert_eq!([1, 3].map(|d| s.never_worked(d * D)), [false, true]);
+        s.worked(100 * D);
+        assert_eq!(s.missed_since(200 * D, D), None, "it works");
+        s.failed(107 * D, "it refused (403)".into());
+        assert_eq!(s.missed_since(107 * D + 3600, D), None, "may pass by itself");
+        assert_eq!(s.missed_since(108 * D, D), Some(100 * D));
+        assert_eq!(s.missed_since(108 * D, 60 * D), None, "its figures change seldom");
+        assert_eq!(s.missed_since(161 * D, 60 * D), Some(100 * D));
     }
 
     #[test]

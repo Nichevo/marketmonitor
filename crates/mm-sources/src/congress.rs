@@ -298,7 +298,11 @@ impl SenateSession {
         noted(&seen::SENATE, async {
             let client = crate::company::cookie_client();
             let home = format!("{SENATE}/search/home/");
-            let html = client.get(&home).send().await?.text().await?;
+            let r = client.get(&home).send().await?;
+            if !r.status().is_success() {
+                return Err(SourceError::Status { source_name: "Senate disclosures", status: r.status().as_u16() });
+            }
+            let html = r.text().await?;
             let token = parse_csrf(&html).ok_or_else(|| SourceError::Parse("Senate search: no form token".into()))?;
             let r = client.post(&home).header("Referer", &home).form(&[("prohibition_agreement", "1"), ("csrfmiddlewaretoken", token.as_str())]).send().await?;
             if !r.status().is_success() {

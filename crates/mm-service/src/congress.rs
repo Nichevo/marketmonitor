@@ -14,6 +14,8 @@ const FIRST_YEAR: i32 = 2023;
 const PER_PASS: usize = 40;
 /// How often the lists of reports are checked for new ones.
 const INDEX_EVERY: i64 = 6 * 3600;
+/// When the Senate's site was last asked for its list.
+const SENATE_ASKED: &str = "congress-senate";
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Pending {
@@ -36,6 +38,9 @@ pub struct CongressStatus {
     pub paper: usize,
     pub checked_at: Option<i64>,
     pub error: Option<String>,
+    /// Why the Senate's reports can't be had, for as long as that lasts.
+    #[serde(default)]
+    pub senate: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -145,8 +150,15 @@ impl Service {
                     Err(e) => errors.push(format!("House {year}: {e}")),
                 }
             }
-            match src::SenateSession::open().await {
-                Ok(sess) => {
+            // Turned away: once a day is enough to see whether it changed its mind.
+            let refused = status.senate.is_some() && self.store().fetched_at(SENATE_ASKED).ok().flatten().is_some_and(|at| now - at < 86_400 - 3600);
+            let session = if refused { None } else { Some(src::SenateSession::open().await) };
+            if let Some(s) = &session {
+                let _ = self.store().mark_fetch(SENATE_ASKED, now);
+                status.senate = s.as_ref().err().map(|e| e.to_string());
+            }
+            match session {
+                Some(Ok(sess)) => {
                     let since = format!("01/01/{FIRST_YEAR}");
                     let mut start = 0;
                     loop {
@@ -169,6 +181,7 @@ impl Service {
                                 }
                             }
                             Err(e) => {
+                                status.senate = Some(e.to_string());
                                 errors.push(format!("Senate: {e}"));
                                 break;
                             }
@@ -176,7 +189,8 @@ impl Service {
                         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                     }
                 }
-                Err(e) => errors.push(format!("Senate: {e}")),
+                Some(Err(e)) => errors.push(format!("Senate: {e}")),
+                None => {}
             }
             let _ = self.store().mark_fetch("congress-index", now);
             status.checked_at = Some(now);

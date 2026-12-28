@@ -272,7 +272,6 @@ set in Settings. Years a source stops giving are kept.
 
 - Yahoo Finance chart and search endpoints (unofficial, free, may be delayed or change).
   Quotes every 30 s for markets that are open, every 15 min for closed ones.
-- Stooq daily CSV as a fallback for US share history.
 - Simplicity's website for the unit prices of its own funds, which Yahoo doesn't have: one CSV for each fund, asked for
   a few times a day at most. When a file isn't at its address any more, the page of the fund says where it is.
 - Calendar: Yahoo's economic calendar (27 economies: results, the figure before and its revision,
@@ -308,7 +307,7 @@ set in Settings. Years a source stops giving are kept.
   `http://127.0.0.1:8020` (Settings).
 
 - Economy (F12): Worldmodel's local API, default `http://127.0.0.1:8000` (Settings), with FRED for
-  what it lacks and the IMF's outlook. The short read is written by rules in `mm-core`, not a model.
+  what it lacks and the IMF's outlook (its data service for programs, once a week). The short read is written by rules in `mm-core`, not a model.
 
 ## Build from source
 
@@ -328,7 +327,7 @@ cargo test --workspace
 | Path | What |
 | --- | --- |
 | `crates/mm-core` | Pure calculations: bars, indicators, trend read, long view, symbols, market hours, calendar merge |
-| `crates/mm-sources` | Yahoo, Stooq, Simplicity, calendar feeds and Newsdesk: URL building and parsing (tested on made-up answers) plus fetching |
+| `crates/mm-sources` | Yahoo, Simplicity, calendar feeds and Newsdesk: URL building and parsing (tested on made-up answers) plus fetching |
 | `crates/mm-store` | The SQLite store: bars, quotes, watchlists, pins, settings, and its backups |
 | `crates/mm-service` | Sync (quotes, history top-ups), chart ranges, scanner, alerts |
 | `app/src-tauri` | Desktop shell: window, tray, pinned panel, poller, commands |

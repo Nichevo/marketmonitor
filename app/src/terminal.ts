@@ -1415,7 +1415,7 @@ function renderSettings(el: HTMLElement) {
         <label>Regime markets <input type="text" style="width:260px" data-k="regime_symbols" value="${esc(s.regime_symbols ?? "^GSPC,^IXIC,^NZ50,^AXJO,^FTSE,^GDAXI,^N225,^HSI,^KS11,GC=F,BZ=F,NZDUSD=X,BTC-USD")}"> <span class="muted">markets read as calm, normal or stressed in the REGIME box</span></label>
       </div>
     </div></div>
-    <div class="muted">Prices from Yahoo Finance (unofficial, can be delayed), Stooq as a fallback for US daily history, Simplicity for its own funds.</div>
+    <div class="muted">Prices from Yahoo Finance (unofficial, can be delayed), Simplicity for its own funds.</div>
   </div></section></div>`;
   el.querySelectorAll<HTMLElement>("[data-web]").forEach((a) => (a.onclick = (ev) => { ev.preventDefault(); api.openWeb(a.dataset.web!).catch(() => undefined); }));
   el.querySelectorAll<HTMLInputElement>("input[data-k], select[data-k]").forEach((i) => (i.onchange = async () => {

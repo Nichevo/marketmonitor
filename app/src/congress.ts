@@ -37,6 +37,7 @@ function statusLine(v: CongressView): string {
   if (s.waiting) parts.push(`${s.waiting.toLocaleString()} reports still downloading`);
   if (s.paper) parts.push(`${s.paper} paper filings can't be read`);
   if (s.checked_at) parts.push(`checked ${ago(s.checked_at)}`);
+  if (s.senate) parts.push(`<span class="err">New trades of senators are missing (${esc(s.senate)})</span>`);
   return parts.join(" · ") + (s.error ? ` · <span class="err" title="${esc(s.error)}">⚠ ${esc(s.error.slice(0, 80))}</span>` : "");
 }
 

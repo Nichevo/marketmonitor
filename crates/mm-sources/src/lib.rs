@@ -21,7 +21,6 @@ pub mod seen;
 pub mod sec_reports;
 pub mod worldmodel;
 pub mod simplicity;
-pub mod stooq;
 pub mod updates;
 pub mod yahoo;
 

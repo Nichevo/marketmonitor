@@ -1,6 +1,6 @@
 [package]
 name = "mm-sources"
-description = "MarketMonitor's outside data sources: Yahoo Finance charts and search, Stooq daily prices."
+description = "MarketMonitor's outside data sources: Yahoo Finance charts and search, calendars, reports and economy figures."
 version.workspace = true
 edition.workspace = true
 publish.workspace = true

@@ -244,16 +244,39 @@ pub async fn share_announcements(st: St<'_>, symbol: String, days: i64) -> Res<V
     Ok(st.svc.share_announcements(&symbol, days.clamp(1, 3650)).await)
 }
 
-/// How much of each Australian share is sold short, for its page.
+/// How much of each Australian or US share is sold short, for its page.
 #[tauri::command]
 pub async fn short_selling(st: St<'_>, query: ShortQuery) -> Res<ShortView> {
     st.svc.short_view(&query).await.map_err(e)
 }
 
-/// The same for one ASX share, for its chart.
+/// The same for one share, for its chart.
 #[tauri::command]
 pub async fn share_short(st: St<'_>, symbol: String) -> Res<Option<ShareShort>> {
     st.svc.share_short(&symbol).map_err(e)
+}
+
+/// The days funds have to trade, and which way balanced ones lean.
+#[tauri::command]
+pub async fn rebalancing(st: St<'_>) -> Res<mm_service::rebalance::RebalanceView> {
+    st.svc.rebalance_view().await.map_err(e)
+}
+
+/// Who holds the bets in US futures: every market, or one with its whole past.
+#[tauri::command]
+pub async fn positions(st: St<'_>) -> Res<mm_service::positions::PositionsView> {
+    Ok(st.svc.positions_view())
+}
+
+#[tauri::command]
+pub async fn market_positions(st: St<'_>, code: String) -> Res<mm_service::positions::MarketFull> {
+    st.svc.market_positions(&code).await.map_err(e)
+}
+
+/// What other people are doing and fearing, each measure beside its own past.
+#[tauri::command]
+pub async fn crowd(st: St<'_>) -> Res<mm_service::crowd::CrowdView> {
+    Ok(st.svc.crowd_view())
 }
 
 /// The "what happened next" page: what shares did after each kind of event.

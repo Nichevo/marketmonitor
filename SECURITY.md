@@ -23,8 +23,8 @@ Tests, fixtures and the browser demo use made-up data only (symbols like `SAMPLE
 
 Only ticker symbols and search words go to Yahoo Finance and Stooq, with a generic browser
 User-Agent. The unit prices of a Simplicity fund come from its own website, by the name of the fund.
-The calendar feeds (ForexFactory, interest.co.nz, Nager.Date) are fetched without any personal
-input. Holdings pasted into My shares are kept only in the local database: prices are asked for by
+The calendar feeds (ForexFactory, interest.co.nz, Nager.Date) and the futures positions (CFTC) are
+fetched without any personal input. Holdings pasted into My shares are kept only in the local database: prices are asked for by
 ticker, and units, costs and values are never sent. Price alerts not seen yet are written to a file
 on this PC for Window Dock (ticker, price and any note typed with the level), with the prices chosen
 to show there, their last 5 trading days and short views of the watchlists, price levels, coming dates and markets. Other programs on

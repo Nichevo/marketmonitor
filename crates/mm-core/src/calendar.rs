@@ -23,6 +23,8 @@ pub enum Kind {
     Split,
     /// Any other company date (annual meeting...).
     Company,
+    /// Index funds or balanced funds have to trade.
+    Rebalance,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

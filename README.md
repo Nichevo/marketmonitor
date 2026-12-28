@@ -30,7 +30,7 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   results and dividend dates of watchlist companies, for NZ, Australia, the US, Europe, the UK,
   Japan and China, and twenty more economies under MORE. Results come within a few minutes, with
   what the figure before was changed to; click a release for its past results against the
-  forecasts. Dates and times are New Zealand time.
+  forecasts. Dates and times are New Zealand time. REBALANCING adds the days when funds have to trade.
 - **News** (pane under the chart, full page F11): stories from Newsdesk about your watchlist
   companies, Newsdesk's markets and finance topic, and the share on screen. Click a headline to
   open it in Newsdesk.
@@ -66,8 +66,15 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   and lately: leading, slipping, lagging or catching up, with their path over the last weeks.
 - **Idea finder** (`FIND NZX, yield > 5, above 200d`): every company in the sixteen markets that fits
   typed conditions, with ready-made ideas and saved searches.
-- **Short selling** (`SHORT`): how much of each Australian share is sold short, what is rising and
-  falling, its past year and the days needed to buy it all back. Also beside an ASX share's price.
+- **Short selling** (`SHORT`): how much of each US or Australian share is sold short, what is rising and
+  falling, its past reports and the days needed to buy it all back. Also beside the share's price.
+- **Who's buying** (`WHO`, or `WHO GOLD`): what big investors (pension funds, insurers), hedge funds, dealers
+  and small traders hold in the futures on 17 big markets, each against its own past, with what the
+  market did after a group was last that far to one side. It is not a signal to buy or sell.
+- **Crowd** (`CROWD`): short selling, puts against calls, worry in the lending market, borrowed money,
+  small traders' bets and money going in and out of funds on one page, each against its own past.
+- **Rebalancing** (`REBAL`): when index funds and balanced funds have to trade over the coming year, which way
+  the month end leans, and how shares really moved around past month ends.
 - **Why did it move?** (`WHY NVDA`, `WHY NVDA 1M`): a share's move split into the market's part, its
   sector's and its own, with the results, rating changes, dividends, insider trades and news from
   then, and its biggest days of the past year.
@@ -89,11 +96,11 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
 - **Insiders and analysts** (`INS NVDA`): directors' and officers' trades, rating and target changes,
   and the latest across your watchlists. Yahoo has these mainly for US shares.
 - **Expected move** (`MOVE NVDA`): how far option prices say a US share could go by each expiry and on
-  its next results, beside what past results did.
+  its next results, beside what past results did, and whether puts or calls are ahead.
 - **Alerts** (`ALERT NVDA > 200`, `ALERTS`): price levels, results due, insider buying and rating
   changes, a sector pulling away from its market, an economic result that surprises, a member of
   Congress trading a share you follow, a market turning stressed, a price outside its weekly
-  forecast's range, and short sellers piling into an ASX share, with a list of past alerts. Each kind can pop
+  forecast's range, and short sellers piling into a US or ASX share, with a list of past alerts. Each kind can pop
   up in Windows, show in the app only, just go on the list, or be off, with its own limits, for the
   watchlists you pick. Quiet hours, pausing, a share's own step (`ALERT NVDA 8%`) and `MUTE NVDA`.
 - **Stopped shares**: one that was taken over, renamed or taken off its exchange is marked STOPPED, and
@@ -277,7 +284,16 @@ set in Settings. Years a source stops giving are kept.
   seldom otherwise; a company's own past ones from the ASX. For your own reading: both exchanges
   limit other uses.
 - Short selling: ASIC's table for every trading day, about four working days later. The past year is
-  read once, a few days at a time, and only when you follow an ASX share or open the page.
+  read once, a few days at a time, and only when you follow an ASX share or open the page. For US shares,
+  Yahoo's copy of the exchanges' report, new twice a month and about ten days late. It gives only the newest
+  one and the one before, so the app keeps the reports it has seen.
+- Who's buying: the US futures regulator's reports of who holds what (CFTC, Commitments of Traders), back to
+  2006, new twice a week.
+- Crowd: Yahoo (VIX, VIX3M, SKEW, two bond funds, options on the S&P 500 fund SPY), the CFTC, and with a
+  FRED key the gap between company and government borrowing rates, what people keep in cash funds, and the
+  Federal Reserve's quarterly figures for money borrowed from brokers and for the shares that funds bought.
+  Puts against calls has no free history, so it builds up from the first day the app reads it.
+- Rebalance dates are worked out by rule from each index's published timetable, not downloaded.
 - Index members: Yahoo for most; a public list on GitHub for the S&P 500; lists built into the app for
   the NZX 50 (replaceable in Settings) and Euro Stoxx 50. Yahoo has none for the Nikkei, KOSPI, Taiwan
   and CSI 300, so those pages use the largest companies on the exchange. The biggest weights

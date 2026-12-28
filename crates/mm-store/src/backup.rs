@@ -11,8 +11,9 @@ use std::path::{Path, PathBuf};
 
 /// Typed in by hand or chosen: a restore puts these back as they were.
 const YOURS: &str = "(key IN ('holdings', 'holdings:trades', 'ui') OR key LIKE 'alert:%')";
-/// Read from reports: a restore keeps whichever is newer.
-const READ: &str = "(key LIKE 'deep%' OR key LIKE 'newreports%' OR key LIKE 'olderyears:%')";
+/// Read from reports, or day by day from what is shown for that day only: a restore keeps whichever
+/// is newer.
+const READ: &str = "(key = 'crowd:kept' OR key LIKE 'deep%' OR key LIKE 'newreports%' OR key LIKE 'olderyears:%')";
 
 /// A release with its result. Its source lists only the latest, so older ones can't be had again.
 const RESULT: &str = "(symbol = '' AND json_extract(json, '$.actual') IS NOT NULL)";

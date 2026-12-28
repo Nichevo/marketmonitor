@@ -56,6 +56,8 @@ pub struct People {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Chain {
     pub price: Option<f64>,
+    /// When the share last traded.
+    pub price_at: Option<i64>,
     pub results_at: Option<i64>,
     pub expiries: Vec<i64>,
     pub expiry: i64,
@@ -163,10 +165,11 @@ pub fn parse_chain(body: &str) -> Result<Chain> {
         return Err(SourceError::NoData("options".into()));
     }
     let side = |k: &str| {
-        r["options"][0][k].as_array().into_iter().flatten().filter_map(|c| Some(Quote { strike: c["strike"].as_f64()?, bid: c["bid"].as_f64(), ask: c["ask"].as_f64(), last: c["lastPrice"].as_f64() })).collect::<Vec<_>>()
+        r["options"][0][k].as_array().into_iter().flatten().filter_map(|c| Some(Quote { strike: c["strike"].as_f64()?, bid: c["bid"].as_f64(), ask: c["ask"].as_f64(), last: c["lastPrice"].as_f64(), open: c["openInterest"].as_f64(), traded: c["volume"].as_f64() })).collect::<Vec<_>>()
     };
     Ok(Chain {
         price: r["quote"]["regularMarketPrice"].as_f64().filter(|p| *p > 0.0),
+        price_at: r["quote"]["regularMarketTime"].as_i64(),
         results_at: r["quote"]["earningsTimestampStart"].as_i64(),
         expiries: r["expirationDates"].as_array().into_iter().flatten().filter_map(|x| x.as_i64()).collect(),
         expiry: r["options"][0]["expirationDate"].as_i64().unwrap_or(0),
@@ -236,9 +239,10 @@ mod tests {
 
     #[test]
     fn reads_options() {
-        let c = parse_chain(r#"{"optionChain":{"result":[{"expirationDates":[100,200],"quote":{"regularMarketPrice":50.0,"earningsTimestampStart":150},"options":[{"expirationDate":100,"calls":[{"strike":50.0,"bid":1.0,"ask":1.2,"lastPrice":1.1}],"puts":[{"strike":50.0,"lastPrice":0.9}]}]}]}}"#).unwrap();
+        let c = parse_chain(r#"{"optionChain":{"result":[{"expirationDates":[100,200],"quote":{"regularMarketPrice":50.0,"earningsTimestampStart":150},"options":[{"expirationDate":100,"calls":[{"strike":50.0,"bid":1.0,"ask":1.2,"lastPrice":1.1,"openInterest":40,"volume":7}],"puts":[{"strike":50.0,"lastPrice":0.9}]}]}]}}"#).unwrap();
         assert_eq!((c.price, c.expiries.len(), c.expiry), (Some(50.0), 2, 100));
         assert_eq!((c.calls[0].ask, c.puts[0].bid, c.puts[0].last), (Some(1.2), None, Some(0.9)));
+        assert_eq!((c.calls[0].open, c.calls[0].traded, c.puts[0].open), (Some(40.0), Some(7.0), None));
         assert!(parse_chain(r#"{"optionChain":{"result":[{"expirationDates":[],"options":[]}]}}"#).unwrap().expiries.is_empty());
     }
 }

@@ -3,6 +3,7 @@
 
 pub mod announcements;
 pub mod asic;
+pub mod cftc;
 pub mod company;
 pub mod congress;
 pub mod econ;

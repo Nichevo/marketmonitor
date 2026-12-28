@@ -378,6 +378,7 @@ impl Service {
             }
         }
         all.extend(company);
+        all.extend(self.rebalance_events(from, to, Utc::now()));
         let merged = calendar::merge(all);
         let problems = self.problems.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(k, v)| format!("{k}: {v}")).collect();
         Ok(Month { year, month, weeks: calendar::month_grid(year, month, &merged), names, problems })

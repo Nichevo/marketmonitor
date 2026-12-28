@@ -13,8 +13,11 @@
 //! - [`deep`]: ten years of a company's accounts and its annual reports.
 //! - [`backups`]: a small daily copy of what can't be downloaded again.
 //! - [`handouts`]: prices for other programs on this PC that ask for them.
+//! - [`crowd`]: what other people are doing and fearing, each measure beside its own past.
+//! - [`positions`]: who holds the bets in US futures.
+//! - [`rebalance`]: the days index and balanced funds have to trade.
 //! - [`mentioned`]: price history for every share any screen names.
-//! - [`shorts`]: how much of each Australian share is sold short.
+//! - [`shorts`]: how much of each Australian share and US share is sold short.
 //! - [`tape`]: what the ticker shows and in which order.
 //! - [`upkeep`]: which sources work, the background jobs, and the log.
 //! - [`sync`]: fetches quotes and history and saves them (network).
@@ -33,6 +36,7 @@ pub mod calendar;
 pub mod charts;
 pub mod company;
 pub mod congress;
+pub mod crowd;
 pub mod deep;
 pub mod defaults;
 pub mod dig;
@@ -48,7 +52,9 @@ pub mod markets;
 pub mod mentioned;
 pub mod models;
 pub mod paths;
+pub mod positions;
 pub mod newreports;
+pub mod rebalance;
 pub mod related;
 pub mod reports;
 pub mod returns;

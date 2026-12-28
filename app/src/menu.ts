@@ -48,8 +48,13 @@ export const SCREENS: { title: string; items: Screen[] }[] = [
     { name: "Idea finder", what: "Companies that fit your conditions, in 16 markets", cmd: "FIND", words: "screen search yield" },
     { name: "Trend scanner", what: "Trend and latest signal for all you follow", cmd: "SCAN", key: "F4", words: "rsi" },
     { name: "What happened next", what: "What shares did after each kind of event", cmd: "AFTER", words: "stats history events" },
-    { name: "Short selling", what: "How much of each Australian share is sold short", cmd: "SHORT", words: "shorts asic asx australia bets against squeeze" },
     { name: "Congress trades", what: "What US politicians bought and sold", cmd: "CONG", words: "politicians senate house" },
+  ] },
+  { title: "Other people's money", items: [
+    { name: "The crowd", what: "What everyone else is doing and fearing, each beside its own past", cmd: "CROWD", words: "sentiment mood fear greed vix skew puts calls credit spreads margin debt flows retail" },
+    { name: "Who's buying", what: "Pension funds, hedge funds, banks and small traders in the big markets", cmd: "WHO", words: "cot cftc positions futures smart money retail institutions" },
+    { name: "Short selling", what: "How much of each US or Australian share is sold short", cmd: "SHORT", words: "shorts asic asx australia bets against squeeze interest" },
+    { name: "Rebalancing", what: "Days when funds have to trade, and which way they lean", cmd: "REBAL", words: "rebalance index month quarter end msci russell pension dates" },
   ] },
   { title: "Your lists compared", items: [
     { name: "Ten years, all companies", what: "Growth, margins, debt and share count side by side", cmd: "DEEP ALL", words: "deep accounts history annual reports" },

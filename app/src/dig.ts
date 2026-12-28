@@ -260,6 +260,17 @@ function moveRead(v: MoveView): string {
   return out.join(" ");
 }
 
+/** Which way the bets lean: puts against calls, and what each side costs. */
+function leanRead(v: MoveView): string {
+  const g = v.guard, two = (x: number) => x.toFixed(2);
+  if (v.puts_open == null && v.puts_traded == null && !g) return "";
+  const bets = [v.puts_open != null ? `<b>${two(v.puts_open)}</b> puts are open for each call` : "", v.puts_traded != null ? `<b>${two(v.puts_traded)}</b> were traded for each call in the last trading day` : ""].filter(Boolean).join(", and ");
+  const lean = v.puts_open == null ? "" : v.puts_open >= 1.2 ? " That leans to insurance against a fall, or bets on one." : v.puts_open <= 0.6 ? " That leans to bets on a rise." : " The open ones don't lean either way.";
+  const day = !v.puts_open || !v.puts_traded ? "" : v.puts_traded >= v.puts_open * 1.6 ? " Many more puts than usual changed hands that day, though that can be one big order." : v.puts_traded <= v.puts_open * 0.5 ? " Many more calls than usual changed hands that day, though that can be one big order." : "";
+  const cost = !g ? "" : ` By ${dateStr(Date.now() / 1000 + g.days * 86400)}, cover that pays below ${price(g.below)} costs <b>${size(g.put, 2)}</b> of the share's price, and the same bet on a rise above ${price(g.above)} costs <b>${size(g.call, 2)}</b>.${g.put > g.call * 1.25 ? " A fall is feared more than a rise is hoped for, which is usual for big companies." : g.call > g.put * 1.25 ? " People pay more for a rise than for cover against a fall, which is unusual: they are eager." : " The two cost about the same."}`;
+  return `${bets ? `${bets}.${lean}${day}` : ""}${cost}`;
+}
+
 export async function renderMove(el: HTMLElement, hooks: DigHooks) {
   el.innerHTML = shell("move", "", "Reading option prices…", "The expected move is what a call plus a put at today's price cost together, against the share price. It says how far, never which way, and moves end up inside it a bit more than half the time. The part for results is worked out from the expiries just before and just after them. Option prices are Yahoo's, kept 20 minutes, and thin outside US trading hours. Not advice.");
   bind(el, hooks, () => renderMove(el, hooks));
@@ -271,6 +282,7 @@ export async function renderMove(el: HTMLElement, hooks: DigHooks) {
       const top = Math.max(...v.past.map((p) => Math.abs(p.change)), v.results_move ?? 0, 0.01);
       body.innerHTML = `<div class="mk-col">
         ${pane("RD", "IN SHORT", "", `<div class="hl-read">${moveRead(v)}</div>`, "mk-fit")}
+        ${leanRead(v) ? pane("PC", "WHICH WAY THE BETS LEAN", "puts pay when it falls, calls when it rises", `<div class="hl-read">${leanRead(v)}</div>`, "mk-fit") : ""}
         <section class="pane mk-grow2"><header><span class="code">XM</span><span class="title">WHERE OPTIONS SAY IT COULD BE</span><span class="sp"></span><span class="muted">by expiry date</span></header>${v.points.length && v.price ? `<div class="hl-chart dg-cone"></div>` : `<div class="empty">No option prices for this share.</div>`}</section>
         ${v.points.length ? pane("EX", "BY EXPIRY", "", `<table class="t"><thead><tr><th>EXPIRY</th><th class="num">DAYS</th><th class="num">EITHER WAY</th><th class="num">LOW</th><th class="num">HIGH</th></tr></thead><tbody>${v.points.map((p) => `<tr><td>${dateStr(p.expiry)}</td><td class="num">${Math.max(0, Math.round(p.days))}</td><td class="num">${size(p.size)}</td><td class="num">${price(v.price! * (1 - p.size))}</td><td class="num">${price(v.price! * (1 + p.size))}</td></tr>`).join("")}</tbody></table>`) : ""}</div>
         ${pane("PS", "WHAT PAST RESULTS DID", "from the close before to the close after", v.past.length ? `<table class="t"><thead><tr><th>DATE</th><th>THE MOVE</th><th>RESULTS</th></tr></thead><tbody>${v.past.map((p) => `<tr><td>${day(p.date)}</td><td>${bar(p.change, top)}<span class="${t1(p.change)}">${p1(p.change)}</span>${v.results_move != null && Math.abs(p.change) > v.results_move ? ` <span class="muted" title="Bigger than options expect this time">›</span>` : ""}</td><td class="dg-wrap muted">${esc(p.detail)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">No past results dates on file for this share.</div>`)}`;

@@ -1,6 +1,6 @@
 // The economic calendar page (F10): a month at a glance like a bank's monthly economic
 // calendar. Every big economy's releases and central bank decisions (seven with buttons, the
-// others under MORE), public holidays, and the results and dividend dates of the companies in the watchlists. Times are New Zealand times.
+// others under MORE), public holidays, the days funds have to rebalance, and the results and dividend dates of the companies in the watchlists. Times are New Zealand times.
 
 import { api } from "./api";
 import { esc } from "./fmt";
@@ -13,13 +13,13 @@ const MONTHS = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "
 const WEEKDAYS = ["MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN"];
 
 /** `countries`: every economy ticked. `big`: the ones under MORE show high-impact releases only. */
-interface Filters { countries: string[]; big: boolean; impact: number; companies: boolean; holidays: boolean; table: boolean; byCountry: boolean; v: number }
+interface Filters { countries: string[]; big: boolean; impact: number; companies: boolean; holidays: boolean; funds: boolean; table: boolean; byCountry: boolean; v: number }
 
 /** Ticked under MORE until changed: the biggest of the rest. */
 const MORE_FIRST = ["DE", "FR", "CA", "IN", "KR"];
 
 function loadFilters(): Filters {
-  const d: Filters = { countries: [...COUNTRIES, ...MORE_FIRST], big: true, impact: 2, companies: true, holidays: true, table: false, byCountry: false, v: 2 };
+  const d: Filters = { countries: [...COUNTRIES, ...MORE_FIRST], big: true, impact: 2, companies: true, holidays: true, funds: true, table: false, byCountry: false, v: 2 };
   try {
     const old = JSON.parse(localStorage.getItem("mm.cal") ?? "{}");
     // Before MORE there was one button for the few other countries.
@@ -50,6 +50,8 @@ export function dayLabel(date: string, withYear = false): string {
 /** Does an event pass the filters? */
 export function shown(e: CalEvent, f: Filters): boolean {
   if (e.symbol) return f.companies;
+  // Some change in every country at once.
+  if (e.kind === "rebalance") return f.funds && e.impact >= Math.min(f.impact, 2) && (e.country === "WW" || f.countries.includes(e.country));
   if (!f.countries.includes(e.country)) return false;
   if (e.kind === "holiday") return f.holidays;
   return e.kind === "rates" || e.impact >= (isMain(e.country) || !f.big ? f.impact : 3);
@@ -67,18 +69,18 @@ export const COUNTRY_NAMES: Record<string, [string, string]> = {
   JP: ["🇯🇵", "Japan"], CN: ["🇨🇳", "China"], CA: ["🇨🇦", "Canada"], CH: ["🇨🇭", "Switzerland"], DE: ["🇩🇪", "Germany"], FR: ["🇫🇷", "France"],
   IT: ["🇮🇹", "Italy"], ES: ["🇪🇸", "Spain"], TW: ["🇹🇼", "Taiwan"], HK: ["🇭🇰", "Hong Kong"], KR: ["🇰🇷", "South Korea"], IN: ["🇮🇳", "India"],
   NL: ["🇳🇱", "Netherlands"], SE: ["🇸🇪", "Sweden"], NO: ["🇳🇴", "Norway"], PL: ["🇵🇱", "Poland"], TR: ["🇹🇷", "Turkey"], SG: ["🇸🇬", "Singapore"],
-  ID: ["🇮🇩", "Indonesia"], BR: ["🇧🇷", "Brazil"], MX: ["🇲🇽", "Mexico"], ZA: ["🇿🇦", "South Africa"],
+  WW: ["🌐", "Worldwide"], ID: ["🇮🇩", "Indonesia"], BR: ["🇧🇷", "Brazil"], MX: ["🇲🇽", "Mexico"], ZA: ["🇿🇦", "South Africa"],
 };
 
 /** The economies under MORE, by name. */
-const MORE = Object.keys(COUNTRY_NAMES).filter((c) => !isMain(c)).sort((a, b) => COUNTRY_NAMES[a][1].localeCompare(COUNTRY_NAMES[b][1]));
+const MORE = Object.keys(COUNTRY_NAMES).filter((c) => !isMain(c) && c !== "WW").sort((a, b) => COUNTRY_NAMES[a][1].localeCompare(COUNTRY_NAMES[b][1]));
 
 /** The figure before, with what it was first published as when that has changed. */
 const before = (e: CalEvent) => `${e.revised ? `<span class="was" title="First published as ${esc(e.revised)}, changed since">was ${esc(e.revised)}</span> ` : ""}${esc(e.previous ?? "")}`;
 const period = (e: CalEvent) => (e.period ? ` <span class="muted">${esc(e.period)}</span>` : "");
 /** Releases have a history to show; talks, minutes and holidays do not. */
 const hasPast = (e: CalEvent) => !e.symbol && (e.kind === "data" || e.kind === "rates") && !!(e.actual || e.previous || e.forecast);
-const pastAttr = (e: CalEvent) => (hasPast(e) ? ` data-rc="${esc(e.country)}" data-rt="${esc(e.title)}" title="Click for past results"` : "");
+const pastAttr = (e: CalEvent) => (e.kind === "rebalance" ? ` data-rb="1" title="Click for what happens on these days"` : hasPast(e) ? ` data-rc="${esc(e.country)}" data-rt="${esc(e.title)}" title="Click for past results"` : "");
 
 /** "0.4%" minus "0.2%" as "+0.2", when both are numbers in the same unit. */
 export function surprise(actual: string | null, forecast: string | null): number | null {
@@ -92,16 +94,17 @@ export function surprise(actual: string | null, forecast: string | null): number
   return Math.round((a.v - f.v) * 1000) / 1000;
 }
 
-const SOURCES: Record<string, string> = { "yahoo calendar": "Yahoo", yahoo: "Yahoo", forexfactory: "ForexFactory", nager: "Nager.Date", "built-in": "built in" };
-const KIND_LABEL: Record<string, string> = { rates: "Rate decision", data: "Data", holiday: "Holiday", results: "Results", dividend: "Dividend", split: "Split", company: "Company" };
+const SOURCES: Record<string, string> = { "yahoo calendar": "Yahoo", yahoo: "Yahoo", forexfactory: "ForexFactory", nager: "Nager.Date", "built-in": "built in", "index rules": "the index makers' rules" };
+const KIND_LABEL: Record<string, string> = { rates: "Rate decision", data: "Data", holiday: "Holiday", results: "Results", dividend: "Dividend", split: "Split", company: "Company", rebalance: "Rebalancing" };
 
 let year = 0;
 let month = 0;
 let selected = "";
 let data: CalMonth | null = null;
-let ctx: { openSymbol: (s: string) => void; setStatus: (m: string) => void } | null = null;
+interface Hooks { openSymbol: (s: string) => void; setStatus: (m: string) => void; openFunds: () => void }
+let ctx: Hooks | null = null;
 
-export async function renderCalendar(el: HTMLElement, c: { openSymbol: (s: string) => void; setStatus: (m: string) => void }, ym?: [number, number]) {
+export async function renderCalendar(el: HTMLElement, c: Hooks, ym?: [number, number]) {
   ctx = c;
   if (ym) [year, month] = ym;
   if (!year) {
@@ -118,7 +121,7 @@ export async function renderCalendar(el: HTMLElement, c: { openSymbol: (s: strin
       <span class="sep"></span>
       <button class="ci" data-i="1" title="Every release">ALL</button><button class="ci" data-i="2" title="Medium and high impact">MED+</button><button class="ci" data-i="3" title="High impact only">HIGH</button>
       <span class="sep"></span>
-      <button class="ct" data-t="companies" title="Results and dividends of watchlist companies">COMPANIES</button><button class="ct" data-t="holidays">HOLIDAYS</button>
+      <button class="ct" data-t="companies" title="Results and dividends of watchlist companies">COMPANIES</button><button class="ct" data-t="holidays">HOLIDAYS</button><button class="ct" data-t="funds" title="Days when index funds and balanced funds have to trade">REBALANCING</button>
       <span class="sep"></span>
       <button class="cv" data-v="month" title="Month at a glance">MONTH</button><button class="cv" data-v="table" title="Every announcement with previous, forecast and actual">TABLE</button><button class="cg" title="Group the table by country instead of by day">BY COUNTRY</button>
       <span class="sp"></span><span class="muted">NZ times</span></header>
@@ -136,7 +139,7 @@ export async function renderCalendar(el: HTMLElement, c: { openSymbol: (s: strin
     el.querySelector(".cm")!.classList.toggle("on", more > 0);
     el.querySelectorAll<HTMLInputElement>(".cal-pop input").forEach((i) => (i.checked = i.value ? f.countries.includes(i.value) : f.big));
     el.querySelectorAll<HTMLButtonElement>(".ci").forEach((b) => b.classList.toggle("on", Number(b.dataset.i) === f.impact));
-    el.querySelectorAll<HTMLButtonElement>(".ct").forEach((b) => b.classList.toggle("on", !!f[b.dataset.t as "companies" | "holidays"]));
+    el.querySelectorAll<HTMLButtonElement>(".ct").forEach((b) => b.classList.toggle("on", !!f[b.dataset.t as "companies" | "holidays" | "funds"]));
     el.querySelectorAll<HTMLButtonElement>(".cv").forEach((b) => b.classList.toggle("on", (b.dataset.v === "table") === f.table));
     el.querySelector<HTMLButtonElement>(".cg")!.classList.toggle("on", f.byCountry);
     el.querySelector<HTMLButtonElement>(".cg")!.style.display = f.table ? "" : "none";
@@ -163,7 +166,7 @@ export async function renderCalendar(el: HTMLElement, c: { openSymbol: (s: strin
     else { f.big = i.checked; sync(); save(); }
   };
   el.querySelectorAll<HTMLButtonElement>(".ci").forEach((b) => (b.onclick = () => { f.impact = Number(b.dataset.i); sync(); save(); }));
-  el.querySelectorAll<HTMLButtonElement>(".ct").forEach((b) => (b.onclick = () => { const k = b.dataset.t as "companies" | "holidays"; f[k] = !f[k]; sync(); save(); }));
+  el.querySelectorAll<HTMLButtonElement>(".ct").forEach((b) => (b.onclick = () => { const k = b.dataset.t as "companies" | "holidays" | "funds"; f[k] = !f[k]; sync(); save(); }));
   el.querySelectorAll<HTMLButtonElement>(".cv").forEach((b) => (b.onclick = () => { f.table = b.dataset.v === "table"; sync(); save(); }));
   el.querySelector<HTMLButtonElement>(".cg")!.onclick = () => { f.byCountry = !f.byCountry; sync(); save(); };
   const go = (d: number) => {
@@ -210,6 +213,7 @@ export async function renderCalendar(el: HTMLElement, c: { openSymbol: (s: strin
     grid.innerHTML = head + data.weeks.map((w) => w.map(cell).join("")).join("");
     grid.querySelectorAll<HTMLElement>(".cal-d").forEach((d) => (d.onclick = () => { selected = d.dataset.d!; draw(); }));
     grid.querySelectorAll<HTMLElement>(".ev[data-s]").forEach((x) => (x.ondblclick = (e) => { e.stopPropagation(); ctx?.openSymbol(x.dataset.s!); }));
+    grid.querySelectorAll<HTMLElement>(".ev.k-rebalance").forEach((x) => (x.ondblclick = (e) => { e.stopPropagation(); ctx?.openFunds(); }));
     grid.querySelectorAll<HTMLElement>(".ev[data-rt]").forEach((x) => (x.ondblclick = (e) => { e.stopPropagation(); openRelease(x.dataset.rc!, x.dataset.rt!); }));
     drawSide();
   }
@@ -224,7 +228,7 @@ export async function renderCalendar(el: HTMLElement, c: { openSymbol: (s: strin
     const row = (e: CalEvent, showDate: boolean, showCountry: boolean) => {
       const s = surprise(e.actual, e.forecast);
       const past = e.date < today || (e.date === today && e.at != null && e.at * 1000 < Date.now());
-      return `<tr class="imp${e.impact} ${e.symbol || hasPast(e) ? "click" : ""} ${e.kind === "rates" ? "cb" : ""} ${past ? "" : "fut"}" ${e.symbol ? `data-s="${esc(e.symbol)}"` : pastAttr(e)}>
+      return `<tr class="imp${e.impact} ${e.symbol || hasPast(e) || e.kind === "rebalance" ? "click" : ""} ${e.kind === "rates" ? "cb" : ""} ${past ? "" : "fut"}" ${e.symbol ? `data-s="${esc(e.symbol)}"` : pastAttr(e)}>
         ${showDate ? `<td class="muted">${esc(dayLabel(e.date))}</td>` : ""}<td>${esc(nzTime(e.at))}</td>
         ${showCountry ? `<td>${e.symbol ? `<span class="cc cc-${esc(e.country)}">${esc(e.symbol)}</span>` : country(e.country)}</td>` : ""}
         <td>${esc(e.symbol ? `${names[e.symbol] ?? e.symbol}: ${e.title}` : e.title)}${period(e)}${e.confirmed ? "" : ` <span class="chip flat">est.</span>`}</td>
@@ -259,23 +263,24 @@ export async function renderCalendar(el: HTMLElement, c: { openSymbol: (s: strin
     const day = all.find((d) => d.date === selected);
     const evs = (day?.events ?? []).filter((e) => shown(e, { ...f, impact: 1 }));
     const names = data!.names;
-    const rows = evs.map((e) => `<tr class="imp${e.impact} ${e.symbol || hasPast(e) ? "click" : ""}" ${e.symbol ? `data-s="${esc(e.symbol)}"` : pastAttr(e)}>
+    const rows = evs.map((e) => `<tr class="imp${e.impact} ${e.symbol || hasPast(e) || e.kind === "rebalance" ? "click" : ""}" ${e.symbol ? `data-s="${esc(e.symbol)}"` : pastAttr(e)}>
         <td>${esc(nzTime(e.at))}</td><td><span class="cc cc-${esc(e.country)}">${esc(e.symbol ? e.symbol : e.country)}</span></td>
         <td>${esc(e.symbol ? `${names[e.symbol] ?? e.symbol}: ${e.title}` : e.title)}${period(e)}${e.confirmed ? "" : ` <span class="chip flat" title="Estimated date">est.</span>`}<div class="muted small">${e.kind === "data" ? "" : `${esc(KIND_LABEL[e.kind] ?? e.kind)} · `}${"●".repeat(e.impact)}${"○".repeat(3 - e.impact)} · ${esc(SOURCES[e.source] ?? e.source)}</div></td>
         <td class="num"><b>${esc(e.actual ?? "")}</b></td><td class="num">${esc(e.forecast ?? "")}</td><td class="num muted">${before(e)}</td></tr>`).join("");
     // The next high-impact events from today, across the month on screen.
     const today = todayStr();
-    const next = all.filter((d) => d.date >= today).flatMap((d) => d.events).filter((e) => shown(e, f) && e.kind !== "holiday" && (e.impact >= 3 || e.symbol)).slice(0, 14);
+    const next = all.filter((d) => d.date >= today).flatMap((d) => d.events).filter((e) => shown(e, f) && e.kind !== "holiday" && (e.impact >= 3 || e.symbol || e.kind === "rebalance")).slice(0, 14);
     side.innerHTML = `<h4>${esc(selected ? dayLabel(selected, true) : "")}</h4>
       ${evs.length ? `<table class="t"><thead><tr><th>NZ</th><th></th><th>EVENT</th><th class="num">ACTUAL</th><th class="num">FCAST</th><th class="num">PREV</th></tr></thead><tbody>${rows}</tbody></table>` : `<div class="empty">Nothing on this day with the filters set.</div>`}
       <h4>COMING UP</h4>
-      ${next.length ? `<table class="t"><tbody>${next.map((e) => `<tr class="${e.symbol || hasPast(e) ? "click" : ""}" ${e.symbol ? `data-s="${esc(e.symbol)}"` : pastAttr(e)}><td class="muted">${esc(dayLabel(e.date))}</td><td>${esc(nzTime(e.at))}</td><td><span class="cc cc-${esc(e.country)}">${esc(e.symbol ?? e.country)}</span></td><td>${esc(e.title)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">Nothing big left this month. Use ▶ for next month.</div>`}
-      <div class="muted small cal-note">Click a release for its past results; double-click a company to chart it. Results come from Yahoo, usually within a few minutes, with what the figure before was changed to; New Zealand's also from interest.co.nz. Forecasts come from ForexFactory for this week and next. Release dates reach about five weeks ahead; central bank meetings are built in for 2027. Holidays: Nager.Date.</div>`;
+      ${next.length ? `<table class="t"><tbody>${next.map((e) => `<tr class="${e.symbol || hasPast(e) || e.kind === "rebalance" ? "click" : ""}" ${e.symbol ? `data-s="${esc(e.symbol)}"` : pastAttr(e)}><td class="muted">${esc(dayLabel(e.date))}</td><td>${esc(nzTime(e.at))}</td><td><span class="cc cc-${esc(e.country)}">${esc(e.symbol ?? e.country)}</span></td><td>${esc(e.title)}</td></tr>`).join("")}</tbody></table>` : `<div class="empty">Nothing big left this month. Use ▶ for next month.</div>`}
+      <div class="muted small cal-note">Click a release for its past results; double-click a company to chart it. Results come from Yahoo, usually within a few minutes, with what the figure before was changed to; New Zealand's also from interest.co.nz. Forecasts come from ForexFactory for this week and next. Release dates reach about five weeks ahead; central bank meetings are built in for 2027. Holidays: Nager.Date. Rebalancing: days when funds have to trade (REBAL).</div>`;
     side.querySelectorAll<HTMLElement>("tr[data-s]").forEach((r) => (r.onclick = () => ctx?.openSymbol(r.dataset.s!)));
     listen(side);
   }
 
   function listen(box: HTMLElement) {
+    box.querySelectorAll<HTMLElement>("tr[data-rb]").forEach((r) => (r.onclick = () => ctx?.openFunds()));
     box.querySelectorAll<HTMLElement>("tr[data-rt]").forEach((r) => (r.onclick = () => openRelease(r.dataset.rc!, r.dataset.rt!)));
   }
 

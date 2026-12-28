@@ -19,7 +19,7 @@ use mm_core::tape::trading;
 use mm_core::trend::{self, TrendRead};
 use mm_core::Bar;
 use mm_sources::yahoo::{self, Interval, Span};
-use mm_sources::{simplicity, stooq, SourceError};
+use mm_sources::{simplicity, SourceError};
 use mm_store::{Quote, Store};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -511,31 +511,16 @@ impl Service {
                     changed |= !c.bars.is_empty();
                 }
                 Err(e) if iv == Interval::D1 && last.is_none() => {
-                    // US shares: Stooq's daily history when Yahoo refuses.
-                    let bars = self.stooq_daily(symbol).await;
-                    let mut s = self.store();
-                    if bars.is_empty() {
-                        if e.is_final() {
-                            s.mark_fetched(symbol, code, now, false)?;
-                        }
-                        return Err(e.into());
+                    if e.is_final() {
+                        self.store().mark_fetched(symbol, code, now, false)?;
                     }
-                    s.put_bars(symbol, code, &bars)?;
-                    s.mark_fetched(symbol, code, now, true)?;
-                    changed = true;
+                    return Err(e.into());
                 }
                 Err(e) if e.is_final() => self.store().mark_fetched(symbol, code, now, false)?,
                 Err(e) => return Err(e.into()),
             }
         }
         Ok(changed)
-    }
-
-    async fn stooq_daily(&self, symbol: &str) -> Vec<Bar> {
-        if symbol.contains(['.', '^', '=']) {
-            return vec![];
-        }
-        stooq::fetch_daily(&self.client, symbol).await.unwrap_or_default()
     }
 
     /// Folds 5-minute bars older than 60 days into hourly ones, a symbol at a time so the

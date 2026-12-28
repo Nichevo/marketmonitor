@@ -21,7 +21,7 @@ Tests, fixtures and the browser demo use made-up data only (symbols like `SAMPLE
 
 ## What the app sends
 
-Only ticker symbols and search words go to Yahoo Finance and Stooq, with a generic browser
+Only ticker symbols and search words go to Yahoo Finance, with a generic browser
 User-Agent. The unit prices of a Simplicity fund come from its own website, by the name of the fund.
 The calendar feeds (ForexFactory, interest.co.nz, Nager.Date) and the futures positions (CFTC) are
 fetched without any personal input. Holdings pasted into My shares are kept only in the local database: prices are asked for by

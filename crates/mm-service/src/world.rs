@@ -110,7 +110,7 @@ struct SavedWorld {
 /// The IMF's code as ISO has it.
 fn iso(imf: &str) -> &str {
     match imf {
-        "UVK" => "XKX",
+        "UVK" | "KOS" => "XKX",
         "WBG" => "PSE",
         c => c,
     }

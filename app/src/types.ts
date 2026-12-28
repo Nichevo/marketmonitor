@@ -377,7 +377,7 @@ export interface CongressView {
   months: CongressMonth[];
   members: CongressTally[];
   symbols: CongressTally[];
-  status: { trades: number; reports_read: number; waiting: number; paper: number; checked_at: number | null; error: string | null };
+  status: { trades: number; reports_read: number; waiting: number; paper: number; checked_at: number | null; error: string | null; senate: string | null };
 }
 
 /** "What happened next": what shares did after kinds of events, against their market. */

@@ -5,12 +5,12 @@
 
 use crate::econ_figures::{indicators, more, row_key, target, KEY_ROWS};
 use crate::sync::Service;
-use chrono::{Duration, NaiveDate, Utc};
+use chrono::{Datelike, Duration, NaiveDate, Utc};
 use mm_core::calendar::{nz_date, Event, Kind};
 use mm_core::hours::day_length;
 use mm_core::econ::{self, Make, Point, Summary};
 pub use mm_core::econ::number;
-use mm_sources::{fred, imf, worldmodel};
+use mm_sources::{fred, imf, worldmodel, SourceError};
 use serde::Serialize;
 
 /// One indicator on the page.
@@ -252,6 +252,14 @@ pub const IMF_MEASURES: &[(&str, &str, &str)] = &[
     ("BCA_NGDPD", "Current account", "% of GDP"),
 ];
 
+/// When the IMF was last asked, and the name its trouble goes by.
+const IMF_ASKED: &str = "imf:asked";
+const IMF_EVERY: i64 = 7 * 86_400;
+/// How long the IMF is left alone after it was asked, whatever came of it.
+const IMF_AGAIN: i64 = 6 * 3600;
+/// The page shows four years back.
+const IMF_YEARS_BACK: i32 = 10;
+
 /// The IMF's code for each country on the page.
 pub fn imf_code(country: &str) -> Option<&'static str> {
     Some(match country {
@@ -375,36 +383,38 @@ impl Service {
         let _ = s.mark_fetch(WM_MARK, 0);
     }
 
-    /// Downloads the IMF outlook once a week (it changes in April and October): every country, for
-    /// the map, or only the page's own when that fails.
+    /// Downloads the IMF outlook once a week (it changes in April and October): every country, all
+    /// measures at once. After a refusal the IMF is left alone for some hours.
     pub async fn sync_outlook(&self) -> usize {
         let now = Utc::now().timestamp();
-        let codes: Vec<&str> = COUNTRIES.iter().filter_map(|c| imf_code(c.0)).collect();
-        let mut n = 0;
-        for (m, _, _) in IMF_MEASURES {
-            let key = format!("imfw:{m}");
-            if self.store().blob(&key).ok().flatten().is_some_and(|(at, _)| now - at < 7 * 86_400) {
-                continue;
-            }
-            let got = match imf::fetch(&self.client, m, &[]).await {
-                Ok(y) if y.contains_key("NZL") => Ok(y),
-                _ => imf::fetch(&self.client, m, &codes).await,
-            };
-            match got {
-                Ok(y) => {
-                    if let Ok(j) = serde_json::to_string(&y) {
-                        let _ = self.store().put_blob(&key, now, &j);
-                        n += 1;
-                    }
-                    self.problems.lock().unwrap_or_else(|e| e.into_inner()).remove(&key);
-                }
-                Err(e) => {
-                    self.problems.lock().unwrap_or_else(|e| e.into_inner()).insert(key, e.to_string());
-                }
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(800)).await;
+        let asked = self.store().fetched_at(IMF_ASKED).ok().flatten();
+        let old = |m: &str| self.store().blob(&format!("imfw:{m}")).ok().flatten().is_none_or(|(at, _)| now - at >= IMF_EVERY);
+        if asked.is_some_and(|at| now - at < IMF_AGAIN) || !IMF_MEASURES.iter().any(|(m, _, _)| old(m)) {
+            return 0;
         }
-        n
+        let measures: Vec<&str> = IMF_MEASURES.iter().map(|(m, _, _)| *m).collect();
+        let got = imf::fetch(&self.client, &measures, Utc::now().year() - IMF_YEARS_BACK).await;
+        // Without a connection the IMF was never asked.
+        if !matches!(&got, Err(SourceError::Network(e)) if e.is_connect()) {
+            let _ = self.store().mark_fetch(IMF_ASKED, now);
+        }
+        let mut problems = self.problems.lock().unwrap_or_else(|e| e.into_inner());
+        match got {
+            Ok(all) => {
+                problems.remove(IMF_ASKED);
+                let mut n = 0;
+                for (m, y) in &all {
+                    if let Ok(j) = serde_json::to_string(y) {
+                        n += usize::from(self.store().put_blob(&format!("imfw:{m}"), now, &j).is_ok());
+                    }
+                }
+                n
+            }
+            Err(e) => {
+                problems.insert(IMF_ASKED.into(), e.to_string());
+                0
+            }
+        }
     }
 
     /// A saved IMF measure by country (`imf:` holds the page's own countries from older versions).
@@ -558,7 +568,7 @@ impl Service {
                 format!("{failing} indicator(s) missing: start Worldmodel, or add a free FRED API key in Settings (F9).")
             }
         });
-        let imf = problems.iter().find(|(k, _)| k.starts_with("imfw:")).map(|(_, e)| format!("The IMF outlook could not be downloaded ({e}); trying again later."));
+        let imf = problems.iter().find(|(k, _)| k.as_str() == IMF_ASKED).map(|(_, e)| format!("The IMF outlook could not be downloaded ({e}); trying again later."));
         let note = Some([note, imf].into_iter().flatten().collect::<Vec<_>>().join(" ")).filter(|n| !n.is_empty());
         let (fx, fx_label, index, index_label) = market_pair(country);
         let (fx_bars, ix_bars) = {
@@ -583,7 +593,6 @@ impl Service {
         upcoming.sort_by(|a, b| a.date.cmp(&b.date).then(a.at.cmp(&b.at)));
         upcoming.dedup_by(|a, b| a.date == b.date && a.title == b.title);
         upcoming.truncate(20);
-        use chrono::Datelike;
         let this_year = today.year();
         let (from, to) = (this_year - 4, this_year + 5);
         let outlook = self.outlook(country, from, to);

@@ -26,8 +26,6 @@ const PRICE_AGE: i64 = 4 * DAY + 12 * HOUR;
 const TOLD_AGE: i64 = 36 * HOUR;
 /// Your own shares' prices are waited for this long.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
-/// A source that hasn't answered for this long is worth saying.
-const SILENT: i64 = 6 * HOUR;
 
 /// The markets whose big days are told: one for each place or thing, with everyday names.
 const MARKETS: [(&str, &str); 11] = [
@@ -197,9 +195,9 @@ impl Service {
     fn app_troubles(&self, now: i64) -> Vec<Found> {
         let one = |id: String, weight: f64, head: String, why: String, short: String, cmd: &str| Found { id, kind: Kind::App, tone: Tone::Check, weight, head, why, short, cmd: cmd.into(), mine: false };
         let mut out: Vec<Found> = self
-            .silent_sources(now - SILENT)
+            .silent_sources(now)
             .into_iter()
-            .map(|(name, what, since)| one(format!("source|{name}|{}", nz_date(since)), 1.8, format!("{name} isn't answering"), format!("Not since {}, so this may be out of date: {what}.", nz_date(since).format("%-d %B")), name.into(), "SOURCES"))
+            .map(|(name, what, since)| one(format!("source|{name}|{}", nz_date(since)), 1.8, format!("{name} isn't answering"), format!("It last worked on {}, so this may be out of date: {what}.", nz_date(since).format("%-d %B")), name.into(), "SOURCES"))
             .collect();
         if let Some(p) = self.backup_problem() {
             out.push(one(format!("backup|{}", nz_date(now)), 4.5, "The daily backup didn't work".into(), full_stop(&p), "the backup".into(), "BACKUP"));

@@ -204,7 +204,7 @@ pub struct UpkeepView {
 }
 
 /// Sources and jobs in trouble, for the light in the status bar. Programs on this PC that are
-/// switched off don't count.
+/// switched off don't count, and neither do sources that never worked here.
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Light {
     pub failing: Vec<&'static str>,
@@ -277,17 +277,20 @@ impl Service {
     }
 
     pub fn light(&self) -> Light {
-        let hour_ago = Utc::now().timestamp() - 3600;
+        let now = Utc::now().timestamp();
+        let hour_ago = now - 3600;
         Light {
-            failing: source_rows().iter().filter(|r| !r.local && r.state == State::Failing).map(|r| r.name).collect(),
+            failing: source_rows().iter().filter(|r| !r.local && r.state == State::Failing && !r.seen.never_worked(now)).map(|r| r.name).collect(),
             crashed: self.upkeep.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, j)| j.last_crash.is_some_and(|t| t > hour_ago)).map(|(n, _)| *n).collect(),
             backup: self.backup_problem().is_some(),
         }
     }
 
-    /// Sources that have failed since before `then`: name, what they give, and since when.
-    pub(crate) fn silent_sources(&self, then: i64) -> Vec<(&'static str, &'static str, i64)> {
-        source_rows().into_iter().filter(|r| !r.local && r.state == State::Failing).filter_map(|r| Some((r.name, r.what, r.seen.since.filter(|t| *t < then)?))).collect()
+    /// Sources whose figures are getting too old because they fail: name, what they give, and
+    /// when they last worked.
+    pub(crate) fn silent_sources(&self, now: i64) -> Vec<(&'static str, &'static str, i64)> {
+        let seen = seen::seen();
+        seen::ALL.iter().filter(|s| !s.local).filter_map(|s| Some((s.name, s.what, seen.get(s.name)?.missed_since(now, s.good_for * 86_400)?))).collect()
     }
 
     pub fn upkeep_view(&self) -> UpkeepView {

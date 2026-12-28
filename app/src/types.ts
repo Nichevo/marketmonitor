@@ -164,7 +164,7 @@ export type RangeCode = (typeof RANGES)[number];
 
 // ── Calendar and chart events (crates/mm-core/src/calendar.rs) ──────────────
 
-export type EventKind = "rates" | "data" | "holiday" | "results" | "dividend" | "split" | "company";
+export type EventKind = "rates" | "data" | "holiday" | "results" | "dividend" | "split" | "company" | "rebalance";
 
 export interface CalEvent {
   /** New Zealand date, YYYY-MM-DD. */
@@ -521,14 +521,51 @@ export interface PeopleView {
   price: number | null; currency: string | null; fetched_at: number | null; note: string | null; read: number; watched: number;
   feed: { symbol: string; name: string; trade: InsiderTrade | null; rating: RatingChange | null; at: number }[];
 }
+// ── Other people's money (crates/mm-service/src: rebalance.rs, positions.rs, crowd.rs) ──────────
+
+/** A figure by day (days since 1970), oldest first. */
+export type Points = [number, number][];
+
+export type FundsWhat = "sp" | "russell" | "msci" | "asx" | "nzx" | "monthend" | "quarterend";
+export type LeanSide = "sell" | "buy" | "little";
+export interface RebalanceView {
+  dates: { what: FundsWhat; day: string; event: CalEvent }[];
+  lean: { since: number; day: number; shares: number; bonds: number; drift: number; side: LeanSide } | null;
+  month_end: string | null;
+  left: number;
+  record: {
+    cases: { end: number; drift: number; shares: number; bonds: number; after: number | null }[];
+    thirds: { side: LeanSide; from: number; to: number; n: number; shares: number; bonds: number; after: number; rose: number }[];
+    usual: number; usual_rose: number; apart: number;
+  } | null;
+  looked: { what: FundsWhat; market: string; study: { n: number; first: number; volume: number | null; moved: number; usual: number } }[];
+  since: number;
+  note: string | null;
+}
+
+export interface Bet { long: number; short: number; net: number; week: number | null; month: number | null; place: number | null }
+export interface FuturesRow { code: string; name: string; group: string; symbol: string; kind: "financial" | "commodity"; groups: string[]; day: number; bets: Bet[]; trail: [number, number[]][] }
+export interface PositionsView { rows: FuturesRow[]; next: number; read: number | null; note: string | null }
+export interface AfterThat { times: number; month: number; quarter: number; rose: number }
+export interface Tested { high: AfterThat | null; low: AfterThat | null; usual: AfterThat | null }
+export interface FuturesFull extends FuturesRow { prices: (number | null)[]; tested: Tested[] }
+
+export interface Gauge { key: string; value: number; day: number; before: number | null; place: number | null; trail: Points; span: number; tested: Tested; source: string }
+// crates/mm-core/src/highlights.rs
+export interface Highlight { ids: string[]; kind: string; tone: "up" | "down" | "check" | "ahead" | "news"; head: string; why: string; cmd: string; mine: boolean; done: boolean }
+export interface HighlightsView { points: Highlight[]; left: number; at: number }
+
+export interface CrowdView { gauges: Gauge[]; missing: [string, string][] }
+
 export interface MoveView {
   symbol: string; name: string; currency: string | null; price: number | null; points: { expiry: number; days: number; size: number }[]; results_at: number | null; results_move: number | null;
+  puts_open: number | null; puts_traded: number | null; guard: { days: number; below: number; above: number; put: number; call: number } | null;
   past: { date: string; change: number; detail: string }[]; past_average: number | null; usual_day: number | null; fetched_at: number | null; note: string | null;
 }
 export interface AlertRule { id: number; symbol: string; over: boolean; level: number; note: string; made: number; fired: number | null; name: string | null; price: number | null; away: number | null }
 /** The choices on the ALERT page. `lists` null = all watchlists; `own` = a share's own step, 0 when muted. */
 /** An Australian share sold short: percent of the company, points of change, and [day since 1970, percent]. */
-export interface ShortRow { symbol: string; name: string; pct: number; week: number | null; month: number | null; high: number; cover: number | null; followed: boolean; trail: [number, number][] }
+export interface ShortRow { symbol: string; name: string; pct: number; week: number | null; month: number | null; high: number; cover: number | null; value: number | null; followed: boolean; trail: Points }
 export interface ShortView { day: number | null; since: number | null; of: number; matched: number; rows: ShortRow[]; read: number | null; note: string | null }
 export interface ShareShort extends ShortRow { day: number; rank: number; of: number; level: string }
 

@@ -10,6 +10,72 @@ pub struct Quote {
     pub bid: Option<f64>,
     pub ask: Option<f64>,
     pub last: Option<f64>,
+    /// Contracts open at the end of the day before, and traded today.
+    #[serde(default)]
+    pub open: Option<f64>,
+    #[serde(default)]
+    pub traded: Option<f64>,
+}
+
+/// How many contracts there are on either side: puts pay when a share falls, calls when it rises.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Sides {
+    pub puts_open: f64,
+    pub calls_open: f64,
+    pub puts_traded: f64,
+    pub calls_traded: f64,
+}
+
+impl Sides {
+    pub fn add(&mut self, calls: &[Quote], puts: &[Quote]) {
+        let sum = |v: &[Quote], f: fn(&Quote) -> Option<f64>| v.iter().filter_map(f).sum::<f64>();
+        self.puts_open += sum(puts, |q| q.open);
+        self.calls_open += sum(calls, |q| q.open);
+        self.puts_traded += sum(puts, |q| q.traded);
+        self.calls_traded += sum(calls, |q| q.traded);
+    }
+
+    /// Puts for each call, once there are enough of both to mean something.
+    pub fn open(&self) -> Option<f64> {
+        (self.puts_open + self.calls_open >= ENOUGH && self.calls_open > 0.0).then_some(self.puts_open / self.calls_open)
+    }
+
+    pub fn traded(&self) -> Option<f64> {
+        (self.puts_traded + self.calls_traded >= ENOUGH && self.calls_traded > 0.0).then_some(self.puts_traded / self.calls_traded)
+    }
+}
+
+/// Fewer contracts than this and one buyer makes the figure.
+const ENOUGH: f64 = 500.0;
+
+/// What it costs to insure against a fall, beside what the same bet on a rise costs.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct Guard {
+    pub days: f64,
+    /// The prices from which they pay.
+    pub below: f64,
+    pub above: f64,
+    /// Their cost as fractions of the share's price.
+    pub put: f64,
+    pub call: f64,
+}
+
+/// How far from the price the two are.
+const AWAY: f64 = 0.05;
+
+/// The cost of a put about 5% below the price and a call as far above it.
+pub fn guard(price: f64, days: f64, calls: &[Quote], puts: &[Quote]) -> Option<Guard> {
+    if price <= 0.0 {
+        return None;
+    }
+    let near = |v: &[Quote], want: f64| {
+        v.iter()
+            .filter(|q| (q.strike / want - 1.0).abs() < 0.015)
+            .filter_map(|q| Some((q.strike, q.price()?)))
+            .min_by(|a, b| (a.0 - want).abs().total_cmp(&(b.0 - want).abs()))
+    };
+    let (p, c) = (near(puts, price * (1.0 - AWAY))?, near(calls, price * (1.0 + AWAY))?);
+    Some(Guard { days, below: p.0, above: c.0, put: p.1 / price, call: c.1 / price })
 }
 
 impl Quote {
@@ -59,7 +125,7 @@ mod tests {
     use super::*;
 
     fn q(strike: f64, bid: f64, ask: f64) -> Quote {
-        Quote { strike, bid: Some(bid), ask: Some(ask), last: Some(9.0) }
+        Quote { strike, bid: Some(bid), ask: Some(ask), last: Some(9.0), ..Default::default() }
     }
 
     #[test]
@@ -68,7 +134,7 @@ mod tests {
         let puts = [q(95.0, 0.8, 1.0), q(100.0, 1.9, 2.1), q(105.0, 5.0, 5.2)];
         assert!((expected_move(100.0, &calls, &puts).unwrap() - 0.05).abs() < 1e-9);
         // No bid after hours: the last trade stands in.
-        let shut = [Quote { strike: 100.0, bid: Some(0.0), ask: Some(0.0), last: Some(3.0) }];
+        let shut = [Quote { strike: 100.0, bid: Some(0.0), ask: Some(0.0), last: Some(3.0), ..Default::default() }];
         assert!((expected_move(100.0, &shut, &shut).unwrap() - 0.06).abs() < 1e-9);
         assert_eq!(expected_move(150.0, &calls, &puts), None);
         assert_eq!(expected_move(100.0, &calls, &[]), None);
@@ -81,5 +147,27 @@ mod tests {
         assert!((m - (0.0653834841531101f64.powi(2) - 0.025f64.powi(2)).sqrt()).abs() < 1e-12);
         assert_eq!(results_move(None, (0.05, 9.0)), 0.05);
         assert_eq!(results_move(Some((0.05, 5.0)), (0.05, 10.0)), 0.0);
+    }
+
+    #[test]
+    fn puts_for_each_call() {
+        let many = |strike, open, traded| Quote { strike, open: Some(open), traded: Some(traded), ..Default::default() };
+        let mut s = Sides::default();
+        s.add(&[many(90.0, 300.0, 10.0), many(100.0, 100.0, 5.0)], &[many(90.0, 200.0, 30.0), Quote::default()]);
+        assert_eq!(s.open(), Some(0.5));
+        // Too few traded to say anything.
+        assert_eq!(s.traded(), None);
+        assert_eq!(Sides { puts_open: 900.0, ..Default::default() }.open(), None);
+    }
+
+    #[test]
+    fn insurance_beside_a_bet() {
+        let calls = [q(100.0, 2.9, 3.1), q(105.0, 0.7, 0.9)];
+        let puts = [q(95.0, 1.1, 1.3), q(100.0, 1.9, 2.1)];
+        let g = guard(100.0, 30.0, &calls, &puts).unwrap();
+        assert!((g.put - 0.012).abs() < 1e-9 && (g.call - 0.008).abs() < 1e-9);
+        assert_eq!((g.below, g.above), (95.0, 105.0));
+        // Nothing traded near enough to 5% away.
+        assert_eq!(guard(120.0, 30.0, &calls, &puts), None);
     }
 }

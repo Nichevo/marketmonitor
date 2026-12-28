@@ -2,6 +2,8 @@
 // random walks from a fixed seed. The desktop app never uses this file.
 
 import { COUNTRIES_SHAPES } from "./worldmap";
+import { demoCrowd, demoMarketPositions, demoPositions, demoRebalance, fundDays } from "./mockcrowd";
+import { demoHighlights, demoTick } from "./mockhighlights";
 import type { DockPreview, Backup, UpkeepView, UpdateView, DeepList, DeepUnit, DeepView, Analysis, Bar, CalEvent, ChartData, Pin, Quote, ScanRow, Story, Watchlist } from "./types";
 
 const MARKETS = [
@@ -120,29 +122,35 @@ function rsi(x: number[], n = 14) {
   return out;
 }
 
-/** Made-up short selling: thirty codes and the demo share on the ASX. */
-const SHORTED = ["DEMO6.AX", ...Array.from({ length: 30 }, (_, i) => `ZZ${String.fromCharCode(65 + (i % 26))}${i > 25 ? 2 : ""}.AX`)];
+/** Made-up short selling: thirty codes and a demo share on the ASX, and as many US ones. */
+const codes = (end: string) => Array.from({ length: 30 }, (_, i) => `ZZ${String.fromCharCode(65 + (i % 26))}${i > 25 ? 2 : ""}${end}`);
+const SHORTED = { au: ["DEMO6.AX", ...codes(".AX")], us: ["DEMO1", "DEMO2", "DEMO3", ...codes("")] };
+const shortedIn = (symbol: string) => (symbol.endsWith(".AX") ? "au" as const : "us" as const);
 function demoTrail(symbol: string): [number, number][] {
-  const r = rng(hash(`${symbol}|short`)), last = Math.floor(NOW / 86400) - 6, out: [number, number][] = [];
+  const r = rng(hash(`${symbol}|short`)), out: [number, number][] = [];
   let v = 0.4 + r() * r() * 12;
+  // Six reports so far for a US share.
+  if (shortedIn(symbol) === "us") { const last = Math.floor(NOW / 86400) - 12; for (let k = 5; k >= 0; k--) { v = Math.max(0.1, v * (1.03 + (r() - 0.5) * 0.35)); out.push([last - k * 15, v]); } return out; }
+  const last = Math.floor(NOW / 86400) - 6;
   for (let d = last - 364; d <= last; d += d < last - 35 ? 7 : 1) { v = Math.max(0.02, v + (r() - 0.49) * (d < last - 35 ? 0.9 : 0.35)); if (d > last - 35 || (last - d) % 7 === 0) out.push([d, v]); }
   return out;
 }
 function demoShortRow(symbol: string): import("./types").ShortRow {
-  const trail = demoTrail(symbol), pct = trail[trail.length - 1][1], back = (n: number) => pct - trail.filter((p) => p[0] <= trail[trail.length - 1][0] - n).pop()![1];
-  return { symbol, name: symbol === "DEMO6.AX" ? "Demo company 6" : `Example ${symbol.slice(0, -3)} Ltd`, pct, week: back(7), month: back(30), high: Math.max(...trail.map((p) => p[1])), cover: symbol === "DEMO6.AX" ? pct * 1.3 : null, followed: symbol === "DEMO6.AX", trail };
+  const us = shortedIn(symbol) === "us", demo = symbol.startsWith("DEMO"), trail = demoTrail(symbol), pct = trail[trail.length - 1][1], back = (n: number) => pct - trail.filter((p) => p[0] <= trail[trail.length - 1][0] - n).pop()![1];
+  return { symbol, name: demo ? `Demo company ${symbol[4]}` : `Example ${symbol.replace(".AX", "")} ${us ? "Inc" : "Ltd"}`, pct, week: back(us ? 15 : 7), month: back(30), high: Math.max(...trail.map((p) => p[1])), cover: demo || us ? pct * 0.7 : null, value: us ? 3e8 * (1 + (hash(symbol) % 900)) : null, followed: demo, trail };
 }
-function demoShorts(q: { scope: string; words: string }): import("./types").ShortView {
-  const all = SHORTED.map(demoShortRow), w = q.words.toLowerCase(), month = (r: { month: number | null }) => r.month ?? 0;
-  const rows = all.filter((r) => (w ? r.symbol.toLowerCase().startsWith(w) || r.name.toLowerCase().includes(w) : q.scope === "mine" ? r.followed : q.scope === "up" ? month(r) >= 0.5 : q.scope === "down" ? month(r) <= -0.5 : true))
-    .sort((x, y) => (!w && q.scope === "up" ? month(y) - month(x) : !w && q.scope === "down" ? month(x) - month(y) : y.pct - x.pct));
+function demoShorts(q: { market: string; scope: string; words: string }): import("./types").ShortView {
+  const us = q.market === "us", all = SHORTED[us ? "us" : "au"].map(demoShortRow), w = q.words.toLowerCase(), change = (r: { month: number | null; week: number | null }) => (us ? r.week : r.month) ?? 0;
+  const rows = all.filter((r) => (w ? r.symbol.toLowerCase().startsWith(w) || r.name.toLowerCase().includes(w) : q.scope === "mine" ? r.followed : q.scope === "up" ? change(r) >= 0.5 : q.scope === "down" ? change(r) <= -0.5 : true))
+    .sort((x, y) => (!w && q.scope === "up" ? change(y) - change(x) : !w && q.scope === "down" ? change(x) - change(y) : y.pct - x.pct));
   const t = all[0].trail;
   return { day: t[t.length - 1][0], since: t[0][0], of: all.length, matched: rows.length, rows, read: NOW - 8000, note: null };
 }
 function demoShort(symbol: string): import("./types").ShareShort | null {
-  if (!SHORTED.includes(symbol)) return null;
-  const row = demoShortRow(symbol), all = SHORTED.map(demoShortRow);
-  return { ...row, day: row.trail[row.trail.length - 1][0], rank: all.filter((r) => r.pct > row.pct).length + 1, of: all.length, level: row.pct < 1 ? "hardly any" : row.pct < 4 ? "not unusual" : row.pct < 8 ? "a lot" : "one of the highest" };
+  const those = SHORTED[shortedIn(symbol)];
+  if (!those.includes(symbol)) return null;
+  const row = demoShortRow(symbol), all = those.map(demoShortRow), rank = all.filter((r) => r.pct > row.pct).length + 1;
+  return { ...row, day: row.trail[row.trail.length - 1][0], rank, of: all.length, level: rank < 3 ? "one of the highest" : rank < 9 ? "a lot" : rank < 25 ? "not unusual" : "less than most" };
 }
 
 /** Made-up NZ dollars for one US or Australian dollar. */
@@ -305,7 +313,7 @@ function demoUpkeep(): UpkeepView {
   const src: [string, string, number, string?, number?][] = [
     ["Yahoo prices", "Prices and history of shares, indexes, currencies and commodities", 0.1], ["Yahoo companies", "Details, accounts, results dates, analysts, insiders, options", 4], ["Yahoo markets", "Members of indexes, sectors, and private companies", 130],
     ["Yahoo calendar", "Results of economic releases", 12], ["ForexFactory", "Forecasts for economic releases", 1510, "it says it was asked too often (429)", 95], ["interest.co.nz", "New Zealand releases with their results", 21], ["Nager.Date", "Public holidays", 9200], ["FRED", "Economy figures, where Worldmodel has none", 340],
-    ["IMF", "The outlook for the next years", 0, "no answer in time", 2900], ["SEC", "US companies' accounts, reports and announcements", 38], ["US House", "Share trades of members of the House", 52], ["US Senate", "Share trades of senators", 51], ["NZX", "Announcements by New Zealand companies", 4], ["ASX", "Announcements and annual reports of Australian companies", 7], ["ASIC", "How much of each Australian share is sold short", 131], ["Company websites", "Annual reports of New Zealand companies", 1290],
+    ["IMF", "The outlook for the next years", 0, "no answer in time", 2900], ["SEC", "US companies' accounts, reports and announcements", 38], ["US House", "Share trades of members of the House", 52], ["US Senate", "Share trades of senators", 51], ["NZX", "Announcements by New Zealand companies", 4], ["ASX", "Announcements and annual reports of Australian companies", 7], ["ASIC", "How much of each Australian share is sold short", 131], ["CFTC", "Who holds the bets in US futures: funds, hedge funds, banks, small traders", 66], ["Company websites", "Annual reports of New Zealand companies", 1290],
     ["GitHub lists", "Members of the S&P 500 and of Congress", 4100], ["GitHub versions", "New versions of MarketMonitor", 66], ["Stooq", "US daily prices, when Yahoo has none", 0], ["Simplicity", "Unit prices of its funds", 95], ["Newsdesk", "News stories", 3], ["Worldmodel", "Economy figures and central banks", 9], ["Ollama", "The model that reads company reports", 800, "could not be reached", 70],
   ];
   const job = (name: string, what: string, working: number | null, done: number | null, next: number | null, crashes = 0) => ({ name, what, working_since: working == null ? null : now - working * 60, last_done: done == null ? null : now - done * 60, next: next == null ? null : now + next * 60, crashes, last_crash: crashes ? now - 41 * 60 : null });
@@ -314,7 +322,7 @@ function demoUpkeep(): UpkeepView {
     sources: src.map(([name, what, ok, why, since]) => ({ name, what, local: local.includes(name), state: why ? "failing" as const : ok ? "ok" as const : "new" as const, seen: { last_ok: ok ? Math.round(now - ok * 60) : null, last_fail: why ? now - 240 : null, fails: why ? 4 : 0, since: since ? now - since * 60 : null, why: why ?? null } })),
     jobs: [
       job("quotes", "Latest prices, and alerts on them", null, 0.05, 0.1), job("history", "Price history of the shares you follow", null, 11, 19), job("mentioned", "Price history of every other share a page names", 6, 34, null), job("dock", "Views for Window Dock", null, 0.02, 0.05), job("graphs", "5-minute prices for the graphs on Window Dock", null, 0.03, 0.05), job("handouts", "Prices for other programs on this PC", null, 0.1, 0.2), job("calendar", "Release dates, holidays and company dates", null, 22, 8), job("releases", "Results of economic releases", null, 12, 4),
-      job("announced", "Announcements to NZX and the ASX", null, 4, 6), job("shorts", "Short selling in Australia", null, 6, 4), job("economy", "Economy figures, and company details for watchlist columns", null, 9, 1), job("markets", "Members of markets and sectors, insiders and analysts", null, 15, 15), job("congress", "Share trades of members of Congress", null, 51, 9), job("after", "What happened next: announcements, news and measuring", null, 38, 22, 1),
+      job("announced", "Announcements to NZX and the ASX", null, 4, 6), job("shorts", "Short selling in Australia", null, 6, 4), job("crowd", "Who holds the bets, US short selling, options and lending", null, 9, 6), job("economy", "Economy figures, and company details for watchlist columns", null, 9, 1), job("markets", "Members of markets and sectors, insiders and analysts", null, 15, 15), job("congress", "Share trades of members of Congress", null, 51, 9), job("after", "What happened next: announcements, news and measuring", null, 38, 22, 1),
       job("accounts", "Ten years of accounts, and new annual reports", null, 27, 33), job("forecasts", "Weekly forecasts", null, 7, 13), job("ticker", "The ticker at the top of the screen", 320, null, null), job("backup", "The daily backup", null, 16, 14),
     ],
     log: ([[41, 1, "A background job crashed (What happened next: announcements, news and measuring); it starts again in 30 seconds"], [41, 1, "Crash at after.rs:0: a made-up crash for the demo"], [70, 0, "Ollama: could not be reached (it last worked today, 09:12)"], [95, 1, "ForexFactory: it says it was asked too often (429) (it last worked yesterday, 14:50)"], [300, 0, "US House works again, after 2 hours"], [318, 0, "Backed up"], [320, 0, "MarketMonitor demo started"], [735, 0, "Closed"], [1440, 0, "Backed up"], [2900, 1, "IMF: no answer in time (it has not worked yet)"]] as [number, number, string][]).map(([m, bad, text]) => ({ at: at(m), kind: bad ? "problem" as const : "info" as const, text })),
@@ -408,6 +416,12 @@ async function call(cmd: string, a: Record<string, any>): Promise<unknown> {
     case "forecast": return demoForecast(a.inputs);
     case "watch_info": return (a.symbols as string[]).map(demoInfo);
     case "short_selling": return demoShorts(a.query);
+    case "rebalancing": return demoRebalance();
+    case "positions": return demoPositions();
+    case "market_positions": return demoMarketPositions(a.code);
+    case "crowd": return demoCrowd();
+    case "highlights": return demoHighlights();
+    case "tick_highlights": return demoTick(a.ids, a.done);
     case "share_short": return demoShort(a.symbol);
     case "announcements": {
       const { scope, symbol, least, days, words } = a.query, order = ["routine", "news", "sensitive"], mine = [...new Set(watch.flatMap((w) => w.items.map((i) => i.symbol)))];
@@ -519,7 +533,7 @@ function demoEvent(date: string, country: string, title: string, kind: CalEvent[
 }
 
 function demoEvents(from: Date, to: Date): CalEvent[] {
-  const out: CalEvent[] = [];
+  const out: CalEvent[] = [], first = Math.floor(from.getTime() / 86400000);
   const today = iso(new Date());
   for (let d = new Date(from); d <= to; d.setUTCDate(d.getUTCDate() + 1)) {
     const day = iso(d);
@@ -539,7 +553,7 @@ function demoEvents(from: Date, to: Date): CalEvent[] {
     if (d.getUTCDate() === 20) out.push(demoEvent(day, "US", "Results (expected)", "results", 3, { symbol: "DEMO1", source: "demo", confirmed: false, forecast: "EPS 1.2" }));
     if (d.getUTCDate() === 13) out.push(demoEvent(day, "NZ", "Ex-dividend", "dividend", 2, { symbol: "DEMO4.NZ", actual: "0.12 NZD" }));
   }
-  return out;
+  return [...out, ...fundDays(first, Math.floor(to.getTime() / 86400000)).map((d) => d.event)];
 }
 
 /** Two years of one made-up release, a result a month. */
@@ -1438,6 +1452,7 @@ function demoMove(symbol: string): import("./types").MoveView {
   const past = Array.from({ length: 12 }, (_, i) => { const e = 1 + r(); return { date: isoDay(60 + i * 91), change: (r() - 0.45) * 0.16, detail: `EPS ${(e * 1.05).toFixed(2)}, expected EPS ${e.toFixed(2)}` }; });
   return {
     symbol, name: q.name!, currency: q.currency!, price: q.price!, results_at: us ? NOW + 31 * 86400 : null, results_move: us ? res : null, past, past_average: past.reduce((a, p) => a + Math.abs(p.change), 0) / 12, usual_day: 0.017,
+    puts_open: us ? 0.55 + r() * 0.8 : null, puts_traded: us ? 0.5 + r() * 0.8 : null, guard: us ? { days: 25, below: q.price! * 0.95, above: q.price! * 1.05, put: 0.021 + r() * 0.006, call: 0.016 + r() * 0.004 } : null,
     points: us ? [4, 11, 25, 39, 60, 88, 179].map((d) => ({ expiry: NOW + d * 86400, days: d, size: 0.8 * Math.sqrt(iv * iv * d * 0.7 + (d > 31 ? res * res : 0)) })) : [], fetched_at: us ? NOW - 300 : null,
     note: us ? null : "Yahoo has option prices for US shares only, so there is no expected move here. Its past moves on results still help.",
   };

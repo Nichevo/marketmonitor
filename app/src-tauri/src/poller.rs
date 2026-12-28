@@ -27,6 +27,7 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     keep("congress", &app, &st, congress_loop);
     keep("announced", &app, &st, announced_loop);
     keep("shorts", &app, &st, shorts_loop);
+    keep("crowd", &app, &st, crowd_loop);
     keep("markets", &app, &st, markets_loop);
     keep("after", &app, &st, after_loop);
     keep("accounts", &app, &st, deep_loop);
@@ -196,6 +197,18 @@ async fn shorts_loop(app: AppHandle, st: Arc<AppState>) {
             let _ = app.emit("shorts", ());
         }
         rest(&st, "shorts", 600).await;
+    }
+}
+
+/// Who holds the bets in US futures, short selling in the US, options and lending: looked at every
+/// 15 minutes, each fetched only when it is due.
+async fn crowd_loop(app: AppHandle, st: Arc<AppState>) {
+    rest(&st, "crowd", 130).await;
+    loop {
+        if st.svc.sync_crowd().await > 0 {
+            let _ = app.emit("crowd", ());
+        }
+        rest(&st, "crowd", 15 * 60).await;
     }
 }
 

@@ -8,6 +8,10 @@ import { renderCalendar } from "./calendar";
 import { destroyEconomy, renderEconomy } from "./economy";
 import { renderCompany } from "./company";
 import { refreshShorts, renderShorts, shortChip, shortFor } from "./shorts";
+import { renderRebalance } from "./rebalance";
+import { refreshWho, renderWho, whoOn } from "./who";
+import { crowdOn, refreshCrowd, renderCrowd } from "./crowd";
+import { renderHighlights } from "./highlights";
 import { announcedFor, refreshAnnounced, renderAnnounced } from "./announced";
 import { renderCongress, renderCongressBox } from "./congress";
 import { renderAfter } from "./after";
@@ -38,7 +42,7 @@ import { F, loadForecast, mountForecast, newShare, renderAccuracy, renderForecas
 import { AREAS, blocks, isWide, nudgeBlock, placeBlock, resetLayout, setBottomWide, setupLayout, showBlock, standardPlaces, type Area } from "./layout";
 import { COLS, GROUP_LABEL, GROUP_NEXT, PRESETS, getGroup, getSort, groupOf, listCols, nextSort, setGroup, setListCols, setYearBars, sortValue, sorted, yearBars, yearWords } from "./watchcols";
 
-type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | "upkeep" | "dock" | "ann" | "short" | MarketPage | DigPage;
+type View = "work" | "wall" | "scan" | "settings" | "help" | "cal" | "news" | "eco" | "co" | "cong" | "after" | "risk" | "mine" | "deep" | "acc" | "upkeep" | "dock" | "ann" | "short" | "rebal" | "who" | "crowd" | "today" | MarketPage | DigPage;
 
 const S = {
   info: null as AppInfo | null,
@@ -137,6 +141,7 @@ const FKEYS: [string, string, () => void][] = [
   ["WHY", "Why it moved", () => openDig("", "why")],
   ["ALERT", "Alerts", () => show("alerts")],
   ["MINE", "My shares", () => show("mine")],
+  ["TODAY", "Highlights", () => show("today")],
 ];
 
 export async function startTerminal(root: HTMLElement) {
@@ -226,6 +231,12 @@ export async function startTerminal(root: HTMLElement) {
   on("shorts", () => {
     if (S.view === "short") refreshShorts();
     else if (S.view === "work") loadShort(S.symbol);
+  });
+  // Futures positions, US short selling, options and lending.
+  on("crowd", () => {
+    if (S.view === "who") refreshWho();
+    else if (S.view === "crowd") refreshCrowd();
+    else if (S.view === "short") refreshShorts();
   });
   on("announced", () => {
     if (S.view === "ann") refreshAnnounced();
@@ -410,7 +421,7 @@ const showUpdates = () => void showSetting("#updates");
  *  index, the share last looked into. */
 function openScreens() {
   closeMenu();
-  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", dock: "DOCK", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: P.view === "bought" ? "RETURNS" : "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN", short: "SHORT" };
+  const here: Partial<Record<View, string>> = { work: "WORK", wall: "WALL", scan: "SCAN", settings: "SET", dock: "DOCK", help: "HELP", cal: "CAL", news: "NEWS", co: "DES", cong: "CONG", after: "AFTER", mkt: "MKT", sect: M.swarm ? "SWARM" : "SECT", heat: "HEAT", value: "VALUE", race: "RACE", health: "HEALTH", rot: "ROT", find: "FIND", why: "WHY", peers: "PEERS", people: "INS", move: "MOVE", days: "DAYS", alerts: "ALERTS", mine: P.view === "bought" ? "RETURNS" : "MINE", acc: "ACCURACY", deep: DP.symbol ? "DEEP" : "DEEP ALL", upkeep: "SOURCES", ann: "ANN", short: "SHORT", rebal: "REBAL", who: "WHO", crowd: "CROWD", today: "TODAY" };
   const company = (s: string) => !MARKET.test(resolveSymbol(s, fixedSymbols()));
   const onPage = S.view === "co" ? coSymbol || S.symbol : ["why", "peers", "people", "move", "days"].includes(S.view) ? D.symbol : S.view === "deep" && DP.symbol ? DP.symbol : S.symbol;
   // The Economy and list pages keep which view they are on in localStorage.
@@ -439,7 +450,7 @@ function show(v: View) {
   // The line at the bottom is about the page being left.
   if (v !== S.view) setStatus("");
   S.view = v;
-  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal", "news", "eco", "mkt", "sect", "find", "why", "alerts", "mine"][i] === v));
+  document.querySelectorAll<HTMLButtonElement>(".fkeys button").forEach((b, i) => b.classList.toggle("on", ["help", "work", "wall", "scan", "", "", "", "", "settings", "cal", "news", "eco", "mkt", "sect", "find", "why", "alerts", "mine", "today"][i] === v));
   const el = blankPage();
   studio?.destroy();
   studio = null;
@@ -449,12 +460,16 @@ function show(v: View) {
   else if (v === "wall") { el.innerHTML = `<div class="wall"></div>`; renderWall(); }
   else if (v === "scan") renderScanView(el);
   else if (v === "settings") renderSettings(el);
-  else if (v === "cal") renderCalendar(el, { openSymbol, setStatus });
+  else if (v === "cal") renderCalendar(el, { openSymbol, setStatus, openFunds: () => show("rebal") });
   else if (v === "news") renderNewsView(el, S.symbol, openSymbol, () => show("ann"));
   else if (v === "co") renderCompany(el, coSymbol || S.symbol, { openSymbol, setStatus, openDeep }).catch((e) => setStatus(String(e)));
   else if (v === "cong") { renderCongress(el, { openSymbol, setStatus }, congArg).catch((e) => setStatus(String(e))); congArg = ""; }
   else if (v === "ann") renderAnnounced(el, { openSymbol, setStatus, quote: (s) => S.quotes.get(s) }).catch((e) => setStatus(String(e)));
   else if (v === "short") renderShorts(el, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
+  else if (v === "rebal") renderRebalance(el, { setStatus }).catch((e) => setStatus(String(e)));
+  else if (v === "who") renderWho(el, { openSymbol, setStatus }).catch((e) => setStatus(String(e)));
+  else if (v === "today") renderHighlights(el, { setStatus, open: run }).catch((e) => setStatus(String(e)));
+  else if (v === "crowd") renderCrowd(el, { setStatus, open: run }).catch((e) => setStatus(String(e)));
   else if (v === "mine") renderMine(el, { openSymbol, setStatus, openWhy: (s, p) => { D.period = p; localStorage.setItem("mm.dig.period", p); openDig(s, "why"); } }).catch((e) => setStatus(String(e)));
   else if (v === "acc") renderAccuracy(el, { openSymbol, setStatus, showWeek: showSavedWeek }).catch((e) => setStatus(String(e)));
   else if (v === "deep") renderDeep(el, { openSymbol, setStatus, openCompany, fixed: fixedSymbols() }).catch((e) => setStatus(String(e)));
@@ -687,9 +702,9 @@ function closeMenu() {
 async function contextMenu(e: MouseEvent) {
   const t = e.target as HTMLElement;
   if (t.closest("input, textarea, .toolbar")) return;
-  // Above the chart, the share on it.
-  const head = t.closest<HTMLElement>(".studio-head");
-  if (head) head.dataset.s = S.symbol;
+  // Above a chart, the share on it.
+  const head = t.closest<HTMLElement>(".studio-head, #p-g2 > header");
+  if (head) head.dataset.s = head.matches(".studio-head") ? S.symbol : g2State().symbol;
   const host = t.closest<HTMLElement>("[data-s], tr[data-i]");
   const onTape = t.closest(".tape");
   if (!host && onTape) {
@@ -708,7 +723,7 @@ async function contextMenu(e: MouseEvent) {
   const name = sym ? `${sym.replace(/^\^/, "")}  ${label(sym) !== sym ? label(sym) : ""}`.trim() : host.dataset.l ?? "";
   const items: ([string, () => void] | null)[] = [];
   if (sym) {
-    items.push([`Open chart`, () => openSymbol(sym)]);
+    items.push([`Chart in G1`, () => openSymbol(sym)], [`Chart in G2${g2State().on ? "" : " (turns it on)"}`, () => openSecond(sym)]);
     if (!/[\^=]|-USD$|\.NYB$/.test(sym)) items.push([`Company details`, () => openCompany(sym)], [`Ten years in detail`, () => openDeep(sym)], [`Why did it move?`, () => openDig(sym, "why")], [`Closest rivals`, () => openDig(sym, "peers")], [`Insiders and analysts`, () => openDig(sym, "people")], [`Expected move`, () => openDig(sym, "move")]);
     if (/^\^|^(ES|NQ)=F$|^000300\.SS$/.test(sym) && sym !== "^VIX") items.push([`Companies in this market`, () => openMarket(sym)]);
     items.push([`Year by day`, () => openDig(sym, "days")]);
@@ -961,6 +976,15 @@ function openSymbol(sym: string) {
   loadSymbol(sym, true);
 }
 
+/** Opens a share in the second chart, G2, and shows that if it is off or shrunk. */
+function openSecond(sym: string) {
+  sym = resolveSymbol(sym, [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])]);
+  if (!sym) return;
+  if (S.view !== "work") show("work");
+  if (g2State().on) g2Open(sym); else toggleG2(true, sym);
+  showBlock("p-g2", true);
+}
+
 /** Shows or hides G2 under the chart studio. A new G2 starts on G1's share over a longer range. */
 function toggleG2(on = !g2State().on, symbol?: string) {
   const was = g2State();
@@ -1078,9 +1102,9 @@ async function loadEvents(sym: string) {
   renderEventStrip(events, news.stories, news.note);
 }
 
-/** How much of an ASX share is sold short, beside its price. */
+/** How much of an Australian or US share is sold short, beside its price. */
 async function loadShort(sym: string) {
-  const x = /\.AX$/.test(sym) ? await api.shareShort(sym).catch(() => null) : null;
+  const x = /\.AX$/.test(sym) || !/[.^=]/.test(sym) ? await api.shareShort(sym).catch(() => null) : null;
   if (sym !== S.symbol) return;
   S.short = x;
   renderQuoteHead();
@@ -1484,8 +1508,12 @@ function renderHelp(el: HTMLElement) {
     ["CORR", "How the shares in a list move together, and how that has changed (DCC-GARCH correlations)"],
     ["MIX", "Suggested mixes of the shares in a list: equal, by market value, least risk, Black-Litterman with your views"],
     ["BLOCKS", "Turn workspace blocks on and off and choose where each sits: left, middle, bottom or right (also the BLOCKS button on the chart studio). Or drag a block by its title bar"],
-    ["G2", "A second chart under the chart studio; G2 NVDA opens NVDA in it"],
-    ["SHORT / SHORT ZZQ", "How much of each Australian share is sold short, and how that is changing"],
+    ["G2", "A second chart under the chart studio; G2 NVDA opens NVDA in it, and so does Chart in G2 when you right-click a share"],
+    ["TODAY", "Highlights: at most ten things worth a look now, in plain words, each with a button to the page behind it. Also HIGHLIGHTS or REVIEW"],
+    ["CROWD", "What everyone else is doing and fearing: who is buying, borrowing, paying to be safe and betting on falls, each beside its own past"],
+    ["WHO / WHO GOLD", "Who's buying: what pension funds, hedge funds, banks and small traders hold in the big markets' futures, and when that is unusual for them"],
+    ["REBAL", "The days when index funds and balanced funds have to trade, which way they lean this month, and what markets did on such days before"],
+    ["SHORT / SHORT NVDA / SHORT BHP.AX", "How much of each US or Australian share is sold short, and how that is changing"],
     ["NZD", "Charts in NZ dollars, or back to the money each share trades in (also the NZ$ button)"],
     ["KALMAN, VSM", "Chart lines: Kalman trend; the S&P 500 drawn from the share's price at the left edge"],
     ["FORECAST", "Forecast lines on the chart, on or off; FORECAST WEEKLY shows the one saved for this week"],
@@ -1511,7 +1539,11 @@ function renderHelp(el: HTMLElement) {
     <p><b>Ten years in detail (DEEP).</b> The accounts of every company you follow come in by themselves: 15 years or so from the SEC for companies that file there, or from a file in data\\history made from a company's annual reports, with Yahoo's four years filling any gap. DOWNLOAD 10 YEARS fetches the annual reports themselves (put a contact email in F9 first: the SEC asks for one), and READ has the model on this PC go through each and compare it with the year before. That is slow, some minutes a report, and can be stopped and carried on later. New annual reports are looked for by themselves, daily once a year has ended: the new year is added beside the old ones, which are never changed or dropped. What the app adds to a company with a file of its own is kept apart, in data\\history\\added, with a copy from before each change. Each company you follow also brings in its rivals and the leaders of its industry, shown beside it on its page and in DEEP ALL. The file data\\related.json says which; a company it leaves out gets the two largest and the three nearest in size in its industry, once that market has been downloaded (MKT). New Zealand and Australian ones with only a few years also have years added from their older annual reports.</p>
     <p><b>One share looked into (WHY, PEERS, INS, MOVE).</b> WHY splits a move into the market's part (the index's move times how strongly the share followed it over a year), its sector's part and its own, and lists what happened around then; things near a move are not proof they caused it. PEERS puts a company beside the ones in its industry nearest in size. INS shows insiders' trades and analysts' changes; Yahoo has these mainly for US shares. MOVE reads US option prices: how far the market thinks a share could go, never which way.</p>
     <p><b>Health (HEALTH), rotation (ROT) and ideas (FIND).</b> HEALTH calls a move broad when at least 6 in 10 companies went the same way and the average company made most of it, and narrow when fewer than half did. ROT places each sector by how it did against its market over a longer stretch (left to right) and lately (down to up). FIND reads conditions separated by commas: a market, a sector, <code>yield &gt; 5</code>, <code>fpe &lt; 15</code>, <code>1Y &gt; 20</code>, <code>above 200d</code>, <code>buy</code>, <code>sort yield</code>; press WORDS for all of them.</p>
-    <p><b>Short selling (SHORT).</b> How much of each Australian share has been borrowed and sold by people betting on a lower price: the most, what is rising and falling over a month, and your own shares, each with its past year. ASIC, the companies regulator, publishes this for every trading day about four working days later. DAYS TO COVER is how long the short sellers would need to buy everything back at the share's usual trading. The figure also stands beside the price of an ASX share on the chart studio, and the ALERT page can tell you when short sellers pile in. New Zealand publishes nothing like it; for US shares see the short ratio on the company page.</p>
+    <p><b>Short selling (SHORT).</b> How much of each US or Australian share has been borrowed and sold by people betting on a lower price: the most, what is rising and falling, and your own shares, each with its past. Australia's figures come from ASIC, the companies regulator, for every trading day about four working days later. The US exchanges count every two weeks, and the app reads their figures from Yahoo, which gives only the newest: the past builds up here. DAYS TO COVER is how long the short sellers would need to buy everything back at the share's usual trading. The figure also stands beside the share's price on the chart studio, and the ALERT page can tell you when short sellers pile in. New Zealand publishes nothing like it.</p>
+    <p><b>Highlights (TODAY).</b> Everything the app knows, cut down to the few things most worth a look: never more than ten, the most important first, and fewer when little is going on. Price levels you set, your own shares, and moves at least three times a share's usual day come first; then rate decisions and results in the next days, holdings over your limits, days when funds have to trade, and what is far out of the ordinary in the economy, the futures or the crowd's mood. Many of one kind become one point. The button opens the page with the detail. A tick puts a point away from the next day on, until there is something new about it or a month has passed.</p>
+    <p><b>The crowd (CROWD).</b> A dozen measures of what other people are buying, borrowing, paying for protection and betting against, each placed in its own past from worried to eager. Pick one for its history, what it means, and what US shares did after it had been that far out. They are not added up to one score, because they often disagree, and a crowd can stay at one end for months. Borrowed money and the extra interest companies pay come from FRED and need its free key (Settings). Puts for each call and US short selling have no free history, so the app keeps its own: they need some months before they can be compared.</p>
+    <p><b>Who's buying (WHO).</b> The US futures regulator (CFTC) publishes what each kind of trader holds: pension and other big funds, hedge funds, banks, and those too small to report. The figure is bets on a rise less bets on a fall, as a share of the contracts usually open (the middle of the last 13 weeks, as twice as many can be open while old contracts are swapped for new ones). The dot shows where that is in the group's own past three years. Pick a cell for its history beside the price, and for what the price did after such times before. It covers 17 big markets, not single shares, and nothing on the New Zealand exchange. Since December 2026 it comes out twice a week, two days after the count.</p>
+    <p><b>Rebalancing (REBAL).</b> Index funds have to trade on the day their index changes, and funds with a fixed mix of shares and bonds have to sell what has run ahead by the end of a month. The page has the next twelve months' dates, which way balanced funds lean this month, and what happened at every month end since 2002. The calendar shows the same dates (REBALANCING switches them off).</p>
     <p><b>What happened next (AFTER).</b> Pick a kind of event and see what the share typically did over the next week, month, 3 months, 6 months and year, against its market (S&amp;P 500 for US shares, NZX 50 for NZ, ASX 200 for Australia). Events: US Congress members' buys and sells (from the day they were reported, and from the member's own trade date, broken down by member, party, chamber, size); company results that beat or missed; US company announcements by type (SEC 8-K: results, bosses changing, takeovers, major agreements, restatements...); chart signals (RSI, moving-average crosses, 52-week highs and lows); and news stories by kind. Every figure shows how many cases it rests on; under 30, or when the result could easily be chance, it is faded and says so. Prices for every share involved download in the background (daily only). US announcements come from the SEC; set <code>sec_contact</code> in Settings to an email the SEC can reach if it refuses (it asks programs to name a contact), or <code>sec</code> to <code>off</code>. Past patterns, not predictions.</p>
     <p><b>Economy (F12).</b> New Zealand, the US, Australia, the euro area, the UK, Japan, China and Canada, in four views. <b>BRIEF</b> starts with the picture in a few lines, then what you might have missed: rate moves, inflation crossing or leaving its target, jobs turning, figures at a multi-year high or low, markets that moved far more than usual in a month, and releases that missed their forecast. These are written by fixed rules from the published figures, not by an AI model; NEW marks what appeared in the last day. Below are the key figures. <b>FIGURES</b> has every figure as a tile, with a five-year graph, where it sits in its ten-year range, and the IMF outlook. <b>COMPARE</b> puts the eight economies side by side; striped figures are out of date. <b>BANKS</b> shows the central banks: each rate, whether it is being raised, cut or held, what is left after inflation, the next decision (New Zealand dates), how many banks raised and cut each month, and the rates of every other bank Worldmodel follows. Rates are monthly; a decision made since is added when the calendar has its result, and marked as not in yet when it does not. Click any figure for its whole history (2Y to MAX); right-click another, or use SECOND LINE, to draw two together. Dashed lines mark the central bank's inflation target. Below the chart: recent releases against forecast with how the currency and share index moved that day, and what's coming up, with what Worldmodel expects and how far off it usually is. Figures come from Worldmodel when it is running (Settings, <code>Worldmodel address</code>), and from FRED where that is newer or Worldmodel has none, which needs a free API key (Settings, <code>FRED API key</code>). All are saved in the data folder. To use a different FRED series for a tile, set <code>econ_series</code> in Settings, e.g. <code>nz_cpi=CPALTT01NZQ659N</code>.</p>
     <p><b>Events and news on charts.</b> EVENTS marks results (R, square), dividends (D), splits (S), annual and quarterly reports (AR, Q) above the bars, and the big releases and rate decisions for the share's own market (OCR, FED, CPI, GDP, JOBS) below them. NEWS marks Newsdesk stories (N; bigger for market-moving news). Point at a bar to read what happened. The strip under the price lists what is coming up.</p>
@@ -1594,6 +1626,10 @@ async function run(raw: string) {
       case "WORK": case "HOME": return show("work");
       case "NEWS": case "N": return show("news");
       case "SHORT": case "SHORTS": case "ASIC": shortFor(arg, (s) => resolveSymbol(s, fixedSymbols())); return show("short");
+      case "REBAL": case "REBALANCE": case "REBALANCING": return show("rebal");
+      case "WHO": case "COT": case "CFTC": case "POSITIONS": whoOn(arg); return show("who");
+      case "CROWD": case "MOOD": case "SENTIMENT": crowdOn(arg); return show("crowd");
+      case "TODAY": case "HIGHLIGHTS": case "HIGHLIGHT": case "REVIEW": return show("today");
       case "ANN": case "ANNOUNCEMENTS": case "ANNOUNCED": announcedFor(arg, (s) => resolveSymbol(s, fixedSymbols())); return show("ann");
       case "CONG": case "CONGRESS": case "POL": congArg = arg.trim(); return show("cong");
       case "MKT": case "MARKET": case "MARKETS": case "MEMBERS": return U.trim() ? openMarket(arg.trim()) : show("mkt");
@@ -1641,8 +1677,7 @@ async function run(raw: string) {
       case "MIX": case "MIXES": case "BL": riskTab = "mix"; return show("risk");
       case "VS": case "VSMKT": case "RELATIVE": riskTab = "vs"; return show("risk");
       case "G2": {
-        if (arg.trim()) { if (S.view !== "work") show("work"); if (g2State().on) return g2Open(resolveSymbol(arg.trim(), [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])])); return toggleG2(true, resolveSymbol(arg.trim(), [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])])); }
-        return toggleG2();
+        return arg.trim() ? openSecond(arg.trim()) : toggleG2();
       }
       case "BLOCKS": case "LAYOUT": {
         if (S.view !== "work") show("work");
@@ -1672,7 +1707,7 @@ async function run(raw: string) {
         studio = null;
         const now = new Date();
         const ym: [number, number] | undefined = m ? [Number(m[1]), Number(m[2])] : mi >= 0 ? [mi + 1 < now.getMonth() + 1 ? now.getFullYear() + 1 : now.getFullYear(), mi + 1] : undefined;
-        return renderCalendar(blankPage(), { openSymbol, setStatus }, ym);
+        return renderCalendar(blankPage(), { openSymbol, setStatus, openFunds: () => show("rebal") }, ym);
       }
       case "REFRESH": case "R": return refreshAll(true);
       case "PANEL": return api.togglePinned();

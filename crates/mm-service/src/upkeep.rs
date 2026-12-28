@@ -146,7 +146,7 @@ pub struct Upkeep {
 }
 
 /// The background jobs, in the order shown.
-pub const JOBS: [(&str, &str); 19] = [
+pub const JOBS: [(&str, &str); 20] = [
     ("quotes", "Latest prices, and alerts on them"),
     ("history", "Price history of the shares you follow"),
     ("mentioned", "Price history of every other share a page names"),
@@ -157,6 +157,7 @@ pub const JOBS: [(&str, &str); 19] = [
     ("releases", "Results of economic releases"),
     ("announced", "Announcements to NZX and the ASX"),
     ("shorts", "Short selling in Australia"),
+    ("crowd", "Who holds the bets, US short selling, options and lending"),
     ("economy", "Economy figures, and company details for watchlist columns"),
     ("markets", "Members of markets and sectors, insiders and analysts"),
     ("congress", "Share trades of members of Congress"),
@@ -282,6 +283,11 @@ impl Service {
             crashed: self.upkeep.jobs.lock().unwrap_or_else(|e| e.into_inner()).iter().filter(|(_, j)| j.last_crash.is_some_and(|t| t > hour_ago)).map(|(n, _)| *n).collect(),
             backup: self.backup_problem().is_some(),
         }
+    }
+
+    /// Sources that have failed since before `then`: name, what they give, and since when.
+    pub(crate) fn silent_sources(&self, then: i64) -> Vec<(&'static str, &'static str, i64)> {
+        source_rows().into_iter().filter(|r| !r.local && r.state == State::Failing).filter_map(|r| Some((r.name, r.what, r.seen.since.filter(|t| *t < then)?))).collect()
     }
 
     pub fn upkeep_view(&self) -> UpkeepView {

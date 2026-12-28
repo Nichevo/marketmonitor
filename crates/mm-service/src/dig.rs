@@ -17,7 +17,7 @@ use mm_core::calendar::{country_of_symbol, nz_date, Event, Kind};
 use mm_core::market::{listed_sector, period_index, period_starts, start_closes, PERIODS};
 use mm_core::hours::{exchange_of, is_open};
 use mm_core::moves::{beta, big_moves, split, usual_day, BigMove, Parts};
-use mm_core::options::{expected_move, results_move};
+use mm_core::options::{expected_move, guard, results_move, Guard, Sides};
 use mm_core::screen::Facts;
 use mm_sources::newsdesk::Story;
 use mm_sources::people::{InsiderTrade, People, RatingChange};
@@ -139,6 +139,10 @@ struct SavedOptions {
     price: f64,
     results_at: Option<i64>,
     points: Vec<Point>,
+    #[serde(default)]
+    sides: Sides,
+    #[serde(default)]
+    guard: Option<Guard>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -161,6 +165,10 @@ pub struct MoveView {
     pub past: Vec<PastResults>,
     /// The average size of the past moves on results.
     pub past_average: Option<f64>,
+    /// Puts for each call, open and traded today, and the cost of insurance beside a bet on a rise.
+    pub puts_open: Option<f64>,
+    pub puts_traded: Option<f64>,
+    pub guard: Option<Guard>,
     /// An ordinary day's move.
     pub usual_day: Option<f64>,
     pub fetched_at: Option<i64>,
@@ -571,8 +579,14 @@ impl Service {
         let price = first.price.ok_or("Yahoo has no price for this share")?;
         let want = wanted(&first.expiries, first.results_at, now);
         let chains: Vec<_> = stream::iter(want).map(|e| { let session = session.clone(); async move { session.chain(symbol, Some(e)).await } }).buffered(3).collect().await;
-        let points = chains.into_iter().flatten().filter_map(|c| Some(Point { expiry: c.expiry, days: (c.expiry - now) as f64 / DAY as f64, size: expected_move(price, &c.calls, &c.puts)? })).collect();
-        Ok(SavedOptions { price, results_at: first.results_at.filter(|r| *r > now), points })
+        let chains: Vec<_> = chains.into_iter().flatten().collect();
+        let days = |expiry: i64| (expiry - now) as f64 / DAY as f64;
+        let points = chains.iter().filter_map(|c| Some(Point { expiry: c.expiry, days: days(c.expiry), size: expected_move(price, &c.calls, &c.puts)? })).collect();
+        let mut sides = Sides::default();
+        chains.iter().for_each(|c| sides.add(&c.calls, &c.puts));
+        // About a month ahead: nearer ones cost next to nothing this far from the price.
+        let guard = chains.iter().filter(|c| days(c.expiry) >= 20.0).find_map(|c| guard(price, days(c.expiry), &c.calls, &c.puts));
+        Ok(SavedOptions { price, results_at: first.results_at.filter(|r| *r > now), points, sides, guard })
     }
 
     /// How far option prices say a share could move, by date and on its next results.
@@ -614,6 +628,7 @@ impl Service {
                     v.results_move = last(s.points.iter().find(|p| p.expiry > r)).map(|after| results_move(last(s.points.iter().rfind(|p| p.expiry <= r)), after));
                 }
                 v.points = s.points;
+                (v.puts_open, v.puts_traded, v.guard) = (s.sides.open(), s.sides.traded(), s.guard);
                 v.fetched_at = Some(at);
             }
             Err(e) => v.note = Some(e),

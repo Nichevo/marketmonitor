@@ -6,6 +6,7 @@ use crate::seen::{self, noted};
 use crate::company::Session;
 use crate::yahoo::HOSTS;
 use crate::{Result, SourceError};
+use mm_core::shorts::UsShort;
 use mm_core::symbols::is_valid_symbol;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -222,6 +223,55 @@ pub fn private_query() -> String {
     .to_string()
 }
 
+/// Shares in one answer of the screener.
+pub const SCREEN_MAX: usize = 250;
+
+/// The screener question for how much of each US company worth 300 million dollars or more is
+/// sold short, the biggest companies first.
+pub fn short_query(offset: usize) -> String {
+    let on = |e: &str| json!({"operator": "EQ", "operands": ["exchange", e]});
+    json!({
+        "size": SCREEN_MAX, "offset": offset, "sortField": "intradaymarketcap", "sortType": "DESC", "quoteType": "EQUITY",
+        "includeFields": ["ticker", "companyshortname", "intradaymarketcap", "short_percentage_of_shares_outstanding.value", "short_interest_percentage_change.value", "days_to_cover_short.value"],
+        "query": {"operator": "AND", "operands": [
+            {"operator": "EQ", "operands": ["region", "us"]},
+            {"operator": "GT", "operands": ["intradaymarketcap", 300_000_000]},
+            {"operator": "OR", "operands": [on("NMS"), on("NYQ"), on("NGM"), on("NCM"), on("ASE")]}
+        ]}
+    })
+    .to_string()
+}
+
+/// How many companies fit in all, and those in this answer that report anything sold short.
+pub fn parse_us_shorts(text: &str) -> Result<(usize, Vec<UsShort>)> {
+    let v = json_of(text)?;
+    let r = &v["finance"]["result"][0];
+    let rows = r["records"].as_array().ok_or_else(|| SourceError::Parse("no records".into()))?;
+    let list = rows
+        .iter()
+        .filter_map(|x| {
+            let symbol = text_of(&x["ticker"]).filter(|s| is_valid_symbol(s))?;
+            Some(UsShort {
+                name: text_of(&x["companyName"]).unwrap_or_else(|| symbol.clone()),
+                symbol,
+                // More than every share there is: the count of shares is of one class only.
+                pct: x["shortPercentageOfSharesOutstanding"].as_f64().filter(|p| *p > 0.0 && *p < 100.0)?,
+                change: x["shortInterestPercentageChange"].as_f64(),
+                cover: x["daysToCoverShort"].as_f64().filter(|d| *d > 0.0),
+                value: x["marketCap"].as_f64().unwrap_or(0.0),
+            })
+        })
+        .collect();
+    Ok((r["total"].as_u64().unwrap_or(0) as usize, list))
+}
+
+/// The day a share's figure for short selling was counted.
+pub fn parse_short_day(text: &str) -> Result<i64> {
+    let v = json_of(text)?;
+    let at = v["quoteSummary"]["result"][0]["defaultKeyStatistics"]["dateShortInterest"]["raw"].as_i64();
+    at.map(|t| t.div_euclid(86_400)).ok_or_else(|| SourceError::NoData("short selling".into()))
+}
+
 async fn body(r: reqwest::Response, source_name: &'static str) -> Result<String> {
     if !r.status().is_success() {
         return Err(SourceError::Status { source_name, status: r.status().as_u16() });
@@ -277,6 +327,23 @@ impl Session {
     pub async fn largest(&self, region: &str, exchange: &str, n: usize) -> Result<Vec<String>> {
         noted(&seen::YAHOO_MARKETS, async {
             parse_screen_symbols(&self.screen(largest_query(region, exchange, 0, n.min(250))).await?)
+        })
+        .await
+    }
+
+    /// The day of the newest report of short selling in the US: the same for every share, so one
+    /// of the biggest is asked about.
+    pub async fn short_day(&self) -> Result<i64> {
+        noted(&seen::YAHOO_MARKETS, async {
+            parse_short_day(&self.summary_module("AAPL", "defaultKeyStatistics").await?)
+        })
+        .await
+    }
+
+    /// How much of each US company is sold short, [`SCREEN_MAX`] companies at a time.
+    pub async fn us_shorts(&self, offset: usize) -> Result<(usize, Vec<UsShort>)> {
+        noted(&seen::YAHOO_MARKETS, async {
+            parse_us_shorts(&self.screen(short_query(offset)).await?)
         })
         .await
     }
@@ -361,5 +428,21 @@ mod tests {
         assert_eq!((p[1].name.as_str(), p[1].price), ("ZZZR.PVT", None));
         assert!(private_query().contains("PRIVATE_COMPANY"));
         assert!(largest_query("jp", "JPX", 0, 5).contains("JPX"));
+    }
+
+    // Figures made up.
+    #[test]
+    fn us_short_selling_is_read() {
+        let text = r#"{"finance":{"result":[{"total":2512,"records":[
+            {"ticker":"ZZQ","companyName":"Example Widgets Inc","marketCap":4.2E9,"daysToCoverShort":3.5,"shortInterestPercentageChange":-9.3,"shortPercentageOfSharesOutstanding":12.4},
+            {"ticker":"ZZB","companyName":"One Class Only","marketCap":4.1E9,"shortPercentageOfSharesOutstanding":148.0},
+            {"ticker":"ZZR","marketCap":4.0E9}]}]}}"#;
+        let (total, v) = parse_us_shorts(text).unwrap();
+        assert_eq!((total, v.len()), (2512, 1));
+        assert_eq!(v[0], UsShort { symbol: "ZZQ".into(), name: "Example Widgets Inc".into(), pct: 12.4, change: Some(-9.3), cover: Some(3.5), value: 4.2e9 });
+        let q: serde_json::Value = serde_json::from_str(&short_query(250)).unwrap();
+        assert_eq!((q["offset"].as_u64(), q["size"].as_u64()), (Some(250), Some(250)));
+        assert_eq!(parse_short_day(r#"{"quoteSummary":{"result":[{"defaultKeyStatistics":{"dateShortInterest":{"raw":864000}}}]}}"#).unwrap(), 10);
+        assert!(parse_short_day(r#"{"quoteSummary":{"result":[{"defaultKeyStatistics":{}}]}}"#).is_err());
     }
 }

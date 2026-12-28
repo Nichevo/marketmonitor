@@ -22,6 +22,26 @@ pub struct Short {
     pub pct: f64,
 }
 
+/// One US share as Yahoo's screener has it, from the exchanges' report every two weeks.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct UsShort {
+    pub symbol: String,
+    pub name: String,
+    /// Percent of all the company's shares.
+    pub pct: f64,
+    /// Percent more or fewer shares sold short than in the report before.
+    pub change: Option<f64>,
+    /// Days of ordinary trading to buy them all back.
+    pub cover: Option<f64>,
+    /// What the company is worth, in US dollars.
+    pub value: f64,
+}
+
+/// What was sold short a report ago, in percent of all shares, worked back from the change since.
+pub fn report_before(pct: f64, change: Option<f64>) -> Option<f64> {
+    change.filter(|c| *c > -99.0 && *c < 10_000.0).map(|c| pct / (1.0 + c / 100.0))
+}
+
 /// The days worth downloading out of those published, newest first: every day of the last five
 /// weeks, then the last one in each week for a year, without those already `here`.
 pub fn wanted(published: &[i64], here: &BTreeSet<i64>) -> Vec<i64> {
@@ -68,6 +88,16 @@ pub fn level(pct: f64) -> &'static str {
         p if p < 4.0 => "not unusual",
         p if p < 8.0 => "a lot",
         _ => "one of the highest",
+    }
+}
+
+/// The same for US shares, where far more is sold short: by the share's place among the others.
+pub fn level_by_rank(rank: usize, of: usize) -> &'static str {
+    match rank as f64 / of.max(1) as f64 {
+        p if p <= 0.05 => "one of the highest",
+        p if p <= 0.2 => "a lot",
+        p if p <= 0.7 => "not unusual",
+        _ => "less than most",
     }
 }
 
@@ -119,5 +149,17 @@ mod tests {
         assert_eq!(days_to_cover(6_000_000.0, None), None);
         assert_eq!(days_to_cover(0.0, Some(10.0)), None);
         assert_eq!((level(0.2), level(2.0), level(5.0), level(12.0)), ("hardly any", "not unusual", "a lot", "one of the highest"));
+    }
+
+    #[test]
+    fn a_place_in_words() {
+        assert_eq!([1, 100, 400, 900].map(|r| level_by_rank(r, 1000)), ["one of the highest", "a lot", "not unusual", "less than most"]);
+    }
+
+    #[test]
+    fn worked_back_a_report() {
+        assert_eq!(report_before(6.0, Some(20.0)), Some(5.0));
+        assert_eq!(report_before(6.0, None), None);
+        assert_eq!(report_before(6.0, Some(-100.0)), None);
     }
 }

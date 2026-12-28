@@ -37,11 +37,11 @@ impl Sides {
 
     /// Puts for each call, once there are enough of both to mean something.
     pub fn open(&self) -> Option<f64> {
-        (self.puts_open + self.calls_open >= ENOUGH && self.calls_open > 0.0).then(|| self.puts_open / self.calls_open)
+        (self.puts_open + self.calls_open >= ENOUGH && self.calls_open > 0.0).then_some(self.puts_open / self.calls_open)
     }
 
     pub fn traded(&self) -> Option<f64> {
-        (self.puts_traded + self.calls_traded >= ENOUGH && self.calls_traded > 0.0).then(|| self.puts_traded / self.calls_traded)
+        (self.puts_traded + self.calls_traded >= ENOUGH && self.calls_traded > 0.0).then_some(self.puts_traded / self.calls_traded)
     }
 }
 

@@ -699,9 +699,9 @@ function closeMenu() {
 async function contextMenu(e: MouseEvent) {
   const t = e.target as HTMLElement;
   if (t.closest("input, textarea, .toolbar")) return;
-  // Above the chart, the share on it.
-  const head = t.closest<HTMLElement>(".studio-head");
-  if (head) head.dataset.s = S.symbol;
+  // Above a chart, the share on it.
+  const head = t.closest<HTMLElement>(".studio-head, #p-g2 > header");
+  if (head) head.dataset.s = head.matches(".studio-head") ? S.symbol : g2State().symbol;
   const host = t.closest<HTMLElement>("[data-s], tr[data-i]");
   const onTape = t.closest(".tape");
   if (!host && onTape) {
@@ -720,7 +720,7 @@ async function contextMenu(e: MouseEvent) {
   const name = sym ? `${sym.replace(/^\^/, "")}  ${label(sym) !== sym ? label(sym) : ""}`.trim() : host.dataset.l ?? "";
   const items: ([string, () => void] | null)[] = [];
   if (sym) {
-    items.push([`Open chart`, () => openSymbol(sym)]);
+    items.push([`Chart in G1`, () => openSymbol(sym)], [`Chart in G2${g2State().on ? "" : " (turns it on)"}`, () => openSecond(sym)]);
     if (!/[\^=]|-USD$|\.NYB$/.test(sym)) items.push([`Company details`, () => openCompany(sym)], [`Ten years in detail`, () => openDeep(sym)], [`Why did it move?`, () => openDig(sym, "why")], [`Closest rivals`, () => openDig(sym, "peers")], [`Insiders and analysts`, () => openDig(sym, "people")], [`Expected move`, () => openDig(sym, "move")]);
     if (/^\^|^(ES|NQ)=F$|^000300\.SS$/.test(sym) && sym !== "^VIX") items.push([`Companies in this market`, () => openMarket(sym)]);
     items.push([`Year by day`, () => openDig(sym, "days")]);
@@ -971,6 +971,15 @@ function openSymbol(sym: string) {
   if (!sym) return;
   if (S.view !== "work") show("work");
   loadSymbol(sym, true);
+}
+
+/** Opens a share in the second chart, G2, and shows that if it is off or shrunk. */
+function openSecond(sym: string) {
+  sym = resolveSymbol(sym, [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])]);
+  if (!sym) return;
+  if (S.view !== "work") show("work");
+  if (g2State().on) g2Open(sym); else toggleG2(true, sym);
+  showBlock("p-g2", true);
 }
 
 /** Shows or hides G2 under the chart studio. A new G2 starts on G1's share over a longer range. */
@@ -1496,7 +1505,7 @@ function renderHelp(el: HTMLElement) {
     ["CORR", "How the shares in a list move together, and how that has changed (DCC-GARCH correlations)"],
     ["MIX", "Suggested mixes of the shares in a list: equal, by market value, least risk, Black-Litterman with your views"],
     ["BLOCKS", "Turn workspace blocks on and off and choose where each sits: left, middle, bottom or right (also the BLOCKS button on the chart studio). Or drag a block by its title bar"],
-    ["G2", "A second chart under the chart studio; G2 NVDA opens NVDA in it"],
+    ["G2", "A second chart under the chart studio; G2 NVDA opens NVDA in it, and so does Chart in G2 when you right-click a share"],
     ["CROWD", "What everyone else is doing and fearing: who is buying, borrowing, paying to be safe and betting on falls, each beside its own past"],
     ["WHO", "Who's buying: what pension funds, hedge funds, banks and small traders hold in the big markets' futures, and when that is unusual for them"],
     ["REBAL", "The days when index funds and balanced funds have to trade, which way they lean this month, and what markets did on such days before"],
@@ -1662,8 +1671,7 @@ async function run(raw: string) {
       case "MIX": case "MIXES": case "BL": riskTab = "mix"; return show("risk");
       case "VS": case "VSMKT": case "RELATIVE": riskTab = "vs"; return show("risk");
       case "G2": {
-        if (arg.trim()) { if (S.view !== "work") show("work"); if (g2State().on) return g2Open(resolveSymbol(arg.trim(), [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])])); return toggleG2(true, resolveSymbol(arg.trim(), [...(S.info?.markets ?? []), ...(S.info?.macro_board ?? [])])); }
-        return toggleG2();
+        return arg.trim() ? openSecond(arg.trim()) : toggleG2();
       }
       case "BLOCKS": case "LAYOUT": {
         if (S.view !== "work") show("work");

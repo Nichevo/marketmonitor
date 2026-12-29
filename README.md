@@ -2,8 +2,9 @@
 
 A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyboard-first.
 
-- **Highlights** (`TODAY`): at most ten large points with what is most worth a look now, in plain words, the
-  most important first, each with a button to the page behind it. Big moves, your own shares, results and rate
+- **Highlights** (`TODAY`): ten large points at first with what is most worth a look now, in plain words, the
+  most important on top, each with a button to the page behind it. Big moves in a day or a month, highs and lows
+  of the year, your own shares, results and rate
   decisions coming up, and what is out of the ordinary elsewhere. A tick puts one away.
 - **Workspace** (F2): watchlists with today's sparkline and a year-range bar, chart studio, trend read, long view,
   world markets, macro board (currencies, rates, commodities, crypto) and movers.

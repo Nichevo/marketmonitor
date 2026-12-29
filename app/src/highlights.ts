@@ -1,5 +1,5 @@
-// The few things most worth a look today (page TODAY): at most ten large points, the most
-// important first, each in a sentence or two with a button to the page that has the rest.
+// The few things most worth a look today (page TODAY): ten large points at first, the most
+// important on top, and a button for any more, each in a sentence or two with a button to the page that has the rest.
 // The engine chooses them (crates/mm-core/src/highlights.rs); a tick puts one away.
 
 import { api } from "./api";
@@ -37,14 +37,17 @@ export async function renderHighlights(el: HTMLElement, hooks: Hooks) {
   const q = <T extends HTMLElement>(s: string) => el.querySelector<T>(s)!;
   const body = q(".kp-body");
   let v: HighlightsView | null = null;
+  let all = false;
 
   const draw = () => {
     if (!v) return;
     q(".kp-sum").textContent = summary(v);
     body.innerHTML = v.points.length
-      ? `<ol class="kp-list">${v.points.map(point).join("")}</ol>`
+      ? `<ol class="kp-list">${(all ? v.points : v.points.slice(0, v.points.length - v.more)).map(point).join("")}</ol>${v.more ? `<button class="kp-more" aria-expanded="${all}">${all ? "Show fewer" : `Show ${v.more} more`}</button>` : ""}`
       : `<div class="empty kp-none"><b>Nothing stands out right now.</b><br>No unusual moves among the shares you follow, and nothing big in the next few days.</div>`;
-    q(".cg-foot").textContent = `Never more than ten, the most important first.${v.left ? ` ${v.left} smaller thing${v.left === 1 ? " was" : "s were"} left out.` : ""} A tick puts one away from tomorrow on, until there is something new about it or a month has passed. None of it is advice to buy or sell.`;
+    q(".cg-foot").textContent = `The most important first. A tick puts one away from tomorrow on, until there is something new about it or a month has passed. None of it is advice to buy or sell.`;
+    const more = body.querySelector<HTMLElement>(".kp-more");
+    if (more) more.onclick = () => { all = !all; draw(); body.querySelector<HTMLElement>(".kp-more")?.focus(); };
     body.querySelectorAll<HTMLElement>(".kp-item").forEach((li) => {
       const p = v!.points[Number(li.dataset.i)];
       li.onclick = () => hooks.open(p.cmd);

@@ -1,15 +1,16 @@
 //! The Highlights page: of everything the app knows, the few things worth a look today. Each rule
 //! turns one kind of news into a plain headline and a line on why it matters; [`pick`] puts the
-//! most important first, joins what belongs together, and never shows more than [`MOST`].
+//! most important first and joins what belongs together. The page opens with the first [`MOST`].
 
 use crate::brief::Item;
 use crate::calendar::{Event, Kind as On};
 use crate::holdings::Mix;
 use crate::rebalance::{self, Lean, Side, Third, What};
-use chrono::{NaiveDate, TimeZone};
+use chrono::{Datelike, Duration, NaiveDate, TimeZone, Weekday};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
+/// How many the page opens with; the rest are a click away.
 pub const MOST: usize = 10;
 /// Days that a point stays away after it was ticked off. If it still holds then, it comes back.
 pub const REST: i64 = 30;
@@ -40,9 +41,16 @@ pub enum Kind {
     Stopped,
     Move,
     Market,
+    Month,
+    Record,
+    High,
+    Low,
+    Fallen,
     Results,
     Rates,
     Data,
+    Closed,
+    Report,
     Announced,
     Limit,
     Stress,
@@ -76,6 +84,12 @@ impl Kind {
         match self {
             Kind::Move => (3, Rest::Joined("more companies moved far more than usual", "SCAN")),
             Kind::Market => (2, Rest::Joined("more markets moved far more than usual", "WORK")),
+            Kind::Month => (2, Rest::Joined("more companies moved far more than usual in a month", "SCAN")),
+            // Two or more are named together; the scanner has how far each is from its high.
+            Kind::High => (0, Rest::Joined("companies hit their highest price in a year", "SCAN")),
+            Kind::Low => (0, Rest::Joined("companies hit their lowest price in a year", "SCAN")),
+            Kind::Fallen => (0, Rest::Joined("companies fell to 20% below their high", "SCAN")),
+            Kind::Record => (2, Rest::Also),
             Kind::Results => (2, Rest::Joined("more companies report results this week", "CAL")),
             Kind::Announced => (2, Rest::Joined("more companies told the exchange something important", "ANN")),
             Kind::Level => (3, Rest::Joined("more price levels were reached", "ALERTS")),
@@ -120,8 +134,8 @@ pub struct Point {
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Picked {
     pub points: Vec<Point>,
-    /// Smaller things that had no room.
-    pub left: usize,
+    /// How many at the end only show when asked for.
+    pub more: usize,
 }
 
 /// Names after one another, with the rest counted.
@@ -176,9 +190,8 @@ pub fn pick(mut found: Vec<Found>, looked: &BTreeMap<String, i64>, today: i64) -
         out.extend(points);
     }
     out.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.ids[0].cmp(&b.1.ids[0])));
-    let left = out.len().saturating_sub(MOST);
-    out.truncate(MOST);
-    Picked { points: out.into_iter().map(|x| x.1).collect(), left }
+    let more = out.len().saturating_sub(MOST);
+    Picked { points: out.into_iter().map(|x| x.1).collect(), more }
 }
 
 // ── Words ────────────────────────────────────────────────────────────────
@@ -308,6 +321,117 @@ pub fn moved(m: &Moved) -> Option<Found> {
     })
 }
 
+/// Trading days in the month and in the year that a share's past is looked at over.
+const MONTH: usize = 21;
+const YEAR: usize = 250;
+/// A month's move is unusual from this many times the usual month's on: such months are rarer
+/// than the figure looks, as it is set against the spread and not the average.
+const UNUSUAL_MONTH: f64 = 1.4;
+/// The least that a company moves in a month to be told, in percent, and the least for one too
+/// new to say what is usual.
+const MONTH_LEAST: f64 = 8.0;
+const MONTH_NEW: f64 = 40.0;
+/// A high or low counts for this many trading days.
+const RECENT: usize = 5;
+
+/// The past of a share or market: a close for each trading day, today's price last.
+#[derive(Debug, Clone, Default)]
+pub struct Past<'a> {
+    pub symbol: &'a str,
+    pub name: &'a str,
+    pub company: bool,
+    pub mine: bool,
+    pub closes: &'a [(NaiveDate, f64)],
+}
+
+fn change(from: f64, to: f64) -> f64 {
+    (to / from - 1.0) * 100.0
+}
+
+/// A company's move over a month, when it is far bigger than its usual month. `market` is its
+/// market's name and closes.
+pub fn month(p: &Past, market: Option<(&str, &[(NaiveDate, f64)])>) -> Option<Found> {
+    let c = p.closes;
+    let start = c.len().checked_sub(MONTH + 1)?;
+    let ((from, then), (to, now)) = (c[start], c[c.len() - 1]);
+    if then <= 0.0 || now <= 0.0 || (to - from).num_days() > 45 {
+        return None;
+    }
+    let by = change(then, now);
+    // What was usual before this month.
+    let days: Vec<f64> = c[start.saturating_sub(YEAR)..=start].windows(2).filter(|w| w[0].1 > 0.0).map(|w| change(w[0].1, w[1].1)).collect();
+    let mean = days.iter().sum::<f64>() / days.len().max(1) as f64;
+    let spread = (days.iter().map(|x| (x - mean).powi(2)).sum::<f64>() / days.len().max(1) as f64).sqrt();
+    let times = (days.len() >= 60 && spread > 0.0).then(|| by.abs() / (spread * (MONTH as f64).sqrt()));
+    if !times.map_or(by.abs() >= MONTH_NEW, |t| t >= UNUSUAL_MONTH && by.abs() >= MONTH_LEAST) {
+        return None;
+    }
+    let usual = times.map_or_else(|| "It is too new to say what is usual for it.".into(), |t| format!("About {t:.1} times its usual month."));
+    let on = |all: &[(NaiveDate, f64)], d: NaiveDate| all[..all.partition_point(|x| x.0 <= d)].last().map(|x| x.1).filter(|v| *v > 0.0);
+    let beside = market.and_then(|(n, all)| Some((n, change(on(all, from)?, on(all, to)?)))).map(|(n, x)| if x.abs() < 0.05 { format!("The {n} hardly moved.") } else { format!("The {n} {} {}.", did(x), size(x)) }).unwrap_or_default();
+    Some(Found {
+        // The same for as long as the month lasts: a tick puts it away for that long.
+        id: format!("month|{}|{}", p.symbol, if by > 0.0 { "up" } else { "down" }),
+        kind: Kind::Month,
+        tone: if by > 0.0 { Tone::Up } else { Tone::Down },
+        weight: 2.9 + times.unwrap_or(UNUSUAL_MONTH).min(5.0) * 0.4 + if p.mine { 2.0 } else { 0.0 },
+        head: format!("{} {} {} in a month", p.name, did(by), size(by)),
+        why: joined(&[usual, beside]),
+        short: format!("{} {}{}", p.name, if by > 0.0 { "+" } else { "−" }, size(by)),
+        cmd: p.symbol.into(),
+        mine: p.mine,
+    })
+}
+
+/// The highest or lowest close in a year within the last few trading days, or a fall through 20%
+/// below the year's high.
+pub fn peak(p: &Past) -> Option<Found> {
+    let c = p.closes;
+    let last = c.len().checked_sub(1)?;
+    // The year before a day; none when the past doesn't reach back that far.
+    let year = |i: usize| {
+        let from = c[i].0 - Duration::days(365);
+        (c[0].0 <= from + Duration::days(7)).then(|| &c[c.partition_point(|x| x.0 < from)..i]).filter(|y| y.len() >= YEAR * 4 / 5)
+    };
+    let top = |y: &[(NaiveDate, f64)]| y.iter().map(|x| x.1).fold(f64::MIN, f64::max);
+    let low = |y: &[(NaiveDate, f64)]| y.iter().map(|x| x.1).fold(f64::MAX, f64::min);
+    let recent = || (c.len().saturating_sub(RECENT)..=last).rev();
+    let on = |i: usize| format!("On {}", c[i].0.format("%A %-d %B"));
+    let own = if p.mine { 1.8 } else { 0.0 };
+    // A market's high says more than one share's, and older ones less.
+    let weigh = |company: f64, market: f64, i: usize| if p.company { company } else { market } - (last - i) as f64 * 0.1 + own;
+    let made = |word: &str, tone: Tone, kind: Kind, weight: f64, head: String, why: String| Found {
+        id: format!("{word}|{}", p.symbol),
+        kind: if p.company { kind } else { Kind::Record },
+        tone,
+        weight,
+        head,
+        why,
+        short: if p.company { p.name.into() } else { format!("{} at {} in a year", p.name.replacen("The ", "the ", 1), if word == "high" { "its highest" } else { "its lowest" }) },
+        cmd: p.symbol.into(),
+        mine: p.mine,
+    };
+    let thing = if p.company { "price" } else { "level" };
+    if let Some((i, y)) = recent().find_map(|i| year(i).filter(|y| c[i].1 > top(y)).map(|y| (i, y))) {
+        let why = format!("{}. It was {} above its lowest of the year before.", on(i), size(change(low(y), c[i].1)));
+        return Some(made("high", Tone::Up, Kind::High, weigh(2.9, 4.4, i), format!("{} hit its highest {thing} in a year", p.name), why));
+    }
+    if let Some((i, y)) = recent().find_map(|i| year(i).filter(|y| c[i].1 < low(y)).map(|y| (i, y))) {
+        let why = format!("{}. It was {} below its highest of the year before.", on(i), size(change(top(y), c[i].1)));
+        return Some(made("low", Tone::Down, Kind::Low, weigh(3.3, 4.8, i), format!("{} hit its lowest {thing} in a year", p.name), why));
+    }
+    let under = |i: usize| year(i).map(|y| c[i].1 <= top(y) * 0.8);
+    // Through it in the last days, still there, and not after hovering around it for a month.
+    let i = (c.len().saturating_sub(RECENT)..=last).find(|i| under(*i) == Some(true))?;
+    if under(last) != Some(true) || (i.saturating_sub(MONTH)..i).any(|j| under(j) != Some(false)) {
+        return None;
+    }
+    let high = top(year(last)?);
+    let mut f = made("fallen", Tone::Down, Kind::Fallen, weigh(3.2, 5.2, i), format!("{} is {} below its high", p.name, size(change(high, c[last].1))), format!("It went through 20% below its highest of the past year on {}.", c[i].0.format("%A %-d %B")));
+    f.short = format!("{} −{}", p.name.trim_start_matches("The "), size(change(high, c[last].1)));
+    Some(f)
+}
+
 /// A day's change in everything you hold, in percent; `most` is the share that did the most of
 /// it, with its own change.
 pub fn mine(day: NaiveDate, change: f64, most: Option<(&str, f64)>, index: Option<(&str, f64)>) -> Option<Found> {
@@ -434,6 +558,24 @@ pub fn coming(events: &[Event], now: i64, today: NaiveDate) -> Vec<Found> {
             _ => String::new(),
         };
         let place = if e.country == "NZ" { "New Zealand" } else { e.country.as_str() };
+        if e.kind == On::Data && near && (0..=3).contains(&days) && e.title.to_lowercase().contains("minutes") {
+            let Some((name, _)) = bank(&e.country) else { continue };
+            let id = format!("minutes|{}|{}", e.country, e.date);
+            if !out.iter().any(|x| x.id == id) {
+                out.push(Found {
+                    id,
+                    kind: Kind::Data,
+                    tone: Tone::Ahead,
+                    weight: 3.7 - days as f64 * 0.3,
+                    head: format!("{name} publishes its meeting notes {}{time}", when(e.date, today)),
+                    why: "They show how split it was at its last interest rate decision, and hint at the next one.".into(),
+                    short: format!("{name}'s meeting notes {}", when(e.date, today)),
+                    cmd: "CAL".into(),
+                    mine: false,
+                });
+            }
+            continue;
+        }
         let f = match e.kind {
             On::Rates if (0..=if near { 7 } else { 2 }).contains(&days) => {
                 let Some((name, matters)) = bank(&e.country) else { continue };
@@ -471,6 +613,82 @@ pub fn coming(events: &[Event], now: i64, today: NaiveDate) -> Vec<Found> {
         }
     }
     out
+}
+
+/// Easter Sunday less two days (the usual calendar rule, by Butcher).
+fn good_friday(y: i32) -> NaiveDate {
+    let (a, b, c) = (y % 19, y / 100, y % 100);
+    let h = (19 * a + b - b / 4 - (b - (b + 8) / 25 + 1) / 3 + 15) % 30;
+    let l = (32 + 2 * (b % 4) + 2 * (c / 4) - h - c % 4) % 7;
+    let m = (a + 11 * h + 22 * l) / 451;
+    let n = h + l - 7 * m + 114;
+    NaiveDate::from_ymd_opt(y, (n / 31) as u32, (n % 31 + 1) as u32).unwrap_or_default() - Duration::days(2)
+}
+
+/// Why a share market is shut on a day, from its country's public holidays. A public holiday
+/// isn't always one for the exchange, or the other way round.
+fn shut(country: &str, day: NaiveDate, holidays: &[Event]) -> Option<String> {
+    if matches!(day.weekday(), Weekday::Sat | Weekday::Sun) {
+        return None;
+    }
+    let (m, d) = (day.month(), day.day());
+    // New York trades on Columbus Day and Veterans Day, and on the last day of the year.
+    if country == "US" && (m == 10 || (m == 11 && d < 20) || (m == 12 && d == 31)) {
+        return None;
+    }
+    if ["US", "AU", "NZ"].contains(&country) && day == good_friday(day.year()) {
+        return Some("Good Friday".into());
+    }
+    // Sydney closes for the birthday that most of its states share.
+    if country == "AU" && m == 6 && day.weekday() == Weekday::Mon && (8..=14).contains(&d) {
+        return Some("King's Birthday".into());
+    }
+    // Nager.Date's only: the other feed also has holidays of single states.
+    let e = holidays.iter().find(|e| e.kind == On::Holiday && e.source == "nager" && e.country == country && e.date == day)?;
+    Some(e.title.split_once(": ").map_or(e.title.as_str(), |x| x.1).to_string())
+}
+
+/// The days soon when the share markets here, in Australia or in the US are shut.
+pub fn closed(holidays: &[Event], today: NaiveDate) -> Vec<Found> {
+    (0..=3)
+        .filter_map(|n| {
+            let day = today + Duration::days(n);
+            let all: Vec<(&str, String)> = [("NZ", "New Zealand"), ("AU", "Australian"), ("US", "US")].iter().filter_map(|(c, name)| Some((*name, shut(c, day, holidays)?))).collect();
+            let names: Vec<String> = all.iter().map(|x| x.0.to_string()).collect();
+            let (_, why) = all.first()?;
+            let head = format!("The {} share market{} closed {}", crate::brief::list(&names), if names.len() > 1 { "s are" } else { " is" }, when(day, today));
+            let us = names.iter().any(|n| n == "US");
+            let night = if us { format!(" The US day would have run into {} morning here.", (day + Duration::days(1)).format("%A")) } else { String::new() };
+            Some(Found {
+                id: format!("closed|{day}"),
+                kind: Kind::Closed,
+                tone: Tone::Ahead,
+                weight: if us { 3.1 } else { 2.9 } - n as f64 * 0.1,
+                short: format!("{} closed {}", crate::brief::list(&names), when(day, today)),
+                head,
+                why: format!("{why}. Prices there stand still.{night}"),
+                cmd: "CAL".into(),
+                mine: false,
+            })
+        })
+        .collect()
+}
+
+/// A new annual report that the app fetched and read. `year` as "FY2031"; `gist` is the local
+/// model's line on it.
+pub fn report(id: i64, symbol: &str, name: &str, year: &str, gist: &str, mine: bool) -> Found {
+    let gist = gist.trim();
+    Found {
+        id: format!("report|{id}"),
+        kind: Kind::Report,
+        tone: Tone::News,
+        weight: 3.3 + if mine { 1.8 } else { 0.0 },
+        head: format!("{name}'s {year} annual report is out"),
+        why: if gist.is_empty() { "The app has read it; its summary is on the page.".into() } else { format!("In short, as the model on this PC read it: {}", stop(gist)) },
+        short: name.into(),
+        cmd: format!("DEEP {symbol}"),
+        mine,
+    }
 }
 
 /// Balanced funds near a month's end, when shares have run well ahead of bonds or behind them.
@@ -675,11 +893,11 @@ mod tests {
     }
 
     #[test]
-    fn never_more_than_ten_and_the_most_important_first() {
+    fn ten_at_first_and_the_most_important_first() {
         let kinds = [Kind::Mine, Kind::Level, Kind::Stopped, Kind::Limit, Kind::Stress, Kind::Funds, Kind::Index, Kind::Crowd, Kind::Bets, Kind::Short, Kind::Range, Kind::Data];
         let all: Vec<Found> = kinds.iter().enumerate().map(|(i, k)| found(*k, &format!("n{i}"), i as f64)).collect();
         let p = pick(all, &none(), 100);
-        assert_eq!((p.points.len(), p.left), (MOST, 2));
+        assert_eq!((p.points.len(), p.more), (MOST + 2, 2));
         assert_eq!(p.points[0].ids, ["n11"]);
         assert_eq!(p.points[9].ids, ["n2"]);
         assert_eq!(pick(vec![], &none(), 100), Picked::default());
@@ -709,7 +927,7 @@ mod tests {
         assert_eq!(p.points.iter().map(|x| x.ids.clone()).collect::<Vec<_>>(), [vec!["x"], vec!["y"], vec!["a", "b", "c"]]);
         assert_eq!(p.points[2].why, "Why. Also: b, c.");
         // The third of the economy's is left to its own page.
-        assert_eq!(p.left, 0);
+        assert_eq!(p.more, 0);
     }
 
     #[test]
@@ -905,5 +1123,107 @@ mod tests {
         let i = |code: &str, tag: &str, head: &str| Item { id: "x".into(), code: code.into(), tag: tag.into(), head: head.into(), detail: "It was 2.7% before.".into(), chart: "GC=F".into(), weight: 4.0 };
         let f = economy(&[i("GB", "PRICES", "Inflation jumped to 3.4%"), i("NZ", "RATES", "The RBNZ cut to 2.00% in February"), i("", "MARKETS", "gold up 12% in a month")]);
         assert_eq!(f.iter().map(|x| (x.head.as_str(), x.cmd.as_str())).collect::<Vec<_>>(), [("UK: Inflation jumped to 3.4%", "ECON GB BRIEF"), ("The RBNZ cut to 2.00% in February", "ECON NZ BRIEF"), ("gold up 12% in a month", "GC=F")]);
+    }
+
+    /// Weekdays from January 2030 on, at 100 and 101 in turns, and then `then`.
+    fn past(days: usize, then: &[f64]) -> Vec<(NaiveDate, f64)> {
+        let days = days + then.len();
+        let dates = d(2030, 1, 1).iter_days().filter(|x| !matches!(x.weekday(), Weekday::Sat | Weekday::Sun)).take(days);
+        dates.enumerate().map(|(i, x)| (x, if i < days - then.len() { 100.0 + (i % 2) as f64 } else { then[i - (days - then.len())] })).collect()
+    }
+
+    fn of<'a>(closes: &'a [(NaiveDate, f64)], company: bool) -> Past<'a> {
+        Past { symbol: "ZZZQ", name: if company { "Example" } else { "The Example 50" }, company, mine: false, closes }
+    }
+
+    #[test]
+    fn a_slow_month_counts() {
+        // A little each day: no day stands out, the month does.
+        let up: Vec<f64> = (1..=21).map(|i| 100.0 + i as f64 * 0.5).collect();
+        let c = past(280, &up);
+        let market = past(301, &[]);
+        let f = month(&of(&c, true), Some(("S&P 500", &market))).unwrap();
+        assert_eq!((f.head.as_str(), f.kind, f.tone, f.short.as_str(), f.cmd.as_str()), ("Example rose 9.4% in a month", Kind::Month, Tone::Up, "Example +9.4%", "ZZZQ"));
+        assert!(f.why.starts_with("About 2.") && f.why.contains("The S&P 500 "), "{}", f.why);
+        // Less than 8%, or usual for a share that swings, is no news.
+        assert!(month(&of(&past(280, &up[..14]), true), None).is_none());
+        // Too new: only a very big month.
+        let new = |to: f64| past(8, &(1..=20).map(|i| 100.0 + (to - 100.0) * i as f64 / 20.0).collect::<Vec<_>>());
+        assert!(month(&of(&new(130.0), true), None).is_none());
+        assert!(month(&of(&new(180.0), true), None).unwrap().why.contains("too new"));
+        assert!(month(&of(&past(10, &[]), true), None).is_none());
+        // A fall ticked off stays away, whatever the day.
+        let down: Vec<f64> = (1..=21).map(|i| 100.0 - i as f64 * 0.5).collect();
+        assert_eq!(month(&of(&past(280, &down), true), None).unwrap().id, "month|ZZZQ|down");
+    }
+
+    #[test]
+    fn highest_and_lowest_in_a_year() {
+        let c = past(280, &[103.0, 102.0]);
+        let f = peak(&of(&c, true)).unwrap();
+        assert_eq!((f.head.as_str(), f.kind), ("Example hit its highest price in a year", Kind::High));
+        assert_eq!(f.why, format!("On {}. It was 3.0% above its lowest of the year before.", c[280].0.format("%A %-d %B")));
+        let m = peak(&of(&c, false)).unwrap();
+        assert_eq!((m.head.as_str(), m.kind, m.short.as_str()), ("The Example 50 hit its highest level in a year", Kind::Record, "the Example 50 at its highest in a year"));
+        assert_eq!(peak(&of(&past(280, &[97.0]), true)).unwrap().kind, Kind::Low);
+        // More than a week ago, or too short a past.
+        assert!(peak(&of(&past(280, &[103.0, 102.0, 102.0, 102.0, 102.0, 102.0]), true)).is_none());
+        assert!(peak(&of(&past(120, &[103.0]), true)).is_none());
+        assert!(peak(&of(&[], true)).is_none());
+    }
+
+    #[test]
+    fn a_fall_through_a_fifth_below_the_high() {
+        // Up to 150 half a year ago, so that the fall isn't also the year's low.
+        let mut then = vec![60.0; 20];
+        then.extend([150.0; 100]);
+        let with = |end: &[f64]| past(200, &[&then[..], end].concat());
+        let f = peak(&of(&with(&[125.0, 119.0, 118.0]), true)).unwrap();
+        assert_eq!((f.kind, f.head.as_str(), f.short.as_str()), (Kind::Fallen, "Example is 21% below its high", "Example −21%"));
+        // Back above it, or in and out of it for weeks.
+        assert!(peak(&of(&with(&[119.0, 125.0]), true)).is_none());
+        assert!(peak(&of(&with(&[119.0, 125.0, 125.0, 125.0, 125.0, 125.0, 119.0]), true)).is_none());
+    }
+
+    #[test]
+    fn two_highs_are_told_together() {
+        let p = pick(vec![found(Kind::High, "a", 3.0), found(Kind::High, "b", 2.0)], &none(), 100);
+        assert_eq!((p.points.len(), p.points[0].head.as_str(), p.points[0].why.as_str()), (1, "2 companies hit their highest price in a year", "a, b."));
+        assert_eq!(pick(vec![found(Kind::High, "a", 3.0)], &none(), 100).points[0].head, "head a");
+    }
+
+    #[test]
+    fn meeting_notes_and_closed_markets() {
+        // Thursday 2 January 2031.
+        let today = d(2030, 12, 31);
+        let mut notes = Event::new(d(2031, 1, 2), "US", "FOMC Meeting Minutes", On::Data, 3, "forexfactory");
+        notes.at = Some(1_925_060_400);
+        let f = coming(&[notes], 1_924_800_000, today);
+        assert!(f[0].head.starts_with("The US central bank (the Fed) publishes its meeting notes on Thursday, "), "{}", f[0].head);
+        let h = |c: &str, day: NaiveDate, name: &str| Event::new(day, c, &format!("{c} holiday: {name}"), On::Holiday, 1, "nager");
+        let new_year = d(2031, 1, 1);
+        let f = closed(&[h("NZ", new_year, "New Year's Day"), h("US", new_year, "New Year's Day"), h("AU", new_year, "New Year's Day"), h("NZ", d(2031, 1, 2), "Day after New Year's Day")], today);
+        assert_eq!((f[0].head.as_str(), f[0].why.as_str()), ("The New Zealand, Australian and US share markets are closed tomorrow", "New Year's Day. Prices there stand still. The US day would have run into Thursday morning here."));
+        assert_eq!((f.len(), f[1].head.as_str()), (2, "The New Zealand share market is closed on Thursday"));
+    }
+
+    #[test]
+    fn holidays_that_are_none_for_the_exchange() {
+        let h = |c: &str, day: NaiveDate| vec![Event::new(day, c, "A holiday: Day", On::Holiday, 1, "nager")];
+        for day in [d(2031, 10, 13), d(2031, 11, 11), d(2031, 2, 1)] {
+            assert_eq!(shut("US", day, &h("US", day)), None);
+        }
+        assert_eq!(shut("US", d(2031, 11, 27), &h("US", d(2031, 11, 27))).as_deref(), Some("Day"));
+        assert_eq!((good_friday(2026), good_friday(2027), good_friday(2031)), (d(2026, 4, 3), d(2027, 3, 26), d(2031, 4, 11)));
+        assert_eq!(shut("US", d(2027, 3, 26), &[]).as_deref(), Some("Good Friday"));
+        assert_eq!(shut("AU", d(2027, 6, 14), &[]).as_deref(), Some("King's Birthday"));
+        assert_eq!(shut("AU", d(2027, 6, 7), &[]), None);
+    }
+
+    #[test]
+    fn a_new_report() {
+        let f = report(7, "ZZZQ", "Example", "FY2031", "Sales grew 8%", false);
+        assert_eq!((f.head.as_str(), f.why.as_str(), f.cmd.as_str()), ("Example's FY2031 annual report is out", "In short, as the model on this PC read it: Sales grew 8%.", "DEEP ZZZQ"));
+        assert!(report(7, "ZZZQ", "Example", "FY2031", " ", true).why.starts_with("The app has read it"));
     }
 }

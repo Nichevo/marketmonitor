@@ -724,6 +724,13 @@ impl Store {
             .optional()?)
     }
 
+    /// Reports read since a time, the latest first, without their text.
+    pub fn reports_read_since(&self, at: i64) -> Result<Vec<ReportRow>> {
+        let mut st = self.con.prepare("SELECT id, symbol, title, file, added_at, json_array_length(pages), summary, model, read_at, year FROM reports WHERE read_at >= ?1 ORDER BY read_at DESC")?;
+        let rows = st.query_map([at], ReportRow::from_row)?;
+        Ok(rows.collect::<std::result::Result<_, _>>()?)
+    }
+
     /// A report's pages (JSON list of strings).
     pub fn report_pages(&self, id: i64) -> Result<Option<String>> {
         Ok(self.con.query_row("SELECT pages FROM reports WHERE id = ?1", [id], |r| r.get(0)).optional()?)
@@ -903,7 +910,9 @@ mod tests {
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].pages, 2);
         assert!(r[0].summary.is_none());
+        assert!(s.reports_read_since(0).unwrap().is_empty());
         s.set_report_summary(id, "{}", "m", 20).unwrap();
+        assert_eq!((s.reports_read_since(20).unwrap().len(), s.reports_read_since(21).unwrap().len()), (1, 0));
         s.set_report_year(id, "FY2031").unwrap();
         assert_eq!(s.report(id).unwrap().unwrap().year.as_deref(), Some("FY2031"));
         assert_eq!(s.report(id).unwrap().unwrap().read_at, Some(20));

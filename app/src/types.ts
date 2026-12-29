@@ -553,7 +553,7 @@ export interface FuturesFull extends FuturesRow { prices: (number | null)[]; tes
 export interface Gauge { key: string; value: number; day: number; before: number | null; place: number | null; trail: Points; span: number; tested: Tested; source: string }
 // crates/mm-core/src/highlights.rs
 export interface Highlight { ids: string[]; kind: string; tone: "up" | "down" | "check" | "ahead" | "news"; head: string; why: string; cmd: string; mine: boolean; done: boolean }
-export interface HighlightsView { points: Highlight[]; left: number; at: number }
+export interface HighlightsView { points: Highlight[]; more: number; at: number }
 
 export interface CrowdView { gauges: Gauge[]; missing: [string, string][] }
 

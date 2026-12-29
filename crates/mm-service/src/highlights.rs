@@ -1,5 +1,5 @@
 //! The Highlights page: gathers what every other page knows and hands it to the rules in
-//! `mm_core::highlights`, which choose the ten things most worth a look. Works from what is saved,
+//! `mm_core::highlights`, which choose the things most worth a look. Works from what is saved,
 //! so it opens at once; only the prices of your own shares are asked for.
 
 use crate::defaults::{benchmark_for, label_for};
@@ -9,7 +9,7 @@ use crate::rules::Logged;
 use crate::Service;
 use chrono::{Duration, NaiveDate, Utc};
 use mm_core::calendar::{merge, nz_date, Event, Kind as On};
-use mm_core::highlights::{self as rules, called, Found, Kind, Moved, Picked, Tone, REST};
+use mm_core::highlights::{self as rules, called, Found, Kind, Moved, Past, Picked, Tone, REST};
 use mm_core::holdings::together;
 use mm_core::hours::day_at;
 use mm_store::Quote;
@@ -24,6 +24,9 @@ const HOUR: i64 = 3600;
 const PRICE_AGE: i64 = 4 * DAY + 12 * HOUR;
 /// How long an alert that was told stays worth a line.
 const TOLD_AGE: i64 = 36 * HOUR;
+/// How long a report stays worth a line after it was read, and how old it may be then.
+const READ_AGE: i64 = 10 * DAY;
+const FILED_AGE: i64 = 45;
 /// Your own shares' prices are waited for this long.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(8);
 
@@ -86,6 +89,11 @@ fn full_stop(s: &str) -> String {
     if s.is_empty() || s.ends_with(['.', '?', '!']) { s.into() } else { format!("{s}.") }
 }
 
+/// The day in "FY2031 annual report (10-K, filed 2031-05-06)".
+fn filed(title: &str) -> Option<NaiveDate> {
+    title.split_once("filed ")?.1.get(..10)?.parse().ok()
+}
+
 impl Service {
     /// What each share or market did on its last trading day.
     fn day_of_quote(q: &Quote, now: i64) -> Option<(NaiveDate, f64, f64)> {
@@ -112,6 +120,50 @@ impl Service {
         };
         let shares = scope.iter().filter(|s| crate::calendar::has_company_dates(s)).filter_map(|s| one(s, &called(quotes.get(s)?.name.as_deref().unwrap_or(s)), true));
         shares.chain(MARKETS.iter().filter_map(|(s, n)| one(s, n, false))).collect()
+    }
+
+    /// What has built up over weeks: a big month, the year's highs and lows, a long way down.
+    fn slow_moves(&self, quotes: &HashMap<String, Quote>, scope: &BTreeSet<String>, held: &BTreeSet<String>, moved: &[Found], now: i64) -> Vec<Found> {
+        // A year and some weeks of closes, with the latest price as the last day's.
+        let past = |symbol: &str| -> Option<Vec<(NaiveDate, f64)>> {
+            let (day, price, _) = Self::day_of_quote(quotes.get(symbol)?, now)?;
+            let mut c: Vec<(NaiveDate, f64)> = self.daily_closes(symbol, 400).into_iter().map(|(d, c)| (date_of(d), c)).filter(|x| x.0 < day).collect();
+            c.push((day, price));
+            Some(c)
+        };
+        let mut markets: BTreeMap<&str, Option<Vec<(NaiveDate, f64)>>> = BTreeMap::new();
+        let mut out = vec![];
+        for s in scope.iter().filter(|s| crate::calendar::has_company_dates(s)) {
+            let Some(closes) = past(s) else { continue };
+            let name = called(quotes.get(s).and_then(|q| q.name.as_deref()).unwrap_or(s));
+            let p = Past { symbol: s, name: &name, company: true, mine: held.contains(s), closes: &closes };
+            let index = benchmark_for(s);
+            let market = markets.entry(index).or_insert_with(|| past(index)).as_deref().and_then(|c| Some((label_for(index)?, c)));
+            // A month made by the last day's jump is told as that jump.
+            out.extend(rules::month(&p, market).filter(|f| !moved.iter().any(|m| m.kind == Kind::Move && m.tone == f.tone && m.cmd == format!("WHY {s}"))));
+            out.extend(rules::peak(&p));
+        }
+        for (symbol, name) in MARKETS {
+            if let Some(closes) = past(symbol) {
+                out.extend(rules::peak(&Past { symbol, name, company: false, mine: false, closes: &closes }));
+            }
+        }
+        out
+    }
+
+    /// Annual reports that have just come out, once the local model has read them.
+    fn new_reports(&self, name: &dyn Fn(&str) -> String, scope: &BTreeSet<String>, held: &BTreeSet<String>, now: i64) -> Vec<Found> {
+        let read = self.store().reports_read_since(now - READ_AGE).unwrap_or_default();
+        read.into_iter()
+            .filter(|r| scope.contains(&r.symbol) && now - r.added_at < READ_AGE * 2)
+            // An older report that was only now fetched is no news.
+            .filter(|r| filed(&r.title).is_none_or(|d| (nz_date(now) - d).num_days() <= FILED_AGE))
+            .filter_map(|r| {
+                let gist: mm_core::report::Summary = serde_json::from_str(r.summary.as_deref()?).ok()?;
+                // One that you added yourself has no year.
+                Some(rules::report(r.id, &r.symbol, &name(&r.symbol), r.year.as_deref()?, &gist.headline, held.contains(&r.symbol)))
+            })
+            .collect()
     }
 
     /// Your own shares: the day's change, and what is over a limit.
@@ -164,13 +216,17 @@ impl Service {
         let mut out = self.big_moves(&quotes, &scope, &held, &why, at);
         let moved: BTreeSet<String> = out.iter().filter(|f| f.kind == Kind::Move).filter_map(|f| f.cmd.strip_prefix("WHY ").map(String::from)).collect();
 
+        out.extend(self.slow_moves(&quotes, &scope, &held, &out, at));
+        out.extend(self.new_reports(&name, &scope, &held, at));
         out.extend(self.own_shares(prices, at));
         for e in company.iter().filter(|e| !e.symbol.as_ref().is_some_and(|s| moved.contains(s) && e.actual.is_some())) {
             let s = e.symbol.as_deref().unwrap_or_default();
             out.extend(rules::results(e, &name(s), held.contains(s), today).filter(|_| e.actual.is_none()).or_else(|| rules::reported(e, &name(s), held.contains(s), today)));
         }
         out.extend(log.iter().filter(|l| !(moved.contains(&l.symbol) && REASONS.contains(&l.kind.as_str()))).filter_map(|l| told(l, &name(&l.symbol), held.contains(&l.symbol))));
-        out.extend(rules::coming(&self.economy_between(today, to), at, today));
+        let economy = self.economy_between(today, to);
+        out.extend(rules::coming(&economy, at, today));
+        out.extend(rules::closed(&economy, today));
         out.extend(rules::index_days(today));
         out.extend(self.month_end_lean(now));
         out.extend(self.crowd_and_bets());
@@ -205,7 +261,7 @@ impl Service {
         out
     }
 
-    /// The page: at most ten points, the most important first.
+    /// The page's points, the most important first.
     pub async fn highlights_view(&self) -> HighlightsView {
         let held = self.holdings().map(|(_, rows)| together(&rows)).unwrap_or_default();
         let prices = if held.is_empty() {
@@ -273,7 +329,7 @@ mod tests {
     #[tokio::test]
     async fn a_new_install_has_no_points_about_shares() {
         let v = svc().highlights_view().await;
-        assert!(v.picked.points.iter().all(|p| ["rates", "data", "index"].contains(&p.ids[0].split('|').next().unwrap())), "{:?}", v.picked);
+        assert!(v.picked.points.iter().all(|p| ["rates", "data", "index", "closed", "minutes"].contains(&p.ids[0].split('|').next().unwrap())), "{:?}", v.picked);
     }
 
     #[tokio::test]
@@ -322,6 +378,35 @@ mod tests {
         let v = svc.highlights_view().await;
         let heads: Vec<&str> = v.picked.points.iter().filter(|p| p.kind == Kind::Results).map(|p| p.head.as_str()).collect();
         assert_eq!(heads, ["ZZZQ reports results tomorrow", "ZZZR reported its results"]);
+    }
+
+    #[tokio::test]
+    async fn slow_moves_and_new_reports() {
+        let svc = svc();
+        let now = Utc::now().timestamp();
+        let today = day_at("ZZZQ", now);
+        // A year of small steps, then half a percent up on every one of the last 30 days.
+        let bars: Vec<Bar> = (1..400).rev().map(|i| (today - i, if i > 30 { 100.0 + (i % 2) as f64 } else { 100.0 + (31 - i) as f64 * 0.5 })).map(|(d, c)| Bar::new(d * DAY + 14 * HOUR, c, c, c, c, 1e6)).collect();
+        svc.store().put_bars("ZZZQ", "1d", &bars).unwrap();
+        svc.store().put_quote(&Quote { symbol: "ZZZQ".into(), name: Some("Example Corporation".into()), price: Some(116.0), prev_close: Some(115.0), market_time: Some(now), ..Default::default() }).unwrap();
+        watch(&svc, &["ZZZQ"]);
+        let add = |title: &str, year: Option<&str>| {
+            let mut st = svc.store();
+            let id = st.add_report("ZZZQ", title, "r", now, "[]").unwrap();
+            st.set_report_summary(id, r#"{"headline":"Sales grew 8%"}"#, "m", now).unwrap();
+            if let Some(y) = year {
+                st.set_report_year(id, y).unwrap();
+            }
+        };
+        add(&format!("FY2031 annual report (10-K, filed {})", nz_date(now - 9 * DAY)), Some("FY2031"));
+        add("FY2020 annual report (10-K, filed 2020-05-06)", Some("FY2020"));
+        add("Something added by hand", None);
+        let v = svc.highlights_view().await;
+        let of = |k: Kind| v.picked.points.iter().filter(|p| p.kind == k).map(|p| p.head.clone()).collect::<Vec<_>>();
+        assert!(of(Kind::Move).is_empty());
+        assert_eq!(of(Kind::High), ["Example hit its highest price in a year"]);
+        assert_eq!(of(Kind::Month).len(), 1);
+        assert_eq!(of(Kind::Report), ["Example's FY2031 annual report is out"]);
     }
 
     #[tokio::test]

@@ -250,6 +250,48 @@ fn part(x: f64) -> f64 {
     to(x, 5)
 }
 
+/// The closes of a currency from its daily bars. Yahoo gives a past day the rate it began with, so
+/// a day's close is what the next bar has. The day before `today` takes `before`, today's own bar
+/// being the live rate.
+pub fn currency_closes(bars: &[(i64, f64)], today: i64, before: Option<f64>) -> Vec<(i64, f64)> {
+    let past: Vec<_> = bars.iter().filter(|b| b.0 < today).collect();
+    let mut out: Vec<(i64, f64)> = past.windows(2).map(|w| (w[0].0, w[1].1)).collect();
+    out.extend(past.last().zip(before).map(|(l, b)| (l.0, b)));
+    out
+}
+
+/// How a currency moved on the day of `day`, or on the first trading day after it. A fraction.
+pub fn currency_move(closes: &[(i64, f64)], day: i64) -> Option<f64> {
+    let i = closes.iter().position(|c| c.0 >= day)?;
+    let was = closes.get(i.checked_sub(1)?)?.1;
+    (was > 0.0).then(|| closes[i].1 / was - 1.0)
+}
+
+/// Makes the closes before a price fit the close that its day's change is counted from, and
+/// gives the day the price is of.
+///
+/// Before the opening the quote is still the last day's with a new time on it, so that day's
+/// close is not one before it. And that close is on another footing than the bars on the day a
+/// share pays a dividend, or when the daily bars of a future are of another contract than its
+/// price: then the past moves with it (`rebase`), as nobody gained or lost that step.
+pub fn fit_closes(closes: &mut Vec<(i64, f64)>, price: f64, before: f64, today: i64, rebase: bool) -> i64 {
+    let apart = |a: f64, b: f64| (a / b - 1.0).abs();
+    let mut day = today;
+    if let Some(last) = closes.last().filter(|l| apart(l.1, price) < 1e-5 && apart(l.1, before) > 5e-4).copied() {
+        closes.pop();
+        day = last.0;
+    }
+    let weekday = |d: i64| (d + 3).rem_euclid(7) < 5;
+    let Some(last) = closes.last().copied() else { return day };
+    // With a day missing in between, the step may be that day's own move.
+    if rebase && !(last.0 + 1..day).any(weekday) && (5e-4..0.25).contains(&apart(before, last.1)) {
+        for c in closes.iter_mut() {
+            c.1 *= before / last.1;
+        }
+    }
+    day
+}
+
 /// The last weeks of closes (by trading day, oldest first).
 fn graph(closes: &[(i64, f64)]) -> Option<Graph> {
     let c = &closes[closes.len().saturating_sub(LINE)..];
@@ -372,13 +414,14 @@ pub fn read_market(symbol: &str, m: &Priced) -> Option<Read> {
         return None;
     }
     let rate = shown.unit == "percent";
-    let today = day_at(symbol, m.at);
+    let mut closes = m.closes.clone();
+    let today = fit_closes(&mut closes, m.price, m.before, day_at(symbol, m.at), symbol.ends_with("=F"));
     let change = |from: f64| if rate { to(m.price - from, 3) } else { part(m.price / from - 1.0) };
     let day = change(m.before);
-    let past: Vec<f64> = m.closes.iter().map(|c| c.1).collect();
+    let past: Vec<f64> = closes.iter().map(|c| c.1).collect();
     let usual = usual_day(&past, rate).map(|u| if rate { u } else { u / 100.0 });
     let times = usual.map(|u| to(day.abs() / u, 1));
-    let mut all = m.closes.clone();
+    let mut all = closes.clone();
     all.push((today, m.price));
     let stamped: Vec<(i64, f64)> = all.iter().map(|c| (c.0 * DAY, c.1)).collect();
     let starts = start_closes(today * DAY, &stamped, &[]);
@@ -393,12 +436,12 @@ pub fn read_market(symbol: &str, m: &Priced) -> Option<Read> {
             week: starts[1].map(change),
             month: starts[2].map(change),
             times,
-            note: if day == 0.0 { None } else { extreme(&m.closes, m.price, day > 0.0, today) },
+            note: if day == 0.0 { None } else { extreme(&closes, m.price, day > 0.0, today) },
             line: graph(&all),
         },
         shown,
         at: m.at,
-        record: times.filter(|t| *t >= 2.0).and_then(|_| record(&m.closes, day, rate, today)),
+        record: times.filter(|t| *t >= 2.0).and_then(|_| record(&closes, day, rate, today)),
     })
 }
 
@@ -498,7 +541,8 @@ pub struct Mover {
     pub day: f64,
     /// Its part of the index.
     pub weight: f64,
-    /// By trading day, oldest first, before the day of `at`.
+    /// The trading day of its price and its closes before that, oldest first (see [`fit_closes`]).
+    pub today: i64,
     pub closes: Vec<(i64, f64)>,
 }
 
@@ -548,7 +592,7 @@ pub fn company(m: &Mover, times: f64, index: Option<f64>, sector: Option<f64>, i
         Parts { market, sector, own: part(day - market - sector.unwrap_or(0.0)) }
     });
     let mut all = m.closes.clone();
-    all.push((day_at(&m.symbol, m.at), m.price));
+    all.push((m.today, m.price));
     Company { symbol: m.symbol.clone(), name: m.name.clone(), market: m.market.clone(), sector: m.sector.clone(), at: utc(m.at), day, times: Some(to(times, 1)), parts, line: graph(&all), story, event }
 }
 
@@ -755,6 +799,38 @@ mod tests {
         assert_eq!(a.sectors.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["Technology", "Energy", "Others"]);
         assert!((a.sectors.iter().map(|s| s.points).sum::<f64>() + 0.0201).abs() < 1e-9);
         assert_eq!((a.companies[0].name.as_str(), a.companies[0].change), ("Example 0", Some(-0.04)));
+    }
+
+    #[test]
+    fn a_currency_day_ends_where_the_next_begins() {
+        // Bars hold each day's first rate; day 5's is live.
+        let bars = [(1, 0.60), (2, 0.61), (3, 0.62), (4, 0.63), (5, 0.70)];
+        let c = currency_closes(&bars, 5, Some(0.64));
+        assert_eq!(c, [(1, 0.61), (2, 0.62), (3, 0.63), (4, 0.64)]);
+        assert!((currency_move(&c, 3).unwrap() - (0.63 / 0.62 - 1.0)).abs() < 1e-12);
+        assert_eq!(currency_closes(&bars, 5, None).last(), Some(&(3, 0.63)));
+        assert!(currency_move(&c, 1).is_none() && currency_move(&c, 5).is_none());
+    }
+
+    #[test]
+    fn closes_fit_the_day_they_are_compared_with() {
+        // 20,805 is a Friday. Before the opening: the price is still Thursday's.
+        let days = [(20_803, 10.0), (20_804, 11.0)];
+        let mut c = days.to_vec();
+        assert_eq!((fit_closes(&mut c, 11.0, 10.0, 20_805, true), c.len()), (20_804, 1));
+        // A dividend of 1, and a future whose bars are of another contract: the past comes along.
+        let mut c = days.to_vec();
+        assert_eq!(fit_closes(&mut c, 10.5, 9.9, 20_805, true), 20_805);
+        assert!((c[1].1 - 9.9).abs() < 1e-9 && (c[0].1 - 9.0).abs() < 1e-9);
+        // An unchanged price, a missing day and an index stay as they are.
+        for (price, before, today, rebase) in [(11.0, 11.0, 20_805, true), (10.5, 9.9, 20_808, true), (10.5, 9.9, 20_805, false)] {
+            let mut c = days.to_vec();
+            assert_eq!((fit_closes(&mut c, price, before, today, rebase), &c[..]), (today, &days[..]));
+        }
+        // In a row, the last close but one is the one the day's change is from.
+        let r = read_market("BZ=F", &Priced { price: 105.0, before: 95.0, at: at("2031-01-07T21:00:00Z"), closes: wobble(200) }).unwrap().row;
+        let line = r.line.unwrap().closes;
+        assert!((r.value / line[line.len() - 2] - 1.0 - r.day).abs() < 1e-5, "{line:?}");
     }
 
     #[test]

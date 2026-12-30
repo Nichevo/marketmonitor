@@ -173,13 +173,11 @@ pub fn day_length(symbol: &str) -> i64 {
 }
 
 /// The trading date of a price at `t`, as days since 1970: the exchange's own date. Daily bars for
-/// currencies start at midnight in London.
+/// currencies start at midnight in London, which is 23:00 UTC in its summer.
 pub fn day_at(symbol: &str, t: i64) -> i64 {
     let ex = exchange_of(symbol);
-    match ex.kind {
-        Kind::Fx => (t + 3600).div_euclid(86_400),
-        _ => DateTime::<Utc>::from_timestamp(t, 0).map_or(0, |d| i64::from(d.with_timezone(&ex.tz).num_days_from_ce()) - 719_163),
-    }
+    let tz = if ex.kind == Kind::Fx { Tz::Europe__London } else { ex.tz };
+    DateTime::<Utc>::from_timestamp(t, 0).map_or(0, |d| i64::from(d.with_timezone(&tz).num_days_from_ce()) - 719_163)
 }
 
 /// The start of each `step`-second bar of a trading day (days since 1970), as Yahoo stamps them.
@@ -293,6 +291,8 @@ mod tests {
         // Auckland opens on Thursday evening UTC and closes early on Friday.
         assert_eq!((trading_day(fri - 10_800), day_at("ZZZQ.NZ", fri - 7_200), day_at("ZZZQ.NZ", fri + 13_500)), (20_805, 20_805, 20_805));
         assert_eq!(day_at("NZDUSD=X", fri + 40_000), 20_805);
+        // The last hour before midnight in London: still the same day in winter, the next in summer.
+        assert_eq!((day_at("NZDUSD=X", 20_818 * 86_400 - 1800), day_at("NZDUSD=X", 20_650 * 86_400 - 1800)), (20_817, 20_650));
     }
 
     #[test]

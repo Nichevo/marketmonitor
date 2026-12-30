@@ -176,7 +176,13 @@ impl Service {
             .filter_map(|s| {
                 let q = quotes.iter().find(|q| q.symbol == s.symbol && q.error.is_none())?;
                 let at = q.market_time.filter(|t| now - t < PRICE_AGE)?;
-                rules::read_market(s.symbol, &Priced { price: q.price?, before: q.prev_close?, at, closes: self.closes_before(s.symbol, day_at(s.symbol, at)) })
+                let day = day_at(s.symbol, at);
+                // Up to and with the day before, today's live bar left out.
+                let mut closes = self.closes_before(s.symbol, day);
+                if s.symbol.ends_with("=X") {
+                    closes = rules::currency_closes(&closes, day, q.prev_close);
+                }
+                rules::read_market(s.symbol, &Priced { price: q.price?, before: q.prev_close?, at, closes })
             })
             .collect()
     }
@@ -223,7 +229,7 @@ impl Service {
             let (_, w) = analyse(def, s, 0);
             movers.extend(s.members.iter().zip(&w).filter_map(|(m, w)| {
                 let day = change_of(m, 0).filter(|d| d.is_finite() && d.abs() >= rules::COMPANY_LEAST)?;
-                Some(Mover { symbol: m.q.symbol.clone(), name: called(&m.q.name), market: symbol.into(), sector: m.q.sector.clone(), at: m.q.time?, price: m.q.price?, day, weight: *w, closes: vec![] })
+                Some(Mover { symbol: m.q.symbol.clone(), name: called(&m.q.name), market: symbol.into(), sector: m.q.sector.clone(), at: m.q.time?, price: m.q.price?, day, weight: *w, today: 0, closes: vec![] })
             }));
         }
         let symbols: Vec<String> = movers.iter().map(|m| m.symbol.clone()).collect();
@@ -233,6 +239,7 @@ impl Service {
             let today = day_at(&m.symbol, m.at);
             m.closes = closes.get(&m.symbol).into_iter().flatten().map(|c| (trading_day(c.0), c.1)).filter(|c| c.0 < today && c.1 > 0.0).collect();
             m.closes.dedup_by_key(|c| c.0);
+            m.today = rules::fit_closes(&mut m.closes, m.price, m.price / (1.0 + m.day), today, true);
         }
         let (told, also) = rules::choose(movers, &MAIN);
         out.also = also;
@@ -246,7 +253,7 @@ impl Service {
                 None => None,
             };
             self.sync_company(&m.symbol).await;
-            let day = day_at(&m.symbol, m.at);
+            let day = m.today;
             let events = self.store().events_for(&m.symbol).unwrap_or_default();
             let event = event_near(&events, day, q.and_then(|q| q.results_at), m.at);
             out.companies.push(rules::company(&m, times, change_of(&s.index, 0), sector, &self.closes_before(&m.market, day), story, event));
@@ -258,8 +265,18 @@ impl Service {
     fn figure_note(&self, e: &Event) -> Option<String> {
         let past: Vec<(String, String)> = self.release_history(&e.country, &e.title).past.into_iter().filter(|p| p.date < e.date).filter_map(|p| Some((p.actual?, p.forecast?))).collect();
         let currency = currency_of(&e.country).and_then(|(symbol, name, upside_down)| {
-            let bars = self.daily_now(&self.store(), symbol).ok()?;
-            let by = crate::economy::day_move(&bars, e.at?, day_length(symbol))? / 100.0;
+            let by = if symbol.ends_with("=X") {
+                // Its price now, for the close of yesterday and for today's own move.
+                let q = self.store().quote(symbol).ok().flatten().filter(|q| q.error.is_none());
+                let q = q.and_then(|q| Some((q.price?, q.prev_close?, day_at(symbol, q.market_time?))));
+                let today = q.map_or_else(|| day_at(symbol, Utc::now().timestamp()), |q| q.2);
+                let mut closes = rules::currency_closes(&self.closes_before(symbol, today), today, q.map(|q| q.1));
+                closes.extend(q.map(|q| (today, q.0)));
+                rules::currency_move(&closes, day_at(symbol, e.at?))?
+            } else {
+                let bars = self.daily_now(&self.store(), symbol).ok()?;
+                crate::economy::day_move(&bars, e.at?, day_length(symbol))? / 100.0
+            };
             Some((name, if upside_down { 1.0 / (1.0 + by) - 1.0 } else { by }))
         });
         rules::beside_forecast(e, &past, currency)
@@ -536,6 +553,12 @@ mod tests {
         }
         println!("{:#}", pages[0]);
         for p in &pages {
+            for m in p["markets"].as_array().unwrap().iter().chain(p["companies"].as_array().unwrap()) {
+                let Some(line) = m["line"]["closes"].as_array() else { continue };
+                let c = |back: usize| line[line.len() - back].as_f64().unwrap();
+                let by = if m["unit"] == "percent" { c(1) - c(2) } else { c(1) / c(2) - 1.0 };
+                assert!((by - m["day"].as_f64().unwrap()).abs() < 6e-4, "{m}");
+            }
             for b in p["big"].as_array().unwrap() {
                 let sum: f64 = b["sectors"].as_array().unwrap().iter().map(|s| s["points"].as_f64().unwrap()).sum();
                 let day = p["markets"].as_array().unwrap().iter().find(|m| m["symbol"] == b["symbol"]).unwrap()["day"].as_f64().unwrap();

@@ -126,6 +126,8 @@ A Windows desktop market terminal, written in Rust (Tauri 2). Light, dense, keyb
   `%LOCALAPPDATA%\WindowDock\feeds\marketmonitor.json`, rewritten every 15 seconds and deleted on quitting.
 - **Prices for your other programs**: one that never goes online itself can leave a list of symbols in a
   folder on the PC and gets their closes and newest prices back in a file ([how](#prices-for-other-programs)).
+- **Newsletter reader** (off until switched on in Settings): writes one small page of market moves for a reader
+  on this PC, after Wall Street closes and after the ASX closes ([what is in it](#a-page-for-the-newsletter-reader)).
 - **Simplicity's funds** (`SEARCH simplicity`): the unit prices of its 17 New Zealand funds since each began, with symbols of
   their own such as `NZ-SHARE.SIMP` and `KS-GROWTH.SIMP`. A price comes a working day or two after its day.
 - **Command line**: type `NVDA 5Y`, `ADD FPH.NZ, 2330.TW`, `WL Chips`, `SEARCH fisher paykel`,
@@ -205,6 +207,19 @@ download of new closes, not with every new price:
 ```json
 { "app": "MarketMonitor", "saved": "2027-01-21T06:00:00Z", "closes": { "DEMO.NZ": { "2017-01-03": 1.2, "2017-01-04": 1.21 } } }
 ```
+
+### A page for the newsletter reader
+
+With the switch in Settings on, MarketMonitor writes `%LOCALAPPDATA%\MarketMonitor prices\reader.markets.json`: 45
+minutes after New York closes and 45 minutes after the ASX closes (closing prices are up to 20 minutes late), when that market
+traded, and at most two more in a New Zealand day when the S&P 500, NZX 50 or ASX 200 has moved 3 usual days since the last one. A
+time missed while the PC was off is made up for at the next start. Switching it off deletes the file.
+
+It has 12 markets with a month of closes, a breakdown by sector and company of a share index that moved 3 usual days, up to
+6 companies of those three indexes that did (split into market, sector and own part, with a Newsdesk story and company results
+from around that time), economic figures of the last day or since the last file, and the next important ones. Changes are fractions, an interest
+rate's are percentage points; times are UTC and a `day` in `coming` is New Zealand's date. Holdings, watchlists, price levels,
+alerts and the exchanges' announcements are never in it and don't affect what is.
 
 ### Announcements
 

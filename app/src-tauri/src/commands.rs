@@ -907,6 +907,7 @@ const SETTINGS: &[(&str, &str)] = &[
     (dockprices::ON, "1"),
     ("backup_dir", ""),
     ("update_check", "1"),
+    (mm_service::reader::ON, "0"),
 ];
 
 pub fn default_setting(key: &str) -> Option<&'static str> {

@@ -30,7 +30,9 @@ on this PC for Window Dock (ticker, price and any note typed with the level), wi
 to show there, their last 5 trading days and short views of the watchlists, price levels, coming dates and markets. Other programs on
 this PC can read that file, so units, costs and values are never in it. Another program on this PC can leave a list of tickers in a folder and finds their
 prices beside it: only tickers, and from which day on prices are needed, are read from the list. The
-tickers go to Yahoo Finance like the others, and the days stay here. Nothing about the person or
+tickers go to Yahoo Finance like the others, and the days stay here. The page of market moves for a newsletter reader, off until
+switched on in Settings, is a file on this PC too: it is made from markets and the members of indexes only, never from holdings,
+watchlists, price levels or alerts. The reader may pass it on, so nothing personal may ever go in. Nothing about the person or
 their holdings leaves the PC. To see whether there is a new version, the app reads this repository's
 public list of releases. Newsdesk is only called on this PC or the local network (other addresses
 are refused); later integrations (worldmodel, a local model) do the same.

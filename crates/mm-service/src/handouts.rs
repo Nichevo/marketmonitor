@@ -164,7 +164,7 @@ fn saved_at(now: i64) -> DateTime<Utc> {
 }
 
 /// Written beside its place and then swapped in, so a reader never sees half of a file.
-fn write(path: &Path, file: &impl Serialize) -> io::Result<()> {
+pub(crate) fn write(path: &Path, file: &impl Serialize) -> io::Result<()> {
     let tmp = path.with_extension("json.tmp");
     fs::write(&tmp, serde_json::to_vec(file)?)?;
     fs::rename(&tmp, path)

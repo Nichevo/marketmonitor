@@ -7,6 +7,7 @@ use chrono::Utc;
 use mm_core::upkeep::wait_after_crash;
 use mm_service::alerts::{Alert, Delivery};
 use mm_service::handouts::{self, Handouts};
+use mm_service::reader::Tries;
 use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
@@ -21,6 +22,7 @@ pub fn start(app: AppHandle, st: Arc<AppState>) {
     keep("history", &app, &st, history_loop);
     keep("mentioned", &app, &st, mentioned_loop);
     keep("handouts", &app, &st, handouts_loop);
+    keep("reader", &app, &st, reader_loop);
     keep("dock", &app, &st, dock_loop);
     keep("graphs", &app, &st, graphs_loop);
     keep("economy", &app, &st, economy_loop);
@@ -422,6 +424,19 @@ async fn handouts_loop(_: AppHandle, st: Arc<AppState>) {
         rest(&st, "handouts", 15).await;
         if let Some(folder) = &folder {
             st.svc.look_at_lists(folder, &mut handed).await;
+        }
+    }
+}
+
+/// The page of market moves for the newsletter reader, when it is switched on. A job of its own:
+/// one page takes up to a minute of downloads.
+async fn reader_loop(_: AppHandle, st: Arc<AppState>) {
+    let folder = handouts::folder();
+    let mut tries = Tries::default();
+    loop {
+        rest(&st, "reader", 30).await;
+        if let Some(folder) = &folder {
+            st.svc.look_at_reader(folder, &mut tries).await;
         }
     }
 }

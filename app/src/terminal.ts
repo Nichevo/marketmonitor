@@ -1372,6 +1372,10 @@ function renderSettings(el: HTMLElement) {
         <div id="dockviews"></div>
         <label><button class="tool" id="dockpage">Preview</button><span class="muted">what Window Dock is sent, about as it shows it (DOCK)</span></label>
       </div>
+      <div class="box"><h4>Newsletter reader</h4>
+        <label><input type="checkbox" data-k="reader_file" ${s.reader_file === "1" ? "checked" : ""}> Write a page of market moves for the newsletter reader on this PC</label>
+        <div class="muted">After Wall Street closes and after the ASX closes, and up to twice a day more when a main market moves far. Never your holdings, watchlists or alerts. Switching it off deletes the file.</div>
+      </div>
       <div class="box"><h4>Ticker</h4>
         <label>Size <select data-k="tape_size">${["small", "medium", "large", "huge"].map((v) => `<option ${(s.tape_size || "medium") === v ? "selected" : ""}>${v}</option>`).join("")}</select>
           speed <select data-k="tape_speed">${["very slow", "slow", "medium", "fast"].map((v) => `<option ${(s.tape_speed || "slow") === v ? "selected" : ""}>${v}</option>`).join("")}</select> <span class="muted">hover the ticker to pause it; right-click it for these settings</span></label>

@@ -29,6 +29,7 @@ pub mod models;
 pub mod moves;
 pub mod options;
 pub mod positions;
+pub mod reader;
 pub mod rebalance;
 pub mod releases;
 pub mod report;
